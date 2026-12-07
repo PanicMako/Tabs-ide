@@ -1394,9 +1394,9 @@ export const makeGitManager = Effect.gen(function* () {
                     yield* gitHubCli.getPullRequest({ cwd: input.cwd, reference }),
                   );
                 }
-                // The reads after the pull request itself only need its number. When the
-                // reference already names it, or one lookup can, all four run together instead
-                // of the pull request first and the other three after it.
+                // Read the head before the files. A push during a files read can leave a newer
+                // patch with an older head, which the fresh mutation check will refuse, rather
+                // than an older patch that could be mistaken for the newer head.
                 const knownNumber = yield* gitHubCli.resolvePullRequestNumber({
                   cwd: input.cwd,
                   reference,
@@ -1424,14 +1424,8 @@ export const makeGitManager = Effect.gen(function* () {
                   cwd: input.cwd,
                   reference: knownNumber === null ? reference : String(knownNumber),
                 });
-                const [details, [files, reviewThreads, stack]] =
-                  knownNumber === null
-                    ? yield* readDetails.pipe(
-                        Effect.flatMap((read) =>
-                          readRest(read.number).pipe(Effect.map((rest) => [read, rest] as const)),
-                        ),
-                      )
-                    : yield* Effect.all([readDetails, readRest(knownNumber)], { concurrency: 2 });
+                const details = yield* readDetails;
+                const [files, reviewThreads, stack] = yield* readRest(details.number);
                 const targetIndex = stack
                   ? stack.layers.findIndex((layer) => layer.number === details.number)
                   : -1;
@@ -1630,10 +1624,35 @@ export const makeGitManager = Effect.gen(function* () {
           ),
         );
       } else if (provider === "github") {
-        yield* gitHubCli.mutatePullRequest({
-          ...mutation,
-          action: mutation.action,
-        });
+        yield* gitHubCli
+          .mutatePullRequest({
+            ...mutation,
+            action: mutation.action,
+            ...(input.expectedHeadSha === undefined
+              ? {}
+              : { expectedHeadSha: input.expectedHeadSha }),
+          })
+          .pipe(
+            Effect.tapError((error) =>
+              error.operation === "verifyReviewHead"
+                ? Effect.gen(function* () {
+                    const remoteUrl = yield* repositoryRemoteUrl(input.cwd);
+                    const { account, repository } = yield* pullRequestCacheIdentity(
+                      provider,
+                      input.cwd,
+                      remoteUrl,
+                      reference,
+                    );
+                    yield* pullRequestReadCache.invalidate({
+                      provider,
+                      account,
+                      repository,
+                      prIdentity: reference,
+                    });
+                  }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
       } else if (provider === "gitlab") yield* gitLabCli.mutatePullRequest(mutation);
       else if (provider === "azure-devops") yield* azureDevOpsCli.mutatePullRequest(mutation);
       else yield* bitbucketApi.mutatePullRequest(mutation);

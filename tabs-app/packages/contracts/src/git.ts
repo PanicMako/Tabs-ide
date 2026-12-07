@@ -233,6 +233,7 @@ export const GitResolvedPullRequest = Schema.Struct({
   url: Schema.String,
   baseBranch: TrimmedNonEmptyStringSchema,
   headBranch: TrimmedNonEmptyStringSchema,
+  headSha: Schema.optional(TrimmedNonEmptyStringSchema),
   state: GitPullRequestState,
   isDraft: Schema.optional(Schema.Boolean),
   author: Schema.optional(Schema.NullOr(GitPullRequestActor)),
@@ -1206,6 +1207,8 @@ export const GitMutatePullRequestInput = Schema.Struct({
   reference: GitPullRequestReference,
   action: GitPullRequestAction,
   stackNumber: Schema.optional(PositiveInt),
+  /** GitHub commit shown when preparing a review verdict or an inline review comment. */
+  expectedHeadSha: Schema.optional(TrimmedNonEmptyStringSchema),
   expectedStackHeads: Schema.optional(Schema.Array(GitPullRequestStackHead)),
   mergeMethod: Schema.optional(Schema.Literals(["merge", "squash", "rebase"])),
   deleteBranch: Schema.optional(Schema.Boolean),

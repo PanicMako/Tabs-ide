@@ -1027,6 +1027,8 @@ export type PullRequestDetailView = typeof PullRequestDetailView.Type;
  */
 export const PullRequestDiffInput = Schema.Struct({
   ...PullRequestRef.fields,
+  /** The GitHub head shown to a reviewer when reading the review diff. */
+  expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
   /**
    * Where to carry on from. Absent asks for the first slice. Opaque to the reader: each host
    * counts its files its own way, and only the provider that issued one knows what it means.
@@ -1269,6 +1271,8 @@ export type PullRequestReviewCommentDraft = typeof PullRequestReviewCommentDraft
  */
 export const PullRequestSubmitReviewInput = Schema.Struct({
   ...PullRequestRef.fields,
+  /** The GitHub head on which the verdict and inline comments were prepared. */
+  expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
   verdict: PullRequestReviewVerdict,
   /** The review's own words. May be empty, which is how an approval with no remarks is sent. */
   body: Schema.String.check(Schema.isMaxLength(65_536)),

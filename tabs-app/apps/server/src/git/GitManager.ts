@@ -717,6 +717,7 @@ function toResolvedPullRequest(pr: {
   url: string;
   baseRefName?: string | undefined;
   headRefName?: string | undefined;
+  headSha?: string | undefined;
   baseBranch?: string | undefined;
   headBranch?: string | undefined;
   state?: "open" | "closed" | "merged";
@@ -755,6 +756,7 @@ function toResolvedPullRequest(pr: {
     url: pr.url,
     baseBranch: pr.baseRefName ?? pr.baseBranch ?? "",
     headBranch: pr.headRefName ?? pr.headBranch ?? "",
+    ...(pr.headSha ? { headSha: pr.headSha } : {}),
     state: pr.state ?? "open",
     ...(typeof pr.isDraft === "boolean" ? { isDraft: pr.isDraft } : {}),
     ...(pr.headRepositoryNameWithOwner

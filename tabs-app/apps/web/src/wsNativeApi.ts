@@ -903,6 +903,18 @@ export function createWsNativeApi(options?: {
           stopLinkedThreadRefreshes = undefined;
         };
       },
+      listReviewEvidence: (input) =>
+        transport.request(WS_METHODS.pullRequestsListReviewEvidence, input),
+      readReviewEvidence: (input) =>
+        transport.request(WS_METHODS.pullRequestsReadReviewEvidence, input),
+      writeReviewEvidence: (input) =>
+        transport.request(WS_METHODS.pullRequestsWriteReviewEvidence, input),
+      removeReviewEvidence: (input) =>
+        transport.request(WS_METHODS.pullRequestsRemoveReviewEvidence, input),
+      listReviewWorkflow: (input) =>
+        transport.request(WS_METHODS.pullRequestsListReviewWorkflow, input),
+      advanceReviewWorkflow: (input) =>
+        transport.request(WS_METHODS.pullRequestsAdvanceReviewWorkflow, input),
       reviewGuide: (input) => transport.request(WS_METHODS.pullRequestsReviewGuide, input),
       generateReviewGuide: (input) =>
         transport.request(WS_METHODS.pullRequestsGenerateReviewGuide, input),

@@ -5,6 +5,8 @@ import { checkOtlpEndpoint } from "./observability/OtlpEndpointCheck.ts";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { makeMcpSignIn } from "./providerMcp/McpSignIn.ts";
 import { makeMcpAppRequests } from "./mcpApps/McpAppRequests.ts";
+import { reviewWorkflow } from "./pullRequest/ReviewWorkflow.ts";
+import { reviewEvidence } from "./pullRequest/ReviewEvidence.ts";
 import { readThreadFamilyPage } from "./orchestration-v2/ThreadFamilyQuery.ts";
 import {
   readPartnerCenterConnection,
@@ -2221,6 +2223,79 @@ const layerWsRpc = (
               WS_METHODS.pullRequestsSetThreadResolution,
               withPullRequestViewer(input, pullRequests.setThreadResolution(input)),
               { "rpc.aggregate": "pull-requests" },
+            ),
+          [WS_METHODS.pullRequestsListReviewEvidence]: (input) =>
+            withPullRequestViewer(
+              input,
+              withReviewGuideKey(input, (key) =>
+                pullRequests
+                  .detail(input)
+                  .pipe(
+                    Effect.flatMap((detail) =>
+                      reviewEvidence(sql, input, key).list(detail.headSha ?? null),
+                    ),
+                  ),
+              ),
+            ),
+          [WS_METHODS.pullRequestsReadReviewEvidence]: (input) =>
+            withPullRequestViewer(
+              input,
+              withReviewGuideKey(input, (key) =>
+                pullRequests
+                  .detail(input)
+                  .pipe(Effect.andThen(reviewEvidence(sql, input, key).read(input))),
+              ),
+            ),
+          [WS_METHODS.pullRequestsWriteReviewEvidence]: (input) =>
+            withPullRequestViewer(
+              input,
+              withReviewGuideKey(input, (key) =>
+                pullRequests.invalidate({ reference: input }).pipe(
+                  Effect.andThen(pullRequests.detail({ ...input, allowStale: false })),
+                  Effect.flatMap((detail) =>
+                    reviewEvidence(sql, input, key).write(input, detail.headSha ?? null),
+                  ),
+                ),
+              ),
+            ),
+          [WS_METHODS.pullRequestsRemoveReviewEvidence]: (input) =>
+            withPullRequestViewer(
+              input,
+              withReviewGuideKey(input, (key) =>
+                pullRequests
+                  .detail(input)
+                  .pipe(
+                    Effect.flatMap((detail) =>
+                      reviewEvidence(sql, input, key).remove(input.id, detail.headSha ?? null),
+                    ),
+                  ),
+              ),
+            ),
+
+          [WS_METHODS.pullRequestsListReviewWorkflow]: (input) =>
+            withPullRequestViewer(
+              input,
+              withReviewGuideKey(input, (key) =>
+                pullRequests
+                  .detail(input)
+                  .pipe(
+                    Effect.flatMap((detail) =>
+                      reviewWorkflow(sql, input, key).list(detail.headSha ?? null),
+                    ),
+                  ),
+              ),
+            ),
+          [WS_METHODS.pullRequestsAdvanceReviewWorkflow]: (input) =>
+            withPullRequestViewer(
+              input,
+              withReviewGuideKey(input, (key) =>
+                pullRequests.invalidate({ reference: input }).pipe(
+                  Effect.andThen(pullRequests.detail({ ...input, allowStale: false })),
+                  Effect.flatMap((detail) =>
+                    reviewWorkflow(sql, input, key).apply(input.action, detail.headSha ?? null),
+                  ),
+                ),
+              ),
             ),
           [WS_METHODS.pullRequestsReviewGuide]: (input) =>
             observeRpcEffect(

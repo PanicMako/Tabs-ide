@@ -38,6 +38,13 @@ import type {
   SshDeviceHostConfig,
 } from "./device.ts";
 import type { DeviceComparisonInput, DeviceComparisonStatus } from "./deviceComparison.ts";
+import type { ReviewWorkflowActionInput, ReviewWorkflowList } from "./reviewWorkflow.ts";
+import type {
+  ReviewEvidenceDownload,
+  ReviewEvidenceList,
+  ReviewEvidenceReadInput,
+  ReviewEvidenceWriteInput,
+} from "./reviewEvidence.ts";
 import type { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import type {
   DatabaseStorageStatus,
@@ -1217,6 +1224,30 @@ export interface DesktopPreviewRecordingArtifact {
   createdAt: string;
 }
 
+export const BROWSER_RECORDING_CLIPBOARD_MINUTES = 30;
+
+export type DesktopBrowserCaptureExportInput = { readonly path: string } & (
+  | { readonly action: "copy" }
+  | { readonly action: "save"; readonly folder: string; readonly name?: string }
+);
+
+export interface DesktopBrowserCaptureExportResult {
+  /** Images copied as data have no destination file. */
+  readonly path: string | null;
+  readonly originalRetained: boolean;
+  readonly trackingFailed?: boolean;
+}
+
+export interface DesktopBrowserCaptureFile {
+  /** External captures use an opaque ID. Managed captures use their filename. */
+  readonly exportId?: string;
+  readonly folder?: string;
+  readonly name: string;
+  readonly kind: "screenshot" | "recording";
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
 export const DesktopPreviewRecordingArtifactSchema: Schema.Codec<DesktopPreviewRecordingArtifact> =
   Schema.Struct({
     id: Schema.String,
@@ -1762,6 +1793,8 @@ export type DesktopBrowserLink =
   | { readonly kind: "html"; readonly filePath: string };
 
 export interface DesktopBridge {
+  getWindowFullscreen?: () => boolean | undefined;
+  onWindowFullscreenChange?: (listener: () => void) => () => void;
   listDataBackups?: () => Promise<{
     version: string;
     directory: string;
@@ -1942,6 +1975,7 @@ export interface DesktopBridge {
   ensureCodeSession: (input: DesktopCodeHostEnsureSessionInput) => Promise<void>;
   activateCodeSession: (input: DesktopCodeHostActivateSessionInput) => Promise<void>;
   hideCodeSession: () => Promise<void>;
+  setCodeSettingsOpen?: (open: boolean) => Promise<void>;
   captureBrowserSession: (input: DesktopBrowserHostControlInput) => Promise<string | null>;
   captureCodeSession: (input: { projectId: string }) => Promise<string | null>;
   openCodeFile: (input: DesktopCodeHostOpenFileInput) => Promise<void>;
@@ -2038,6 +2072,13 @@ export interface DesktopBridge {
   saveBrowserRecording: (
     input: DesktopBrowserHostControlInput & { mimeType: string; data: Uint8Array },
   ) => Promise<DesktopPreviewRecordingArtifact>;
+  exportBrowserCapture: (
+    input: DesktopBrowserCaptureExportInput,
+  ) => Promise<DesktopBrowserCaptureExportResult>;
+  listBrowserCaptures: () => Promise<readonly DesktopBrowserCaptureFile[]>;
+  getBrowserCapturePreviewUrl?: (key: string) => Promise<string>;
+  openBrowserCapture: (name: string) => Promise<void>;
+  deleteBrowserCaptures: (names: readonly string[]) => Promise<StorageCleanResult>;
   pickBrowserElement: (
     input: DesktopBrowserHostControlInput,
   ) => Promise<PreviewAnnotationPayload | null>;
@@ -2644,6 +2685,12 @@ export interface EnvironmentApi {
     setReaction: (input: PullRequestReactionInput) => Promise<void>;
     /** The small card a pull request link shows on hover. */
     preview: (input: PullRequestRef) => Promise<PullRequestPreview>;
+    listReviewEvidence: (input: PullRequestRef) => Promise<ReviewEvidenceList>;
+    readReviewEvidence: (input: ReviewEvidenceReadInput) => Promise<ReviewEvidenceDownload>;
+    writeReviewEvidence: (input: ReviewEvidenceWriteInput) => Promise<ReviewEvidenceList>;
+    removeReviewEvidence: (input: ReviewEvidenceReadInput) => Promise<ReviewEvidenceList>;
+    listReviewWorkflow: (input: PullRequestRef) => Promise<ReviewWorkflowList>;
+    advanceReviewWorkflow: (input: ReviewWorkflowActionInput) => Promise<ReviewWorkflowList>;
     /** The review guide stored for a pull request, and the run writing or failing one. */
     reviewGuide: (input: PullRequestRef) => Promise<PullRequestReviewGuideResult>;
     /** Starts writing a review guide; the guide arrives through `reviewGuide` when done. */

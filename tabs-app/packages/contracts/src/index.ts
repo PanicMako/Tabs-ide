@@ -31,6 +31,8 @@ export * from "./sourceControl.ts";
 export * from "./issue.ts";
 export * from "./pullRequest.ts";
 export * from "./pullRequestReviewGuide.ts";
+export * from "./reviewEvidence.ts";
+export * from "./reviewWorkflow.ts";
 export * from "./orchestration.ts";
 export * from "./editor.ts";
 export * from "./project.ts";

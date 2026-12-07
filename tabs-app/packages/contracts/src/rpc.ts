@@ -18,6 +18,13 @@ import {
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
 } from "./provider.ts";
+import { ReviewWorkflowList, ReviewWorkflowActionInput } from "./reviewWorkflow.ts";
+import {
+  ReviewEvidenceDownload,
+  ReviewEvidenceList,
+  ReviewEvidenceReadInput,
+  ReviewEvidenceWriteInput,
+} from "./reviewEvidence.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import { WorkspaceCompatibilityRpcs } from "./workspaceCompatibilityRpc.ts";
 import {
@@ -892,6 +899,12 @@ export const WS_METHODS = {
   pullRequestsReplyToThread: "pullRequests.replyToThread",
   pullRequestsSetThreadResolution: "pullRequests.setThreadResolution",
   pullRequestsSetReaction: "pullRequests.setReaction",
+  pullRequestsListReviewEvidence: "pullRequests.listReviewEvidence",
+  pullRequestsReadReviewEvidence: "pullRequests.readReviewEvidence",
+  pullRequestsWriteReviewEvidence: "pullRequests.writeReviewEvidence",
+  pullRequestsRemoveReviewEvidence: "pullRequests.removeReviewEvidence",
+  pullRequestsListReviewWorkflow: "pullRequests.listReviewWorkflow",
+  pullRequestsAdvanceReviewWorkflow: "pullRequests.advanceReviewWorkflow",
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsInvalidate: "pullRequests.invalidate",
@@ -1557,6 +1570,42 @@ const WsPullRequestsSetThreadResolutionRpc = Rpc.make(WS_METHODS.pullRequestsSet
 const WsPullRequestsSetReactionRpc = Rpc.make(WS_METHODS.pullRequestsSetReaction, {
   payload: PullRequestReactionInput,
   success: Schema.Void,
+  error: PullRequestRpcError,
+});
+
+const WsListReviewEvidenceRpc = Rpc.make(WS_METHODS.pullRequestsListReviewEvidence, {
+  payload: PullRequestRef,
+  success: ReviewEvidenceList,
+  error: PullRequestRpcError,
+});
+
+const WsReadReviewEvidenceRpc = Rpc.make(WS_METHODS.pullRequestsReadReviewEvidence, {
+  payload: ReviewEvidenceReadInput,
+  success: ReviewEvidenceDownload,
+  error: PullRequestRpcError,
+});
+
+const WsWriteReviewEvidenceRpc = Rpc.make(WS_METHODS.pullRequestsWriteReviewEvidence, {
+  payload: ReviewEvidenceWriteInput,
+  success: ReviewEvidenceList,
+  error: PullRequestRpcError,
+});
+
+const WsRemoveReviewEvidenceRpc = Rpc.make(WS_METHODS.pullRequestsRemoveReviewEvidence, {
+  payload: ReviewEvidenceReadInput,
+  success: ReviewEvidenceList,
+  error: PullRequestRpcError,
+});
+
+const WsListReviewWorkflowRpc = Rpc.make(WS_METHODS.pullRequestsListReviewWorkflow, {
+  payload: PullRequestRef,
+  success: ReviewWorkflowList,
+  error: PullRequestRpcError,
+});
+
+const WsAdvanceReviewWorkflowRpc = Rpc.make(WS_METHODS.pullRequestsAdvanceReviewWorkflow, {
+  payload: ReviewWorkflowActionInput,
+  success: ReviewWorkflowList,
   error: PullRequestRpcError,
 });
 
@@ -3450,6 +3499,12 @@ export const PullRequestsRpcGroup = RpcGroup.make(
   WsPullRequestsReplyToThreadRpc,
   WsPullRequestsSetThreadResolutionRpc,
   WsPullRequestsSetReactionRpc,
+  WsListReviewEvidenceRpc,
+  WsReadReviewEvidenceRpc,
+  WsWriteReviewEvidenceRpc,
+  WsRemoveReviewEvidenceRpc,
+  WsListReviewWorkflowRpc,
+  WsAdvanceReviewWorkflowRpc,
   WsPullRequestsReviewGuideRpc,
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsInvalidateRpc,
