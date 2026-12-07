@@ -4,6 +4,7 @@ import * as Path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  createNativeCodeHostStorageCommandHandler,
   createNativeCodeHostStorageService,
   loadNativeCodeHostStorage,
   saveNativeCodeHostStorage,
@@ -63,6 +64,46 @@ describe("native code host storage", () => {
     });
     expect(() => readFileSync(`${storagePath}.tmp`, "utf8")).toThrow();
   });
+});
+
+it("implements shared reads and atomic updates for the embedded workbench", () => {
+  const path = createStoragePath();
+  const storage = new Map([["existing-secret", "ciphertext"]]);
+  const call = createNativeCodeHostStorageCommandHandler(
+    storage,
+    () => saveNativeCodeHostStorage(path, storage),
+    () => {},
+  );
+  expect(call("getFallbackApplicationStorageItems", { applicationShared: true })).toEqual([]);
+  expect(call("getValue", { key: "chat-report", applicationShared: true })).toBeUndefined();
+  const request = { key: "chat-report", expectedValue: undefined, newValue: "today" };
+  expect(call("compareAndSwap", request)).toEqual({ swapped: true, currentValue: "today" });
+  expect(call("compareAndSwap", { ...request, newValue: "later" })).toEqual({
+    swapped: false,
+    currentValue: "today",
+  });
+  expect(call("getValue", { key: request.key })).toBe("today");
+  expect(loadNativeCodeHostStorage(path)).toEqual(
+    new Map([
+      ["existing-secret", "ciphertext"],
+      ["chat-report", "today"],
+    ]),
+  );
+});
+
+it("restores the previous in-memory value when a shared update cannot persist", () => {
+  const storage = new Map([["key", "before"]]);
+  const call = createNativeCodeHostStorageCommandHandler(
+    storage,
+    () => {
+      throw new Error("write failed");
+    },
+    () => {},
+  );
+  expect(() =>
+    call("compareAndSwap", { key: "key", expectedValue: "before", newValue: "after" }),
+  ).toThrow("write failed");
+  expect(call("getValue", { key: "key" })).toBe("before");
 });
 
 it("persists typed coordinator counters and impressions across restart", () => {

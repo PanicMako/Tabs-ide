@@ -1,6 +1,6 @@
 {
   "name": "@tabs/desktop",
-  "version": "2.12.0",
+  "version": "2.13.0",
   "private": true,
   "homepage": "https://buildwithtabs.com/",
   "main": "dist-electron/main.js",

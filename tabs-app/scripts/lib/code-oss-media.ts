@@ -3,6 +3,8 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
+const PDF_PREVIEW_STYLESHEET = "pdf-preview/preview-out/index.css";
+
 // These are independent esbuild media projects, not extension-host main entrypoints.
 export const CODE_OSS_EXTENSION_MEDIA = [
   "ipynb/notebook-out/cellAttachmentRenderer.js",
@@ -13,11 +15,16 @@ export const CODE_OSS_EXTENSION_MEDIA = [
   "markdown-language-features/markdown-editor-out/editor.css",
   "markdown-math/notebook-out/katex.js",
   "markdown-math/notebook-out/katex.min.css",
-  "mermaid-markdown-features/chat-webview-out/index.js",
-  "mermaid-markdown-features/markdown-preview-out/index.js",
-  "mermaid-markdown-features/notebook-out/index.js",
-  "mermaid-markdown-features/markdown-editor-out/index.js",
+  "mermaid-markdown-features/webview-out/chat.js",
+  "mermaid-markdown-features/webview-out/codicon.css",
+  "mermaid-markdown-features/webview-out/diagram-editor.js",
+  "mermaid-markdown-features/webview-out/markdown-editor.js",
+  "mermaid-markdown-features/webview-out/markdown-preview.js",
+  "mermaid-markdown-features/webview-out/notebook.js",
   "notebook-renderers/renderer-out/index.js",
+  PDF_PREVIEW_STYLESHEET,
+  "pdf-preview/preview-out/index.js",
+  "pdf-preview/preview-out/pdfjs/pdf.worker.min.mjs",
   "simple-browser/media/index.js",
   "simple-browser/media/codicon.css",
 ] as const;
@@ -35,6 +42,7 @@ export function verifyCodeOssExtensionMedia(
 ): { filesChecked: number } {
   const root = path.resolve(extensionsRoot);
   const pending = entrypoints.map((name) => path.resolve(root, name));
+  const pdfPreviewStylesheet = path.resolve(root, PDF_PREVIEW_STYLESHEET);
   const visited = new Set<string>();
   const resolveReference = (owner: string, reference: string): string | undefined => {
     if (/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(reference)) return undefined;
@@ -112,6 +120,10 @@ export function verifyCodeOssExtensionMedia(
         return "";
       });
       for (const reference of cssUrls(css)) {
+        // The upstream PDF preview omits optional toolbar and editor SVGs.
+        if (filename === pdfPreviewStylesheet && /^(?:\.\/)?images\/[\w-]+\.svg$/.test(reference)) {
+          continue;
+        }
         const dependency = resolveReference(filename, reference);
         if (dependency) pending.push(dependency);
       }

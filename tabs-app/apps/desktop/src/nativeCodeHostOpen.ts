@@ -67,6 +67,13 @@ export interface NativeAgentsWindowPayload {
   readonly folderUriIsDefault: boolean;
   readonly source: string;
   readonly draft?: { readonly inputText: string; readonly attachments: string } | undefined;
+  readonly revealRemoteAuthority?: string | undefined;
+  readonly workspace?:
+    | {
+        readonly file?: NativeAgentsUri | undefined;
+        readonly folders: readonly NativeAgentsUri[];
+      }
+    | undefined;
 }
 
 function agentsUri(value: unknown): NativeAgentsUri | undefined {
@@ -89,6 +96,21 @@ function agentsUri(value: unknown): NativeAgentsUri | undefined {
   return result as unknown as NativeAgentsUri;
 }
 
+function agentsWorkspace(value: unknown): NativeAgentsWindowPayload["workspace"] {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object") throw new Error("Invalid Agents workspace");
+  const { file, folders } = value as Record<string, unknown>;
+  if (!Array.isArray(folders) || folders.length === 0) throw new Error("Invalid Agents workspace");
+  return {
+    file: agentsUri(file),
+    folders: Array.from(folders, (folder) => {
+      const uri = agentsUri(folder);
+      if (!uri) throw new Error("Invalid Agents workspace folder URI");
+      return uri;
+    }),
+  };
+}
+
 export function parseNativeAgentsWindowOptions(options: unknown): NativeAgentsWindowPayload {
   if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options)))
     throw new Error("Invalid Agents window options");
@@ -103,6 +125,9 @@ export function parseNativeAgentsWindowOptions(options: unknown): NativeAgentsWi
     folderUri: agentsUri(opts.folderUri),
     reveal: opts.reveal === "new" ? "new" : agentsUri(opts.reveal),
     onboardingSessionResource: agentsUri(opts.onboardingSessionResource),
+    revealRemoteAuthority:
+      typeof opts.revealRemoteAuthority === "string" ? opts.revealRemoteAuthority : undefined,
+    workspace: agentsWorkspace(opts.workspace),
     folderUriIsDefault: opts.folderUriIsDefault === true,
     source: typeof opts.source === "string" ? opts.source : "unknown",
     draft: draft

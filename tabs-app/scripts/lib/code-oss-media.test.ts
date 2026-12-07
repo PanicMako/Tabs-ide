@@ -64,6 +64,14 @@ describe("packaged Code-OSS extension media", () => {
     write(root, css, '.icon{background:url("./missing.svg")}');
     expect(() => verifyCodeOssExtensionMedia(root)).toThrow("missing.svg");
   });
+  it("allows omitted PDF.js toolbar images", () => {
+    const root = fixture();
+    const css = "pdf-preview/preview-out/index.css";
+    write(root, css, '.toolbar{background:url("./images/toolbarButton-zoomIn.svg")}');
+    expect(() => verifyCodeOssExtensionMedia(root)).not.toThrow();
+    write(root, css, '.preview{background:url("./missing-previewer.svg")}');
+    expect(() => verifyCodeOssExtensionMedia(root)).toThrow("missing-previewer.svg");
+  });
   it("rejects empty output", () => {
     const root = fixture();
     write(root, CODE_OSS_EXTENSION_MEDIA[0], "");

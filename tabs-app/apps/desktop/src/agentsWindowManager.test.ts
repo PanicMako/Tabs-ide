@@ -197,6 +197,7 @@ describe("AgentsWindowManager", () => {
       folderUriIsDefault: false,
       reveal: { scheme: "vscode-chat-session", path: "/session-42" },
       onboardingSessionResource: { scheme: "agent-host", path: "/onboard-1" },
+      revealRemoteAuthority: "ssh-remote+host",
     });
 
     // Should NOT create a second BrowserWindow
@@ -210,6 +211,8 @@ describe("AgentsWindowManager", () => {
       false,
       undefined,
       { scheme: "agent-host", path: "/onboard-1" },
+      "ssh-remote+host",
+      undefined,
     );
   });
 
@@ -220,6 +223,13 @@ describe("AgentsWindowManager", () => {
       source: "commandPalette",
       folderUriIsDefault: true,
       draft: { inputText: "keep my draft", attachments: '[{"kind":"file"}]' },
+      workspace: {
+        file: { scheme: "file", path: "/tmp/multi-root.code-workspace" },
+        folders: [
+          { scheme: "file", path: "/tmp/first" },
+          { scheme: "file", path: "/tmp/second" },
+        ],
+      },
     };
     const opening = manager.open(payload);
     manager.notifyReady(mockWebContents as any);
@@ -232,6 +242,8 @@ describe("AgentsWindowManager", () => {
       true,
       payload.draft,
       undefined,
+      undefined,
+      payload.workspace,
     );
     expect(mockBackend.registerWebContents).toHaveBeenCalledWith(
       mockWebContents,
@@ -244,6 +256,7 @@ describe("AgentsWindowManager", () => {
     );
     await manager.open(payload);
     expect(mockWebContents.send).toHaveBeenCalledTimes(2);
+    expect(mockWebContents.send).toHaveBeenLastCalledWith(...mockWebContents.send.mock.calls[0]!);
     await manager.open({ source: "commandPalette", folderUriIsDefault: false });
     expect(mockWebContents.send).toHaveBeenCalledTimes(2);
     await manager.shutdown();

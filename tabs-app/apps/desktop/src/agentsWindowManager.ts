@@ -42,6 +42,19 @@ export class AgentsWindowManager {
     if (!runtime || !backend || !this.config.state.available)
       throw new Error("Agents window host is unavailable");
 
+    const openIntent = [
+      "vscode:selectAgentsFolder",
+      payload.folderUri,
+      payload.reveal,
+      payload.source,
+      payload.folderUriIsDefault,
+      payload.reveal === "new" || payload.source === "link" ? payload.draft : undefined,
+      payload.onboardingSessionResource,
+      ...(payload.workspace || payload.revealRemoteAuthority
+        ? [payload.revealRemoteAuthority, payload.workspace]
+        : []),
+    ] as const;
+
     // Existing-session precedence & Single-window reuse:
     // If an Agents window is already open, bring it to the front and deliver
     // the new handoff intent rather than spawning duplicate windows on the
@@ -56,16 +69,7 @@ export class AgentsWindowManager {
       if (existing.window.isDestroyed()) throw new Error("Agents window closed before handoff");
       if (!existing.content || existing.content.isDestroyed())
         throw new Error("Agents renderer closed before handoff");
-      if (payload.reveal !== undefined)
-        existing.content.send(
-          "vscode:selectAgentsFolder",
-          payload.folderUri,
-          payload.reveal,
-          payload.source,
-          payload.folderUriIsDefault,
-          payload.reveal === "new" || payload.source === "link" ? payload.draft : undefined,
-          payload.onboardingSessionResource,
-        );
+      if (payload.reveal !== undefined) existing.content.send(...openIntent);
       existing.content.focus();
       return;
     }
@@ -182,15 +186,7 @@ export class AgentsWindowManager {
       await ready;
       if (!content || content.isDestroyed() || window.isDestroyed())
         throw new Error("Agents renderer closed before handoff");
-      content.send(
-        "vscode:selectAgentsFolder",
-        payload.folderUri,
-        payload.reveal,
-        payload.source,
-        payload.folderUriIsDefault,
-        payload.reveal === "new" || payload.source === "link" ? payload.draft : undefined,
-        payload.onboardingSessionResource,
-      );
+      content.send(...openIntent);
       window.show();
       content.focus();
     } catch (error) {

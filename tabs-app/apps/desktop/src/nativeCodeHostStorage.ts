@@ -49,6 +49,61 @@ export function saveNativeCodeHostStorage(
   renameSync(temporaryPath, storagePath);
 }
 
+export function createNativeCodeHostStorageCommandHandler(
+  storage: Map<string, string>,
+  persist: () => void,
+  onDelete: (key: string, value: string | undefined) => void,
+) {
+  return (command: string, arg: unknown): unknown => {
+    if (command === "getItems") return Array.from(storage.entries());
+    if (command === "getFallbackApplicationStorageItems") return [];
+    if (command === "isUsed") return false;
+    if (!arg || typeof arg !== "object") return undefined;
+
+    if (command === "getValue" && "key" in arg && typeof arg.key === "string") {
+      return storage.get(arg.key);
+    }
+    if (command === "compareAndSwap") {
+      const { key, expectedValue, newValue } = arg as {
+        key?: unknown;
+        expectedValue?: unknown;
+        newValue?: unknown;
+      };
+      if (
+        typeof key !== "string" ||
+        (expectedValue !== undefined && typeof expectedValue !== "string") ||
+        typeof newValue !== "string"
+      ) {
+        throw new Error("Invalid Code-OSS storage compare-and-swap request.");
+      }
+      const currentValue = storage.get(key);
+      if (currentValue !== expectedValue) return { swapped: false, currentValue };
+      storage.set(key, newValue);
+      try {
+        persist();
+      } catch (error) {
+        if (currentValue === undefined) storage.delete(key);
+        else storage.set(key, currentValue);
+        throw error;
+      }
+      return { swapped: true, currentValue: newValue };
+    }
+    if (command === "updateItems") {
+      const { insert, delete: keysToDelete } = arg as {
+        insert?: Array<[string, string]>;
+        delete?: string[];
+      };
+      for (const [key, value] of insert ?? []) storage.set(key, value);
+      for (const key of keysToDelete ?? []) {
+        onDelete(key, storage.get(key));
+        storage.delete(key);
+      }
+      persist();
+    }
+    return undefined;
+  };
+}
+
 /** The common upstream coordinator uses IStorageService's typed application accessors. */
 export function createNativeCodeHostStorageService(
   storage: Map<string, string>,
