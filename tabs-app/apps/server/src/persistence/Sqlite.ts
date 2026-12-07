@@ -9,6 +9,7 @@ import { BACKEND_STARTUP_ERROR_PREFIX } from "@tabs/shared/backendStartup";
 
 import {
   isCombinedDevelopmentMigrationHistory,
+  isReviewWorkspacePreviewMigrationHistory,
   legacyMigrationNames,
   migrationEntries,
   runMigrations,
@@ -32,7 +33,11 @@ export const findIncompatibleMigration = Effect.fn("findIncompatibleMigration")(
     `;
     // The migration runner can reconcile this exact historical order. Keep
     // this read-only check usable by the standalone server's preflight.
-    if (isCombinedDevelopmentMigrationHistory(migrations)) return undefined;
+    if (
+      isCombinedDevelopmentMigrationHistory(migrations) ||
+      isReviewWorkspacePreviewMigrationHistory(migrations)
+    )
+      return undefined;
     // The published preview used ID 53 for V2. Only that exact terminal
     // ledger is supported by reconcileV2PreviewMigration during runMigrations.
     const preview = migrations.filter((row) => row.migration_id >= 53);

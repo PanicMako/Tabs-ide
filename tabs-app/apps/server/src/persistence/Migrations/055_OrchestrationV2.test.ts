@@ -46,6 +46,7 @@ layer("055_OrchestrationV2", (it) => {
         [72, "IssueTrackerAccounts"],
         [73, "IssueTrackerAdditionalScopes"],
         [74, "AutomaticAgentFeedbackClaims"],
+        [75, "ReviewWorkspace"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -78,6 +79,8 @@ layer("055_OrchestrationV2", (it) => {
             'orchestration_v2_projection_provider_session_bindings',
             'orchestration_v2_thread_launch_workflows',
             'orchestration_v2_legacy_imports',
+            'pull_request_review_evidence',
+            'pull_request_review_workflows',
             'scheduled_tasks'
           )
         ORDER BY name
@@ -93,6 +96,8 @@ layer("055_OrchestrationV2", (it) => {
           "orchestration_v2_projection_threads",
           "orchestration_v2_thread_launch_workflows",
           "orchestration_v2_turn_item_positions",
+          "pull_request_review_evidence",
+          "pull_request_review_workflows",
           "scheduled_tasks",
         ],
       );

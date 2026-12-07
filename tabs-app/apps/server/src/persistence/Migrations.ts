@@ -89,6 +89,7 @@ import Migration0071 from "./Migrations/071_IdleCompactionCandidateIndex.ts";
 import Migration0072 from "./Migrations/072_IssueTrackerAccounts.ts";
 import Migration0073 from "./Migrations/073_IssueTrackerAdditionalScopes.ts";
 import Migration0074 from "./Migrations/074_AutomaticAgentFeedbackClaims.ts";
+import Migration0075 from "./Migrations/075_ReviewWorkspace.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -175,6 +176,7 @@ export const migrationEntries = [
   [72, "IssueTrackerAccounts", Migration0072],
   [73, "IssueTrackerAdditionalScopes", Migration0073],
   [74, "AutomaticAgentFeedbackClaims", Migration0074],
+  [75, "ReviewWorkspace", Migration0075],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -186,6 +188,24 @@ export const legacyMigrationNames: ReadonlyMap<number, string> = new Map([
   [45, "ProjectionProjectsAutoPull"],
   [46, "RepairAutomaticSettlementTimestamps"],
 ]);
+
+export function isReviewWorkspacePreviewMigrationHistory(
+  history: ReadonlyArray<{ readonly migration_id: number; readonly name: string }>,
+): boolean {
+  const last = history.at(-1);
+  return (
+    history.length === 62 &&
+    last?.migration_id === 62 &&
+    last.name === "ReviewWorkspace" &&
+    history.slice(0, -1).every(({ migration_id, name }, index) => {
+      const expected = migrationManifest[index];
+      return (
+        expected?.[0] === migration_id &&
+        (expected[1] === name || legacyMigrationNames.get(migration_id) === name)
+      );
+    })
+  );
+}
 
 // A development build put RelayNotebook after AutomaticAgentFeedbackClaims.
 // The migrations were identical to this build, but IDs 62 through 74 rotated.
@@ -298,12 +318,17 @@ export const runMigrations = ({ toMigrationInclusive }: RunMigrationsOptions = {
         : [];
     const sql = yield* SqlClient.SqlClient;
     const tables = yield* sql`SELECT name FROM sqlite_master WHERE name = 'effect_sql_migrations'`;
+    let repairReviewWorkspace = false;
     if (tables.length > 0) {
       const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
         SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
       `;
+      repairReviewWorkspace =
+        (toMigrationInclusive === undefined || toMigrationInclusive >= 62) &&
+        isReviewWorkspacePreviewMigrationHistory(history);
       const names = new Map<number, string>(migrationManifest);
       const divergent = history.flatMap(({ migration_id, name }) => {
+        if (repairReviewWorkspace && migration_id === 62) return [];
         const expected = names.get(migration_id);
         return expected !== undefined && expected !== name
           ? [`${migration_id}:${name} (this build: ${expected})`]
@@ -315,7 +340,26 @@ export const runMigrations = ({ toMigrationInclusive }: RunMigrationsOptions = {
         );
       }
     }
-    const pending = yield* run({ loader: makeMigrationLoader(toMigrationInclusive) });
+    const migrate = run({ loader: makeMigrationLoader(toMigrationInclusive) });
+    const pending = yield* repairReviewWorkspace
+      ? sql.withTransaction(
+          Effect.gen(function* () {
+            // The review preview used 62 before Relay Notebook shipped. Keep its tables
+            // and let the canonical migrations run, including the idempotent migration 75.
+            const removed = yield* sql`DELETE FROM effect_sql_migrations
+              WHERE migration_id = 62 AND name = 'ReviewWorkspace'
+              RETURNING migration_id`;
+            const executed = yield* migrate;
+            if (removed.length > 0 && !executed.some(([id]) => id === 62)) {
+              return yield* new Migrator.MigrationError({
+                kind: "Failed",
+                message: "Could not replay the review preview migration ledger.",
+              });
+            }
+            return executed;
+          }),
+        )
+      : migrate;
     const executedMigrations = [...reconciled, ...combinedReconciled, ...pending];
     yield* Effect.log("Migrations ran successfully").pipe(
       Effect.annotateLogs({ migrations: executedMigrations.map(([id, name]) => `${id}_${name}`) }),

@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Migrator from "effect/unstable/sql/Migrator";
 import { migrationEntries, migrationManifest, runMigrations } from "./Migrations.ts";
 import OrchestrationV2 from "./Migrations/054_OrchestrationV2.ts";
+import ReviewWorkspace from "./Migrations/075_ReviewWorkspace.ts";
 import {
   assertDatabaseCompatibility,
   findIncompatibleMigration,
@@ -90,6 +91,45 @@ it.effect("refuses a preview ledger with unexpected later migrations", () =>
     const result = yield* Effect.result(assertDatabaseCompatibility());
     assert.equal(result._tag, "Failure");
     assert.deepEqual(yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`, before);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("reopens a review preview profile and preserves saved evidence", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: 61 });
+    yield* Migrator.make({})({
+      loader: Migrator.fromRecord({ "62_ReviewWorkspace": ReviewWorkspace }),
+    });
+    yield* sql`INSERT INTO pull_request_review_evidence
+      (project_id, host, repository, number, id, head_sha, kind, name, created_at, base64)
+      VALUES ('project', 'github.com', 'org/repo', 1, 'preview-evidence', 'head', 'test-log',
+              'fixture.log', '2026-12-05', 'b2s=')`;
+    yield* assertDatabaseCompatibility();
+
+    const original = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+    yield* sql`CREATE TRIGGER interrupt_review_upgrade
+      BEFORE INSERT ON effect_sql_migrations WHEN NEW.migration_id = 75
+      BEGIN SELECT RAISE(ABORT, 'Interrupted review upgrade'); END`;
+    assert.isTrue(Result.isFailure(yield* Effect.result(runMigrations())));
+    assert.deepEqual(
+      yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
+      original,
+    );
+    yield* sql`DROP TRIGGER interrupt_review_upgrade`;
+
+    yield* runMigrations();
+    yield* assertDatabaseCompatibility();
+    assert.deepEqual(yield* runMigrations(), []);
+    assert.deepEqual(
+      yield* sql`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`,
+      migrationManifest.map(([migration_id, name]) => ({ migration_id, name })),
+    );
+    assert.deepEqual(
+      yield* sql`SELECT name, base64 FROM pull_request_review_evidence WHERE id = 'preview-evidence'`,
+      [{ name: "fixture.log", base64: "b2s=" }],
+    );
+    assert.deepEqual(yield* sql`SELECT * FROM relay_items`, []);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
 
