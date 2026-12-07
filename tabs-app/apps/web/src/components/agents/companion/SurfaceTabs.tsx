@@ -5,6 +5,7 @@ import {
   GitPullRequestIcon,
   GlobeIcon,
   ListOrderedIcon,
+  LinkIcon,
   PlusIcon,
   SmartphoneIcon,
   MessageSquareMoreIcon,
@@ -130,10 +131,19 @@ export const surfaces = [
   },
 ] as const;
 
-export type SurfaceDefinition = (typeof surfaces)[number];
+const linkedSurface = {
+  id: "linked",
+  label: "Linked conversations",
+  Icon: LinkIcon,
+  key: "",
+  tint: "#7cb7da",
+  color: "text-sky-600 dark:text-sky-400",
+} as const;
+
+export type SurfaceDefinition = (typeof surfaces)[number] | typeof linkedSurface;
 
 export function surfaceFor(kind: RightPanelTab): SurfaceDefinition {
-  return surfaces.find((item) => item.id === kind)!;
+  return kind === "linked" ? linkedSurface : surfaces.find((item) => item.id === kind)!;
 }
 
 /** Single-letter shortcuts (B, T, F…) used by every surface chooser. */
@@ -182,6 +192,7 @@ export function surfaceInstanceLabel(
   if (instance.kind === "device")
     return instance.title || (number > 1 ? `Device ${number}` : "Device");
   if (instance.kind === "sidechat") return number > 1 ? `Side chat ${number}` : "Side chat";
+  if (instance.kind === "linked") return `Linked conversation ${number}`;
   return instance.kind === "browser" && number > 1
     ? `Browser ${number}`
     : instance.kind === "pr"

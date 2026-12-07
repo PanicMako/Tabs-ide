@@ -1,10 +1,37 @@
-import type { ScopedProjectRef } from "@tabs/contracts";
+import type {
+  DeviceComparisonViewRef,
+  EnvironmentId,
+  ScopedProjectRef,
+  ThreadId,
+} from "@tabs/contracts";
 import { create } from "zustand";
-import type { DeviceComparisonViewRef } from "@tabs/contracts";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createMemoryStorage } from "~/lib/storage";
 import type { DesktopHtmlSource } from "../components/desktop/desktopBrowserLinks";
 import type { RightPanelTab } from "./rightPanelStore";
+
+export interface LinkedCompanionTarget {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}
+
+function linkedSurface(target: LinkedCompanionTarget): CompanionSurface {
+  const { viaEnvironmentId, environmentId, threadId } = target;
+  return {
+    id: `linked:${JSON.stringify([viaEnvironmentId, environmentId, threadId])}`,
+    kind: "linked",
+    linkedThread: { viaEnvironmentId, environmentId, threadId },
+  };
+}
+
+function isLinkedTarget(
+  target: LinkedCompanionTarget | undefined,
+): target is LinkedCompanionTarget {
+  return [target?.viaEnvironmentId, target?.environmentId, target?.threadId].every(
+    (id) => typeof id === "string" && id.trim() !== "",
+  );
+}
 
 export interface CompanionSurface {
   id: string;
@@ -32,6 +59,7 @@ export interface CompanionSurface {
   floatY?: number;
   /** Side chat tabs: the hidden fork this tab shows. */
   sideChatThreadId?: string;
+  linkedThread?: LinkedCompanionTarget;
 }
 export interface CompanionWorkspace {
   tabs: CompanionSurface[];
@@ -42,9 +70,10 @@ interface CompanionSurfaceState {
   workspaces: Record<string, CompanionWorkspace>;
   open: (
     scope: string,
-    kind: RightPanelTab,
+    kind: Exclude<RightPanelTab, "linked">,
     initial?: Partial<Omit<CompanionSurface, "id" | "kind">>,
   ) => string;
+  openLinkedThread: (scope: string, target: LinkedCompanionTarget) => void;
   activate: (scope: string, id: string) => void;
   moveBrowser: (sourceScope: string, destinationScope: string, id: string) => boolean;
   close: (scope: string, id: string) => void;
@@ -77,6 +106,25 @@ export const useCompanionSurfaceStore = create<CompanionSurfaceState>()(
           },
         }));
         return id;
+      },
+      openLinkedThread: (scope, target) => {
+        if (!isLinkedTarget(target)) return;
+        const tab = linkedSurface(target);
+        set((state) => {
+          const workspace = state.workspaces[scope] ?? EMPTY_COMPANION_WORKSPACE;
+          if (workspace.activeId === tab.id) return state;
+          return {
+            workspaces: {
+              ...state.workspaces,
+              [scope]: {
+                tabs: workspace.tabs.some((entry) => entry.id === tab.id)
+                  ? workspace.tabs
+                  : [...workspace.tabs, tab],
+                activeId: tab.id,
+              },
+            },
+          };
+        });
       },
       activate: (scope, id) =>
         set((state) => {
@@ -144,6 +192,7 @@ export const useCompanionSurfaceStore = create<CompanionSurfaceState>()(
           const current = workspace.tabs.find((tab) => tab.id === id);
           if (
             !current ||
+            current.kind === "linked" ||
             Object.entries(changes).every(
               ([key, value]) => current[key as keyof CompanionSurface] === value,
             )
@@ -162,6 +211,35 @@ export const useCompanionSurfaceStore = create<CompanionSurfaceState>()(
     }),
     {
       name: "tabs:companion-workspaces:v1",
+      merge: (persisted, current) => {
+        const workspaces = (persisted as Pick<CompanionSurfaceState, "workspaces"> | undefined)
+          ?.workspaces;
+        if (!workspaces) return current;
+        return {
+          ...current,
+          workspaces: Object.fromEntries(
+            Object.entries(workspaces).flatMap(([scope, workspace]) => {
+              if (!workspace || !Array.isArray(workspace.tabs)) return [];
+              const tabs = workspace.tabs.flatMap((tab) => {
+                if (!tab || typeof tab !== "object") return [];
+                if (tab.kind !== "linked") return [tab];
+                return isLinkedTarget(tab.linkedThread) ? [linkedSurface(tab.linkedThread)] : [];
+              });
+              return [
+                [
+                  scope,
+                  {
+                    tabs,
+                    activeId: tabs.some((tab) => tab.id === workspace.activeId)
+                      ? workspace.activeId
+                      : null,
+                  },
+                ] as const,
+              ];
+            }),
+          ),
+        };
+      },
       storage: createJSONStorage(() =>
         typeof localStorage !== "undefined" ? localStorage : createMemoryStorage(),
       ),

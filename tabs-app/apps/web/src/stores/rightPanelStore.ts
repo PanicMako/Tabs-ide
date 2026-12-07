@@ -11,7 +11,8 @@ export type RightPanelTab =
   | "stash"
   | "queue"
   | "device"
-  | "sidechat";
+  | "sidechat"
+  | "linked";
 
 interface RightPanelState {
   readonly isOpen: boolean;
@@ -63,6 +64,7 @@ export const useRightPanelStore = create<RightPanelState>()(
       partialize: (state) => ({
         isOpen: state.isOpen,
         activeTab: state.activeTab,
+        ...(state.activeTab === "linked" && { choosingSurface: state.choosingSurface }),
       }),
     },
   ),

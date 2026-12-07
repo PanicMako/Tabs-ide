@@ -84,6 +84,7 @@ const DiffPanelSheet = (props: {
 
 import { useRightPanelStore } from "~/stores/rightPanelStore";
 import { consumeDesktopBrowserMaximize } from "~/components/desktop/desktopBrowserLinks";
+import { registerLinkedCompanionHost } from "~/lib/openLinkedThreadInCompanion";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import {
   registerCompanionPullRequestLinkHost,
@@ -278,6 +279,14 @@ function ChatThreadRouteView() {
       useCompanionSurfaceStore.getState().open(companionScope, "pr");
       useRightPanelStore.getState().openPanel("pr");
       return true;
+    });
+  }, [companionScope, routeThreadExists]);
+
+  useEffect(() => {
+    if (!routeThreadExists) return;
+    return registerLinkedCompanionHost((target) => {
+      useCompanionSurfaceStore.getState().openLinkedThread(companionScope, target);
+      useRightPanelStore.getState().openPanel("linked");
     });
   }, [companionScope, routeThreadExists]);
 

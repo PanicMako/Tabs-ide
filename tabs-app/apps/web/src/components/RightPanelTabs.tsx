@@ -36,6 +36,7 @@ import { CompanionDiffPanel } from "./agents/companion/CompanionDiffPanel";
 import { CompanionDesignShell } from "./agents/companion/designs/CompanionDesignShell";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import SideChatPane from "./chat/SideChatPane";
+import { LinkedCompanionThread } from "./chat/LinkedThreadsHost";
 import {
   deleteSideChatThread,
   isUnusedSideChat,
@@ -114,12 +115,13 @@ export const RightPanelTabs = memo(function RightPanelTabs({
     const existing = workspace.tabs.find((tab) => tab.kind === activeTab);
     if (existing) store.activate(scope, existing.id);
     // A side chat tab exists only for a thread that was forked; there is nothing to open blank.
-    else if (activeTab === "sidechat") setChoosing(true);
+    else if (activeTab === "sidechat" || activeTab === "linked") setChoosing(true);
     else store.open(scope, activeTab);
   }, [active?.kind, activeTab, choosing, scope, workspace.tabs, setActiveTab, setChoosing]);
 
   const handleSelectTab = useCallback(
     (tab: RightPanelTab) => {
+      if (tab === "linked") return;
       if (tab === "sidechat") {
         if (sideChatReason !== null) {
           toastManager.add({
@@ -276,6 +278,10 @@ export const RightPanelTabs = memo(function RightPanelTabs({
     ) : (
       <CompanionPRPanel key={threadId} threadId={threadId} />
     )
+  ) : active.kind === "linked" ? (
+    visible && active.linkedThread ? (
+      <LinkedCompanionThread key={active.id} target={active.linkedThread} />
+    ) : null
   ) : active.kind === "sidechat" ? (
     threadId && (environmentId ?? target?.environmentId) && active.sideChatThreadId ? (
       <SideChatPane

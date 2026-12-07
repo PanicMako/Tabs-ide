@@ -1,6 +1,38 @@
-import { beforeEach, expect, it } from "vitest";
-import { useCompanionSurfaceStore as store } from "./companionSurfaceStore";
+import { EnvironmentId, ThreadId } from "@tabs/contracts";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useCompanionSurfaceStore } from "./companionSurfaceStore";
+import { useRightPanelStore } from "./rightPanelStore";
+
+const storage = vi.hoisted(() => {
+  const items = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => items.set(key, value),
+    removeItem: (key: string) => items.delete(key),
+    clear: () => items.clear(),
+  };
+  vi.stubGlobal("localStorage", storage);
+  return storage;
+});
+
+const scope = "primary:local-thread";
+const storageKey = "tabs:companion-workspaces:v1";
+const panelStorageKey = "tabs:right-panel-state:v3";
+const target = {
+  viaEnvironmentId: EnvironmentId.make("source"),
+  environmentId: EnvironmentId.make("peer"),
+  threadId: ThreadId.make("thread"),
+};
+
+const store = useCompanionSurfaceStore;
 beforeEach(() => store.setState({ workspaces: {} }));
+
+afterEach(() => {
+  useRightPanelStore.setState({ isOpen: false, activeTab: "diff", choosingSurface: true });
+  storage.clear();
+});
+afterAll(() => vi.unstubAllGlobals());
+
 it("opens independent browsers while reusing singleton tools within each thread", () => {
   const a = store.getState().open("thread-a", "browser");
   const b = store.getState().open("thread-a", "browser");
@@ -52,4 +84,57 @@ it("opens one tab per side chat and keeps each one's thread", () => {
   expect(store.getState().workspaces.p?.tabs.map((tab) => tab.sideChatThreadId)).toEqual([
     "side-2",
   ]);
+});
+
+it("focuses an existing linked tab only when all three identities match", () => {
+  const store = useCompanionSurfaceStore.getState();
+  const local = store.open(scope, "files");
+  store.openLinkedThread(scope, target);
+  const first = useCompanionSurfaceStore.getState().workspaces[scope]?.activeId;
+
+  store.openLinkedThread(scope, {
+    ...target,
+    viaEnvironmentId: EnvironmentId.make("second-source"),
+  });
+  const second = useCompanionSurfaceStore.getState().workspaces[scope]?.activeId;
+  expect(second).not.toBe(first);
+
+  store.openLinkedThread(scope, target);
+  const workspace = useCompanionSurfaceStore.getState().workspaces[scope];
+  expect(workspace?.tabs.map((tab) => tab.id)).toEqual([local, first, second]);
+  expect(workspace?.activeId).toBe(first);
+});
+
+it("restores only linked identities and preserves existing local tabs", async () => {
+  const store = useCompanionSurfaceStore.getState();
+  const local = store.open(scope, "browser", { url: "https://example.test/" });
+  store.openLinkedThread(scope, { ...target, transcript: "secret" } as typeof target);
+  useRightPanelStore.getState().openPanel("linked");
+  const persisted = storage.getItem(storageKey);
+  const panel = storage.getItem(panelStorageKey);
+  expect(persisted).not.toBeNull();
+  expect(panel).not.toBeNull();
+  expect(persisted).not.toContain("secret");
+  const tabs = useCompanionSurfaceStore.getState().workspaces[scope]?.tabs;
+  const linked = tabs?.find((tab) => tab.kind === "linked");
+  expect(linked).toEqual({ id: expect.any(String), kind: "linked", linkedThread: target });
+
+  useCompanionSurfaceStore.setState({ workspaces: {} });
+  useRightPanelStore.setState({ isOpen: false, activeTab: "diff", choosingSurface: true });
+  storage.setItem(storageKey, persisted!);
+  storage.setItem(panelStorageKey, panel!);
+  await useCompanionSurfaceStore.persist.rehydrate();
+  await useRightPanelStore.persist.rehydrate();
+  expect(useCompanionSurfaceStore.getState().workspaces[scope]).toMatchObject({
+    activeId: linked?.id,
+    tabs: [
+      { kind: "browser", id: local, url: "https://example.test/" },
+      { kind: "linked", id: linked?.id, linkedThread: target },
+    ],
+  });
+  expect(useRightPanelStore.getState()).toMatchObject({
+    isOpen: true,
+    activeTab: "linked",
+    choosingSurface: false,
+  });
 });

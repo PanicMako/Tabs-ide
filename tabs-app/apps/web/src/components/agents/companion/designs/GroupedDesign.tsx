@@ -8,7 +8,7 @@ import {
   useStaggerIn,
   useSurfaceEnter,
 } from "./motion";
-import { SurfaceChooser, surfaceInstanceLabel } from "../SurfaceTabs";
+import { SurfaceChooser, surfaceFor, surfaceInstanceLabel } from "../SurfaceTabs";
 import {
   PanelControls,
   SurfaceBody,
@@ -28,6 +28,10 @@ export function GroupedDesign(props: CompanionDesignProps) {
   const browsers = props.instances.filter((item) => item.kind === "browser");
   const devices = props.instances.filter((item) => item.kind === "device");
   const sideChats = props.instances.filter((item) => item.kind === "sidechat");
+  const linkedConversations = props.instances.filter((item) => item.kind === "linked");
+  const availableSurfaces = linkedConversations.length
+    ? [...surfaces, surfaceFor("linked")]
+    : surfaces;
   const segments = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLSpanElement>(null);
   const homeRef = useRef<HTMLDivElement>(null);
@@ -88,7 +92,7 @@ export function GroupedDesign(props: CompanionDesignProps) {
           >
             <SurfacesGlyph />
           </button>
-          {surfaces.map((surface) => {
+          {availableSurfaces.map((surface) => {
             const selected = !home && active?.kind === surface.id;
             // A surface with a tab already open stays reachable; only starting a new one is refused.
             const unavailable =
@@ -108,7 +112,9 @@ export function GroupedDesign(props: CompanionDesignProps) {
                 title={
                   unavailable
                     ? props.disabledSurfaces?.[surface.id]
-                    : `${surface.label} · ${surface.key.toUpperCase()}`
+                    : surface.key
+                      ? `${surface.label} · ${surface.key.toUpperCase()}`
+                      : surface.label
                 }
                 aria-disabled={unavailable || undefined}
                 onClick={() => {
@@ -173,6 +179,18 @@ export function GroupedDesign(props: CompanionDesignProps) {
           onClose={props.onCloseInstance}
           onNew={() => props.onOpen("sidechat")}
           newLabel="Start another side chat"
+        />
+      )}
+      {!home && active?.kind === "linked" && (
+        <SurfaceSubTabs
+          label="Linked conversation tabs"
+          tabs={linkedConversations.map((item) => ({
+            id: item.id,
+            label: surfaceInstanceLabel(props.instances, item),
+          }))}
+          activeId={active.id}
+          onSelect={props.onSelectInstance}
+          onClose={props.onCloseInstance}
         />
       )}
       <SurfaceBody label={active ? surfaceInstanceLabel(props.instances, active) : "Surfaces"}>

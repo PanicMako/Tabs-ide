@@ -1,21 +1,39 @@
 // @vitest-environment happy-dom
+import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
-import { LinkedThreadsHost } from "./LinkedThreadsHost";
+import {
+  LinkedCompanionThread,
+  LinkedConversationPage,
+  LinkedThreadsHost,
+} from "./LinkedThreadsHost";
 import { PeerThreadAccessError } from "~/connection/peerLinks";
+import { registerLinkedCompanionHost } from "~/lib/openLinkedThreadInCompanion";
 
 const f = vi.hoisted(() => ({
   retry: vi.fn(),
   dispose: vi.fn(),
+  navigate: vi.fn(),
+  back: vi.fn(),
+  canGoBack: vi.fn(),
+  read: vi.fn(),
+  list: vi.fn(async () => ({ projects: [], threads: [], canOperate: true })),
+  open: vi.fn(),
+  unlink: (_id: string) => {},
   publish: (_state: unknown) => {},
-  target: { environmentId: "peer", threadId: "thread" },
+  target: { environmentId: "peer", threadId: "thread" } as {
+    environmentId: string;
+    threadId: string;
+    viaEnvironmentId?: string;
+  },
 }));
 vi.mock("./linkedThreadReader", () => ({
   loadingLinkedThread: { phase: "loading", snapshot: null },
-  readLinkedThread: (_target: unknown, publish: (state: unknown) => void) => {
+  readLinkedThread: (target: unknown, publish: (state: unknown) => void) => {
+    f.read(target);
     f.publish = publish;
     return { retry: f.retry, dispose: f.dispose };
   },
@@ -27,15 +45,47 @@ vi.mock("~/connection/peerLinks", () => ({
   getPeerThreadHistory: vi.fn(),
   getPeerThreadItem: vi.fn(),
   listPeerLinkNames: async () => [],
-  listPeerThreads: async () => ({ projects: [], threads: [], canOperate: true }),
-  openLinkedThread: vi.fn(),
+  listPeerThreads: f.list,
+  openLinkedThread: f.open,
   readLinkedThreadTarget: () => f.target,
   subscribeToLinkedThreadOpens: () => () => {},
+  subscribeToPeerEnvironmentUnlinks: (listener: (id: string) => void) => {
+    f.unlink = listener;
+    return () => {
+      f.unlink = () => {};
+    };
+  },
 }));
-vi.mock("~/connection/environmentApiRegistry", () => ({ connectedEnvironmentIds: () => [] }));
+vi.mock("~/connection/environmentApiRegistry", () => ({
+  connectedEnvironmentIds: () => [],
+  getPrimaryEnvironmentId: () => "primary-machine",
+  isPrimaryEnvironment: (id?: string) => id === undefined || id === "primary-machine",
+}));
 vi.mock("~/state/threadVisibility", () => ({ threadTagVisibilityAtom: {} }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ allowsLinkedRow: () => true }) }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useRouter: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => f.navigate,
+  useRouter: () => ({ history: { canGoBack: f.canGoBack, back: f.back } }),
+  Link: ({
+    params,
+    children,
+    onClick,
+  }: {
+    params: { viaEnvironmentId: string; linkedEnvironmentId: string; linkedThreadId: string };
+    children: ReactNode;
+    onClick?: React.MouseEventHandler<HTMLAnchorElement>;
+  }) => (
+    <a
+      href={`/linked/${params.viaEnvironmentId}/${params.linkedEnvironmentId}/${params.linkedThreadId}`}
+      onClick={(event) => {
+        onClick?.(event);
+        event.preventDefault();
+      }}
+    >
+      {children}
+    </a>
+  ),
+}));
 vi.mock("~/lib/utils", () => ({ cn: () => "", newCommandId: () => "command" }));
 vi.mock("../ChatMarkdown", () => ({ default: ({ text }: { text: string }) => <p>{text}</p> }));
 vi.mock("../ui/button", () => ({ Button: "button" }));
@@ -57,6 +107,7 @@ vi.mock("../ui/select", () => ({
 }));
 
 it("holds transcript text read-only with keyboard-native Retry, then removes it on denial or switch", async () => {
+  f.target = { environmentId: "peer", threadId: "thread" };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement("div");
@@ -79,6 +130,9 @@ it("holds transcript text read-only with keyboard-native Retry, then removes it 
   };
   try {
     await act(async () => render());
+    expect(host.querySelector("a")?.getAttribute("href")).toBe(
+      "/linked/primary-machine/peer/thread",
+    );
     await act(async () => f.publish({ phase: "live", snapshot }));
     expect(host.querySelector("textarea")).not.toBeNull();
     await act(async () =>
@@ -117,6 +171,197 @@ it("holds transcript text read-only with keyboard-native Retry, then removes it 
   } finally {
     await act(async () => root.unmount());
     queryClient.clear();
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reopens a routed linked conversation through its saved source and clears content on denial", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  f.read.mockClear();
+  f.navigate.mockClear();
+  f.back.mockClear();
+  const target = {
+    viaEnvironmentId: EnvironmentId.make("source"),
+    environmentId: EnvironmentId.make("peer"),
+    threadId: ThreadId.make("thread"),
+  };
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(["peer-threads", "source", "peer"], {
+    projects: [],
+    canOperate: false,
+    threads: [
+      { threadId: "thread", title: "Selected", projectTitle: "Project", status: "idle" },
+      { threadId: "other", title: "Other", projectTitle: "Project", status: "idle" },
+    ],
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    f.list.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <LinkedConversationPage target={target} />
+        </QueryClientProvider>,
+      ),
+    );
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(f.read).toHaveBeenCalledWith(target);
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="Linked conversation"]'));
+
+    const select = Array.from(host.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Other"),
+    );
+    expect(select).toBeInstanceOf(HTMLButtonElement);
+    await act(async () => select?.click());
+    expect(f.navigate).toHaveBeenCalledWith({
+      to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+      params: {
+        viaEnvironmentId: "source",
+        linkedEnvironmentId: "peer",
+        linkedThreadId: "other",
+      },
+    });
+
+    const verified = {
+      phase: "live",
+      snapshot: {
+        canOperate: false,
+        projection: {
+          thread: { title: "Verified title" },
+          runtimeRequests: [],
+          runs: [],
+          visibleTurnItems: [
+            { item: { id: "item", type: "user_message", text: "Verified transcript" } },
+          ],
+        },
+      },
+    };
+    await act(async () => f.publish(verified));
+    expect(host.textContent).toContain("Verified transcript");
+    await act(async () => f.unlink("peer"));
+    expect(host.textContent).toContain("Verified transcript");
+    expect(host.querySelector("textarea")).toBeNull();
+    await act(async () =>
+      f.publish({
+        phase: "denied",
+        snapshot: null,
+        error: new PeerThreadAccessError("Access ended"),
+      }),
+    );
+    expect(host.textContent).not.toContain("Verified transcript");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Access ended");
+
+    const back = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Back",
+    );
+    f.canGoBack.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    await act(async () => back?.click());
+    expect(f.back).toHaveBeenCalledOnce();
+    await act(async () => back?.click());
+    expect(f.navigate).toHaveBeenLastCalledWith({ to: "/" });
+
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <LinkedConversationPage
+            key="primary"
+            target={{ ...target, viaEnvironmentId: EnvironmentId.make("primary-machine") }}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => f.publish(verified));
+    expect(host.textContent).toContain("Verified transcript");
+    await act(async () => f.unlink("unrelated-peer"));
+    expect(host.textContent).toContain("Verified transcript");
+    f.dispose.mockClear();
+    await act(async () => f.unlink("peer"));
+    expect(host.textContent).not.toContain("Verified transcript");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "This linked environment was unlinked.",
+    );
+    expect(f.dispose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    queryClient.clear();
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a side panel with the saved source and clears the shared viewer on denial or unlink", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  f.target = { environmentId: "peer", threadId: "thread" };
+  f.read.mockClear();
+  f.open.mockClear();
+  const open = vi.fn();
+  const unregister = registerLinkedCompanionHost(open);
+  const target = {
+    viaEnvironmentId: EnvironmentId.make("primary-machine"),
+    environmentId: EnvironmentId.make("peer"),
+    threadId: ThreadId.make("thread"),
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (child: ReactNode) =>
+    root.render(<QueryClientProvider client={client}>{child}</QueryClientProvider>);
+  const verified = {
+    phase: "live",
+    snapshot: {
+      canOperate: false,
+      projection: {
+        thread: { title: "Verified title" },
+        runtimeRequests: [],
+        runs: [],
+        visibleTurnItems: [{ item: { id: "item", type: "user_message", text: "Peer transcript" } }],
+      },
+    },
+  };
+  try {
+    await act(async () => render(<LinkedThreadsHost />));
+    const sidePanel = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Open in side panel",
+    );
+    expect(sidePanel).toBeInstanceOf(HTMLButtonElement);
+    await act(async () => sidePanel?.click());
+    expect(open).toHaveBeenCalledWith(target);
+    expect(f.open).toHaveBeenCalledWith(null);
+
+    await act(async () => render(<LinkedCompanionThread target={target} />));
+    expect(f.read).toHaveBeenLastCalledWith(target);
+    expect(host.querySelector("a")?.getAttribute("href")).toBe(
+      "/linked/primary-machine/peer/thread",
+    );
+    await act(async () => f.publish(verified));
+    expect(host.textContent).toContain("Peer transcript");
+    expect(host.querySelector("textarea")).toBeNull();
+    await act(async () =>
+      f.publish({
+        phase: "denied",
+        snapshot: null,
+        error: new PeerThreadAccessError("Access ended"),
+      }),
+    );
+    expect(host.textContent).not.toContain("Peer transcript");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Access ended");
+
+    await act(async () => f.publish(verified));
+    f.dispose.mockClear();
+    await act(async () => f.unlink("peer"));
+    expect(host.textContent).not.toContain("Peer transcript");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "This linked environment was unlinked.",
+    );
+    expect(f.dispose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    unregister();
+    client.clear();
     host.remove();
     vi.unstubAllGlobals();
   }

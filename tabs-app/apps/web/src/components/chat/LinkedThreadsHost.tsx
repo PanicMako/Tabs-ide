@@ -1,5 +1,5 @@
+import { EnvironmentId } from "@tabs/contracts";
 import type {
-  EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
   PeerThreadAction,
@@ -13,7 +13,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 
 import {
   actOnPeerThread,
@@ -27,10 +27,21 @@ import {
   openLinkedThread,
   readLinkedThreadTarget,
   subscribeToLinkedThreadOpens,
+  subscribeToPeerEnvironmentUnlinks,
 } from "~/connection/peerLinks";
-import { connectedEnvironmentIds } from "~/connection/environmentApiRegistry";
+import {
+  connectedEnvironmentIds,
+  getPrimaryEnvironmentId,
+  isPrimaryEnvironment,
+} from "~/connection/environmentApiRegistry";
 import { threadTagVisibilityAtom } from "~/state/threadVisibility";
 import { cn, newCommandId } from "~/lib/utils";
+import {
+  hasLinkedCompanionHost,
+  openLinkedThreadInCompanion,
+  subscribeToLinkedCompanionHost,
+} from "~/lib/openLinkedThreadInCompanion";
+import type { LinkedCompanionTarget } from "~/stores/companionSurfaceStore";
 import ChatMarkdown from "../ChatMarkdown";
 import {
   loadingLinkedThread,
@@ -645,7 +656,13 @@ function StartLinkedThread({
   );
 }
 
-function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
+function LinkedThreadHandoff({
+  target,
+  inDialog,
+}: {
+  readonly target: ThreadTarget;
+  readonly inDialog: boolean;
+}) {
   const navigate = useNavigate();
   const router = useRouter();
   const id = useId();
@@ -654,6 +671,13 @@ function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
   const [host, setHost] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const direct = connectedEnvironmentIds().includes(target.environmentId);
   if (!direct && !window.desktopBridge) return null;
 
@@ -669,7 +693,8 @@ function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
         ? ({ type: "connected" } as const)
         : await connectLinkedPeer(target, manualPairing);
       if (
-        readLinkedThreadTarget() !== startedTarget ||
+        !mounted.current ||
+        (inDialog && readLinkedThreadTarget() !== startedTarget) ||
         router.state.location.href !== startedLocation
       ) {
         return;
@@ -684,7 +709,7 @@ function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
         to: "/$environmentId/$threadId",
         params: { environmentId: target.environmentId, threadId: target.threadId },
       });
-      if (readLinkedThreadTarget() === startedTarget) openLinkedThread(null);
+      if (inDialog && readLinkedThreadTarget() === startedTarget) openLinkedThread(null);
     } catch (failure) {
       setError(failureText(failure));
     } finally {
@@ -759,13 +784,29 @@ function LinkedThreadHandoff({ target }: { readonly target: ThreadTarget }) {
   );
 }
 
-function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarget }) {
+function LinkedThreadBrowser({
+  target,
+  inDialog,
+  inCompanion = false,
+  onOpen,
+}: {
+  readonly target: LinkedThreadOpenTarget;
+  readonly inDialog: boolean;
+  readonly inCompanion?: boolean;
+  readonly onOpen?: (target: LinkedThreadOpenTarget) => void;
+}) {
   const queryClient = useQueryClient();
+  const canOpenCompanion = useSyncExternalStore(
+    subscribeToLinkedCompanionHost,
+    hasLinkedCompanionHost,
+    () => false,
+  );
   const [creating, setCreating] = useState(false);
   const visibility = useAtomValue(threadTagVisibilityAtom);
   const directory = useQuery({
     queryKey: ["linked-environment-names", target.viaEnvironmentId],
     queryFn: () => listPeerLinkNames(target.viaEnvironmentId),
+    enabled: !inCompanion,
   });
   const manifestKey = ["peer-threads", target.viaEnvironmentId, target.environmentId] as const;
   const manifest = useQuery({
@@ -828,7 +869,7 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
         void queryClient.invalidateQueries({ queryKey: manifestKey });
         if (input.type === "launch") {
           setCreating(false);
-          openLinkedThread({ ...target, threadId });
+          onOpen?.({ ...target, threadId });
         }
         complete?.();
       },
@@ -838,26 +879,70 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
   function select(threadId: ThreadId) {
     operation.reset();
     setCreating(false);
-    openLinkedThread({ ...target, threadId });
+    onOpen?.({ ...target, threadId });
+  }
+
+  if (inCompanion && target.threadId) {
+    const error = manifestDenied ? manifest.error : operation.error;
+    if (error instanceof PeerThreadAccessError || missingThread) {
+      return (
+        <p role="alert" className="dlg-state-line p-4 text-destructive-foreground">
+          {error instanceof PeerThreadAccessError
+            ? failureText(error)
+            : "This link does not have access to that thread."}
+        </p>
+      );
+    }
+    if (hiddenThread) {
+      return <p className="dlg-state-line p-4">This thread is hidden by tag preferences.</p>;
+    }
+    return (
+      <LinkedThreadView
+        target={{ ...target, threadId: target.threadId }}
+        pendingAction={operation.isPending}
+        actionError={operation.error}
+        canOperate={manifest.data?.canOperate === true && !manifest.error}
+        onAct={onAct}
+      />
+    );
   }
 
   const currentPeerLabel = directory.data?.find(
     (link) => link.environmentId === target.environmentId,
   )?.label;
+  const Head = inDialog ? DialogHeader : "header";
+  const Panel = inDialog ? DialogPanel : "div";
+  const primaryEnvironmentId = getPrimaryEnvironmentId();
+  const viaEnvironmentId = target.viaEnvironmentId ?? primaryEnvironmentId;
+  const companionSource = isPrimaryEnvironment(target.viaEnvironmentId)
+    ? primaryEnvironmentId
+      ? EnvironmentId.make(primaryEnvironmentId)
+      : undefined
+    : target.viaEnvironmentId;
+  const fullViewThread =
+    inDialog && !creating && !manifestDenied && !missingThread && !hiddenThread
+      ? target.threadId
+      : undefined;
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>Linked threads</DialogTitle>
-        <DialogDescription>
-          <span className="sr-only">{currentPeerLabel ?? "Linked environment"}</span>
-        </DialogDescription>
-        {(directory.data?.length ?? 0) > 1 ? (
+      <Head className={inDialog ? undefined : "shrink-0 border-b border-border px-4 py-3"}>
+        {inDialog ? (
+          <>
+            <DialogTitle>Linked threads</DialogTitle>
+            <DialogDescription>
+              <span className="sr-only">{currentPeerLabel ?? "Linked environment"}</span>
+            </DialogDescription>
+          </>
+        ) : (
+          <h1 className="text-sm font-semibold">Linked conversation</h1>
+        )}
+        {inDialog && (directory.data?.length ?? 0) > 1 ? (
           <Select
             value={target.environmentId}
             disabled={operation.isPending}
             onValueChange={(environmentId: EnvironmentId | null) => {
               if (environmentId)
-                openLinkedThread({ environmentId, viaEnvironmentId: target.viaEnvironmentId });
+                onOpen?.({ environmentId, viaEnvironmentId: target.viaEnvironmentId });
             }}
           >
             <SelectTrigger aria-label="Linked environment" size="sm">
@@ -874,8 +959,45 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
         ) : (
           <p className="dlg-state-line">{currentPeerLabel ?? "Linked environment"}</p>
         )}
-      </DialogHeader>
-      <DialogPanel className="flex min-h-0 flex-1 flex-col overflow-hidden p-0 sm:flex-row">
+        {fullViewThread && viaEnvironmentId && (
+          <Link
+            className="w-fit rounded-sm text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
+            params={{
+              viaEnvironmentId,
+              linkedEnvironmentId: target.environmentId,
+              linkedThreadId: fullViewThread,
+            }}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                openLinkedThread(null);
+              }
+            }}
+          >
+            Open linked conversation in workspace
+          </Link>
+        )}
+        {canOpenCompanion && fullViewThread && companionSource && (
+          <Button
+            size="xs"
+            variant="outline"
+            className="w-fit"
+            onClick={() => {
+              if (
+                openLinkedThreadInCompanion({
+                  viaEnvironmentId: companionSource,
+                  environmentId: target.environmentId,
+                  threadId: fullViewThread,
+                })
+              )
+                openLinkedThread(null);
+            }}
+          >
+            Open in side panel
+          </Button>
+        )}
+      </Head>
+      <Panel className="flex min-h-0 flex-1 flex-col overflow-hidden p-0 sm:flex-row">
         <aside
           aria-label="Linked thread list"
           className="flex min-h-0 shrink-0 flex-col border-b border-border/50 sm:w-64 sm:border-b-0 sm:border-r"
@@ -942,8 +1064,9 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {!creating && target.threadId && !manifestDenied && !missingThread && !hiddenThread && (
             <LinkedThreadHandoff
-              key={target.threadId}
+              key={`handoff:${target.threadId}`}
               target={{ ...target, threadId: target.threadId }}
+              inDialog={inDialog}
             />
           )}
           {manifestDenied || missingThread ? (
@@ -974,8 +1097,106 @@ function LinkedThreadBrowser({ target }: { readonly target: LinkedThreadOpenTarg
             <p className="dlg-state-line p-5">Select a thread.</p>
           )}
         </div>
-      </DialogPanel>
+      </Panel>
     </>
+  );
+}
+
+function useLinkedEnvironmentUnlinked(target: ThreadTarget) {
+  const [explicitlyUnlinked, setExplicitlyUnlinked] = useState(false);
+  useEffect(
+    () =>
+      subscribeToPeerEnvironmentUnlinks((id) => {
+        if (id === target.environmentId && isPrimaryEnvironment(target.viaEnvironmentId)) {
+          setExplicitlyUnlinked(true);
+        }
+      }),
+    [target.environmentId, target.viaEnvironmentId],
+  );
+  return explicitlyUnlinked;
+}
+
+function UnlinkedConversationNotice() {
+  return (
+    <p role="alert" className="dlg-state-line p-5 text-destructive-foreground">
+      This linked environment was unlinked.
+    </p>
+  );
+}
+
+export function LinkedCompanionThread({ target }: { readonly target: LinkedCompanionTarget }) {
+  const unlinked = useLinkedEnvironmentUnlinked(target);
+  return (
+    <section aria-label="Linked conversation" className="flex h-full min-h-0 flex-col">
+      <div className="border-b border-border px-3 py-2">
+        <Link
+          className="rounded-sm text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+          to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
+          params={{
+            viaEnvironmentId: target.viaEnvironmentId,
+            linkedEnvironmentId: target.environmentId,
+            linkedThreadId: target.threadId,
+          }}
+        >
+          Open linked conversation in workspace
+        </Link>
+      </div>
+      {unlinked ? (
+        <UnlinkedConversationNotice />
+      ) : (
+        <LinkedThreadBrowser target={target} inDialog={false} inCompanion />
+      )}
+    </section>
+  );
+}
+
+export function LinkedConversationPage({ target }: { readonly target: ThreadTarget }) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const heading = useRef<HTMLElement | null>(null);
+  const explicitlyUnlinked = useLinkedEnvironmentUnlinked(target);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <section
+      ref={heading}
+      tabIndex={-1}
+      aria-label="Linked conversation"
+      className="flex h-full min-h-0 flex-col"
+    >
+      <div className="border-b border-border px-3 py-2">
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            if (router.history.canGoBack()) router.history.back();
+            else void navigate({ to: "/" });
+          }}
+        >
+          Back
+        </Button>
+      </div>
+      {explicitlyUnlinked ? (
+        <UnlinkedConversationNotice />
+      ) : (
+        <LinkedThreadBrowser
+          target={target}
+          inDialog={false}
+          onOpen={(next) => {
+            if (!next.threadId || !next.viaEnvironmentId) return;
+            void navigate({
+              to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+              params: {
+                viaEnvironmentId: next.viaEnvironmentId,
+                linkedEnvironmentId: next.environmentId,
+                linkedThreadId: next.threadId,
+              },
+            });
+          }}
+        />
+      )}
+    </section>
   );
 }
 
@@ -997,6 +1218,8 @@ export function LinkedThreadsHost() {
           <LinkedThreadBrowser
             key={JSON.stringify([target.viaEnvironmentId, target.environmentId])}
             target={target}
+            inDialog
+            onOpen={openLinkedThread}
           />
         )}
       </DialogContent>

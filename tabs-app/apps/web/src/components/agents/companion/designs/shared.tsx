@@ -129,8 +129,8 @@ export function SurfaceSubTabs({
   activeId: string | null;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
-  onNew: () => void;
-  newLabel: string;
+  onNew?: () => void;
+  newLabel?: string;
   actions?: ReactNode;
   /** When set, a double-click or right-click renames the tab in place. */
   onRename?: ((id: string, title: string) => void) | undefined;
@@ -234,15 +234,17 @@ export function SurfaceSubTabs({
           );
         })}
       </div>
-      <button
-        type="button"
-        className="cd-icon cd-subtabs-new"
-        aria-label={newLabel}
-        title={newLabel}
-        onClick={onNew}
-      >
-        <PlusIcon aria-hidden="true" size={14} />
-      </button>
+      {onNew && newLabel && (
+        <button
+          type="button"
+          className="cd-icon cd-subtabs-new"
+          aria-label={newLabel}
+          title={newLabel}
+          onClick={onNew}
+        >
+          <PlusIcon aria-hidden="true" size={14} />
+        </button>
+      )}
       {actions && <div className="cd-subtabs-actions">{actions}</div>}
     </div>
   );
