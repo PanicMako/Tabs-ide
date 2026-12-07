@@ -173,6 +173,20 @@ describe("resolveFirstRunDecision", () => {
     workspaceFresh: true,
   };
 
+  it("shows the wizard on a fresh install with no remembered session", () => {
+    expect(resolveFirstRunDecision({ ...baseInput }).decision).toBe("wizard");
+  });
+
+  it("skips the wizard when a previous session left open projects, even with the flag lost", () => {
+    expect(resolveFirstRunDecision({ ...baseInput, hasRestorableSession: true }).decision).toBe(
+      "app",
+    );
+    expect(
+      resolveFirstRunDecision({ ...baseInput, projectCount: 1, hasRestorableSession: true })
+        .decision,
+    ).toBe("app");
+  });
+
   it("returns app when onboarding is disabled", () => {
     const result = resolveFirstRunDecision({ ...baseInput, enabled: false });
     expect(result.decision).toBe("app");

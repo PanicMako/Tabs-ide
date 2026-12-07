@@ -32,6 +32,12 @@ export interface FirstRunDecisionInput {
   readonly projectCount: number;
   readonly threadCount: number;
   readonly workspaceFresh: boolean;
+  /**
+   * True when a previous run left open project tabs behind. Such a user is not
+   * new, even if the completed flag was lost or the read model has not
+   * delivered their project yet.
+   */
+  readonly hasRestorableSession?: boolean;
 }
 
 /**
@@ -113,6 +119,10 @@ export function resolveFirstRunDecision(input: FirstRunDecisionInput): {
 
   if (!input.hydrated) {
     return { decision: "pending" };
+  }
+
+  if (input.hasRestorableSession) {
+    return { decision: "app" };
   }
 
   // If user already has multiple projects or multiple threads, they are an existing user

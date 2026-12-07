@@ -236,6 +236,47 @@ describe("workspaceShellStore", () => {
     ).toBe(false);
   });
 
+  it("keeps the only remembered project active while its environment is still loading", () => {
+    const b = makeProject("env-b-project");
+    const base = createDefaultWorkspaceShellPersistedState();
+    const saved = {
+      ...base,
+      session: {
+        ...base.session,
+        openProjectIds: [b.id],
+        activeProjectId: b.id,
+        pendingTabIds: [],
+        activePendingTabId: null,
+      },
+    };
+    const first = syncWorkspaceShellState(saved, [], []);
+    expect(first.session.openProjectIds).toEqual([b.id]);
+    expect(first.session.activeProjectId).toBe(b.id);
+    const second = syncWorkspaceShellState(first, [b], []);
+    expect(second.session.activeProjectId).toBe(b.id);
+    expect(second.session.pendingTabIds).toEqual([]);
+  });
+
+  it("does not open a welcome tab when only dormant projects are remembered", () => {
+    const a = makeProject("dormant-only");
+    const base = createDefaultWorkspaceShellPersistedState();
+    const saved = {
+      ...base,
+      session: { ...base.session, openProjectIds: [a.id], activeProjectId: a.id },
+    };
+    const first = syncWorkspaceShellState(saved, [], []);
+    expect(first.session.pendingTabIds).toEqual([]);
+    expect(first.session.activeProjectId).toBe(a.id);
+    expect(syncWorkspaceShellState(first, [a], []).session.activeProjectId).toBe(a.id);
+  });
+
+  it("opens a pending welcome tab on a fresh install", () => {
+    const first = syncWorkspaceShellState(createDefaultWorkspaceShellPersistedState(), [], []);
+    expect(first.session.openProjectIds).toEqual([]);
+    expect(first.session.pendingTabIds).toHaveLength(1);
+    expect(first.session.activePendingTabId).toBe(first.session.pendingTabIds[0]);
+  });
+
   it.each([true, false])(
     "preserves explicitly persisted Testing=%s across synchronization",
     async (visible) => {

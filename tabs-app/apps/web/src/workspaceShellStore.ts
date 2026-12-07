@@ -979,7 +979,15 @@ export function syncWorkspaceShellState(
         projectIds.has(input.session.activeProjectId) &&
         nextOpenProjectIds.includes(input.session.activeProjectId)
       ? input.session.activeProjectId
-      : (nextOpenProjectIds[0] ?? null);
+      : nextOpenProjectIds.length === 0 &&
+          input.session.activeProjectId &&
+          dormantOpenProjectIds.includes(input.session.activeProjectId)
+        ? // Nothing else is ready to show and the remembered project belongs to an
+          // environment that has not reported yet. Keep it, so it is restored when it
+          // arrives instead of being forgotten. With a live open project available we
+          // show that one instead of waiting on a project that may never return.
+          input.session.activeProjectId
+        : (nextOpenProjectIds[0] ?? null);
 
   if (
     nextOpenProjectIds.length === 0 &&
