@@ -1,7 +1,22 @@
-import type { BrowserWindowConstructorOptions } from "electron";
+import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
+
+export const WINDOW_FULLSCREEN_CHANNEL = "desktop:window-fullscreen";
+
+export function publishWindowFullscreen(window: BrowserWindow): void {
+  const publish = () => {
+    if (!window.isDestroyed()) {
+      window.webContents.send(WINDOW_FULLSCREEN_CHANNEL, window.isFullScreen());
+    }
+  };
+  // Preload is already listening at did-finish-load, including after a reload in full screen.
+  window.webContents.on("did-finish-load", publish);
+  window.on("enter-full-screen", publish);
+  window.on("leave-full-screen", publish);
+}
 
 export function resolveWindowControlsOverlay(isDark: boolean) {
-  return { color: "#00000000", symbolColor: isDark ? "#cfcfcf" : "#202020", height: 52 };
+  // This is the native hit target, independent of the taller Tabs header and renderer zoom.
+  return { color: "#00000000", symbolColor: isDark ? "#cfcfcf" : "#202020", height: 36 };
 }
 
 export function resolveDesktopTitleBarOptions(

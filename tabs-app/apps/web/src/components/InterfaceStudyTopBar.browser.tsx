@@ -4,12 +4,16 @@ import "../interface-study.css";
 import { expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useNativeSurfaceOverlaySuspension } from "../nativeSurfaceOverlay";
-import { cdp, page } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { InterfaceStudyTopBar } from "./InterfaceStudyTopBar";
 import type { Project, Thread } from "../types";
 import type { EnvironmentId, ProjectId } from "@tabs/contracts";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../state/atomRegistry";
+import { useWorkspaceShellState, workspaceShellAtom } from "../state/workspaceShell";
+import { DEFAULT_CODE_CHROME_STATE } from "@tabs/shared/codeChrome";
+import { gitStatusQueryOptions } from "../lib/gitReactQuery";
 
 const mockProjects: Project[] = [
   {
@@ -41,6 +45,161 @@ const mockTools = [
   { id: "tool-docs", kind: "custom_embed" as const, label: "Docs" },
   { id: "tool-terminal", kind: "custom_process" as const, label: "Dev terminal" },
 ];
+
+it("joins the selected tool to the workspace in both skins and at narrow widths", async () => {
+  await page.viewport(1280, 650);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const html = document.documentElement;
+  const previousStudy = html.getAttribute("data-interface-study");
+  const project = mockProjects[0]!;
+  client.setQueryData(gitStatusQueryOptions(project.cwd, project.environmentId).queryKey, {
+    branch: "main",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: Array.from({ length: 215 }, (_, i) => ({
+        path: `file-${i}.ts`,
+        insertions: 1,
+        deletions: 0,
+      })),
+      insertions: 215,
+      deletions: 0,
+    },
+    hasUpstream: true,
+    aheadCount: 0,
+    behindCount: 0,
+    operation: null,
+    pr: null,
+  });
+  function ToolbarFixture() {
+    const [activeToolId, setActiveToolId] = useState("tool-code");
+    return (
+      <>
+        <InterfaceStudyTopBar
+          projects={mockProjects}
+          openProjects={mockProjects}
+          activeProject={project}
+          pendingTabIds={[]}
+          activePendingTabId={null}
+          activeToolId={activeToolId}
+          availableTools={mockTools}
+          onActivateProject={() => {}}
+          onCloseProject={() => {}}
+          onNewTab={() => {}}
+          onActivatePendingTab={() => {}}
+          onClosePendingTab={() => {}}
+          onSelectTool={setActiveToolId}
+          onOpenSettings={() => {}}
+        />
+        <main className="study-workspace-card" />
+      </>
+    );
+  }
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={client}>
+        <ToolbarFixture />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const track = page.getByRole("tablist", { name: "Project tools" });
+    const header = page.getByRole("banner").element();
+    const workspace = page.getByRole("main").element();
+    const code = track.getByRole("tab", { name: "Code" });
+    const git = track.getByRole("tab", { name: "Git 215" });
+
+    function expectJoinedTab(tab: Element) {
+      const frame = tab.parentElement!;
+      const bounds = frame.getBoundingClientRect();
+      const style = getComputedStyle(tab);
+      expect(style.borderTopLeftRadius).toBe("12px");
+      expect(style.borderTopRightRadius).toBe("12px");
+      expect(style.borderBottomLeftRadius).toBe("0px");
+      expect(style.borderBottomRightRadius).toBe("0px");
+      expect(bounds.bottom).toBe(header.getBoundingClientRect().bottom);
+      expect(bounds.bottom).toBe(workspace.getBoundingClientRect().top);
+      expect(getComputedStyle(frame).backgroundColor).toBe(
+        getComputedStyle(workspace).backgroundColor,
+      );
+
+      const fillets = frame.querySelectorAll<SVGElement>(".study-tab-fillet");
+      expect(fillets).toHaveLength(2);
+      for (const fillet of fillets) {
+        expect(fillet.getBoundingClientRect().bottom).toBe(bounds.bottom);
+        expect(getComputedStyle(fillet).color).toBe(getComputedStyle(frame).backgroundColor);
+        expect(getComputedStyle(fillet).pointerEvents).toBe("none");
+      }
+      const viewport = track.element().getBoundingClientRect();
+      expect(fillets[0]!.getBoundingClientRect().left).toBeGreaterThanOrEqual(viewport.left - 1);
+      expect(fillets[1]!.getBoundingClientRect().right).toBeLessThanOrEqual(viewport.right + 1);
+    }
+
+    html.setAttribute("data-interface-study", "light");
+    await expect.element(code).toHaveAttribute("aria-selected", "true");
+    expectJoinedTab(code.element());
+
+    html.setAttribute("data-interface-study", "dark");
+    await git.click();
+    await expect.element(git).toHaveAttribute("aria-selected", "true");
+    expectJoinedTab(git.element());
+    expect(code.element().parentElement!.querySelector(".study-tab-fillet")).toBeNull();
+
+    await page.viewport(440, 650);
+    await userEvent.keyboard("{ArrowRight}");
+    const browser = track.getByRole("tab", { name: "Browser" });
+    await expect.element(browser).toHaveAttribute("aria-selected", "true");
+    await expect.element(browser).toHaveFocus();
+    expectJoinedTab(browser.element());
+    await expect.element(page.getByRole("button", { name: "Settings" })).toBeVisible();
+    const badge = git.getByText("215", { exact: true }).element();
+    expect(Number.parseFloat(getComputedStyle(badge).borderTopLeftRadius)).toBeGreaterThan(0);
+    expect(Number.parseFloat(getComputedStyle(badge).paddingLeft)).toBeGreaterThan(0);
+    expect(getComputedStyle(badge).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+  } finally {
+    if (previousStudy === null) html.removeAttribute("data-interface-study");
+    else html.setAttribute("data-interface-study", previousStudy);
+    await view.unmount();
+    client.clear();
+  }
+});
+
+it("keeps workspace chrome stable when the editor reports cursor movement", async () => {
+  const before = appAtomRegistry.get(workspaceShellAtom);
+  const projectId = mockProjects[0]!.id;
+  const renderChrome = vi.fn();
+  function Chrome() {
+    const { session } = useWorkspaceShellState();
+    renderChrome();
+    return <div>{session.activeProjectId ?? "No active workspace"}</div>;
+  }
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <Chrome />
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const baseline = renderChrome.mock.calls.length;
+    for (let column = 1; column <= 20; column++) {
+      appAtomRegistry.set(workspaceShellAtom, {
+        ...before,
+        codeChromeStateByProjectId: {
+          [projectId]: { ...DEFAULT_CODE_CHROME_STATE, cursor: { line: 1, col: column } },
+        },
+      });
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(renderChrome).toHaveBeenCalledTimes(baseline);
+
+    appAtomRegistry.set(workspaceShellAtom, {
+      ...before,
+      session: { ...before.session, activeProjectId: projectId },
+    });
+    await expect.element(page.getByText(projectId, { exact: true })).toBeVisible();
+  } finally {
+    await view.unmount();
+    appAtomRegistry.set(workspaceShellAtom, before);
+  }
+});
 
 it("renders InterfaceStudyTopBar, toggles deck, and selects tools in browser", async () => {
   await page.viewport(1280, 800);

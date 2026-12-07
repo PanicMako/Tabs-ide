@@ -1,7 +1,16 @@
 import { WorkspaceToolActions } from "./WorkspaceToolActions";
 import { TeammateDock } from "./teammates/TeammateDock";
 import { TabsBrandMark } from "./TabsBrandMark";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
@@ -26,21 +35,16 @@ import type { ProjectId } from "@tabs/contracts";
 import type { ProjectToolKind } from "@tabs/contracts/settings";
 import { gitStatusQueryOptions } from "../lib/gitReactQuery";
 import { isThreadWorking } from "./Sidebar.logic";
-import { isElectron } from "../env";
-import { cn, isMacPlatform, isWindowsPlatform } from "../lib/utils";
+import { cn, isMacPlatform } from "../lib/utils";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 import { writeSurfaceDrag } from "~/lib/threadSurfaceAttachment";
 import { BrowserToolActivity } from "./browser/BrowserHandoffControls";
 import { useT } from "../i18n/I18nProvider";
+import { CommandPaletteFileSearchContext } from "../commandPaletteContext";
 
-const isMacDesktop =
-  isElectron && typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-const isWindowsDesktop =
-  isElectron && typeof navigator !== "undefined" && isWindowsPlatform(navigator.platform);
-const isMac =
-  isMacDesktop || (typeof navigator !== "undefined" && isMacPlatform(navigator.platform));
+const isMac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
 function resolveToolIcon(kind: ProjectToolKind) {
   switch (kind) {
@@ -66,7 +70,16 @@ function resolveToolIcon(kind: ProjectToolKind) {
 }
 
 function StudyToolBottomFillets() {
-  return null;
+  return (
+    <>
+      <svg className="study-tab-fillet -left-2.5" viewBox="0 0 12 10" aria-hidden="true">
+        <path d="M 0 10 A 10 10 0 0 0 10 0 L 12 0 L 12 10 Z" fill="currentColor" />
+      </svg>
+      <svg className="study-tab-fillet -right-2.5" viewBox="0 0 12 10" aria-hidden="true">
+        <path d="M 0 0 L 2 0 A 10 10 0 0 0 12 10 L 0 10 Z" fill="currentColor" />
+      </svg>
+    </>
+  );
 }
 
 export interface InterfaceStudyTopBarProps {
@@ -106,13 +119,11 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
   const [isDeckOpen, setIsDeckOpen] = useState(false);
   const deckRef = useRef<HTMLDivElement>(null);
   const projBtnRef = useRef<HTMLButtonElement>(null);
+  const openFileSearch = useContext(CommandPaletteFileSearchContext);
   const navRef = useRef<HTMLElement>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  const windowControlsInset = useWindowControlsInset(
-    isWindowsDesktop || isMacDesktop,
-    isMacDesktop ? { left: 92, right: 0 } : { left: 0, right: 140 },
-  );
+  const titlebar = useWindowControlsInset(16, 52);
 
   // Git status of the active project
   const gitStatusQuery = useQuery({
@@ -154,18 +165,6 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
     const idx = props.availableTools.findIndex((t) => t.id === props.activeToolId);
     return idx >= 0 ? idx : 0;
   }, [props.availableTools, props.activeToolId]);
-
-  // Smoothly scroll active tool tab into view when selected
-  useEffect(() => {
-    const activeTabEl = tabRefs.current[activeToolIndex];
-    if (activeTabEl && navRef.current) {
-      activeTabEl.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "nearest",
-      });
-    }
-  }, [props.activeToolId, activeToolIndex]);
 
   // Close project deck on outside click or Escape
   useEffect(() => {
@@ -209,10 +208,32 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
     }
   };
 
-  // Convert vertical mouse wheel into horizontal scroll for smooth tool navigation
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const tab = tabRefs.current[activeToolIndex]?.parentElement;
+    if (!nav || !tab) return;
+
+    const revealSelectedTab = () => {
+      const tabBounds = tab.getBoundingClientRect();
+      const viewport = nav.getBoundingClientRect();
+      const gutter = Number.parseFloat(getComputedStyle(nav).scrollPaddingLeft);
+      const left = tabBounds.left - viewport.left - gutter;
+      const right = tabBounds.right - viewport.right + gutter;
+      if (left < 0) nav.scrollLeft += left;
+      else if (right > 0) nav.scrollLeft += right;
+    };
+
+    revealSelectedTab();
+    const observer = new ResizeObserver(revealSelectedTab);
+    observer.observe(nav);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [activeToolIndex, props.availableTools]);
+
+  // Convert vertical mouse wheel into horizontal scroll for tool navigation.
   const handleNavWheel = useCallback((e: React.WheelEvent<HTMLElement>) => {
-    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || !navRef.current) return;
-    navRef.current.scrollBy({ left: e.deltaY, behavior: "auto" });
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    navRef.current?.scrollBy({ left: e.deltaY, behavior: "auto" });
   }, []);
 
   const activeProjectTitle = props.activePendingTabId
@@ -273,15 +294,12 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
     <header
       data-slot="workspace-study-topbar"
       className="study-topbar-header drag-region select-none"
-      style={{
-        paddingLeft: Math.max(16, windowControlsInset.left),
-        paddingRight: Math.max(16, windowControlsInset.right),
-      }}
+      style={titlebar.style}
     >
       {/* ── Left: Brand & Project Switcher ── */}
-      <div className="flex items-center gap-3 min-w-0 self-center">
+      <div className="study-titlebar-project flex min-w-0 items-center gap-3 self-center">
         {/* Brand logo */}
-        <div className="no-drag flex items-baseline gap-1.5 font-display text-[16px] font-extrabold tracking-tight text-foreground/90 shrink-0 select-none">
+        <div className="study-titlebar-brand no-drag flex shrink-0 items-baseline gap-1.5 select-none font-display text-[16px] font-extrabold tracking-tight text-foreground/90">
           <TabsBrandMark className="size-6 self-center" />
           <span>Tabs</span>
           <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80 px-1.5 py-0.5 rounded bg-foreground/5 border border-foreground/10">
@@ -291,7 +309,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
 
         {/* Overlapping project avatars (only when project icons are enabled) */}
         {showProjectTabIcons && openProjectAvatars.length > 0 && (
-          <div className="no-drag flex items-center -space-x-1.5 select-none pl-0.5">
+          <div className="study-titlebar-avatars no-drag flex items-center -space-x-1.5 select-none pl-0.5">
             {openProjectAvatars.map((proj) => {
               const isCurrent = proj.id === props.activeProject?.id && !props.activePendingTabId;
               return (
@@ -322,7 +340,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         )}
 
         {/* Project Switcher button */}
-        <div className="relative no-drag">
+        <div className="relative no-drag min-w-0">
           <button
             ref={projBtnRef}
             type="button"
@@ -333,7 +351,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
               title: activeProjectTitle,
             })}
             onClick={() => setIsDeckOpen((prev) => !prev)}
-            className="study-project-button group"
+            className="study-project-button group max-w-full"
           >
             {/* Title & branch/change status */}
             <div className="flex flex-col text-left leading-tight min-w-0">
@@ -478,122 +496,108 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         </div>
       </div>
 
-      {/* ── Center: Tools Navigation as Integrated Tabs ── */}
+      {/* Center: workspace tools */}
       {props.availableTools.length > 1 ? (
-        <nav
-          ref={navRef}
-          role="tablist"
-          aria-label={t("Project tools")}
-          onKeyDown={handleNavKeyDown}
-          onWheel={handleNavWheel}
-          className="study-tools-nav no-drag flex items-end justify-center gap-2 flex-1 min-w-0 h-full px-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {props.availableTools.map((tool, index) => {
-            const active = tool.id === props.activeToolId;
-            const isAgents = tool.kind === "agents";
-            const isGit = tool.kind === "git";
+        <div className="study-tools-nav min-w-0 flex-1">
+          <nav
+            ref={navRef}
+            role="tablist"
+            aria-label={t("Project tools")}
+            onKeyDown={handleNavKeyDown}
+            onWheel={handleNavWheel}
+            data-slot="study-tool-track"
+            className="study-tool-track no-drag"
+          >
+            {props.availableTools.map((tool, index) => {
+              const active = tool.id === props.activeToolId;
+              const isAgents = tool.kind === "agents";
+              const isGit = tool.kind === "git";
 
-            return (
-              <div
-                key={tool.id}
-                className="inline-flex shrink-0 items-center self-stretch"
-                data-slot="workspace-tool-tab"
-              >
-                <button
-                  ref={(el) => {
-                    tabRefs.current[index] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  data-tool-kind={tool.kind}
-                  data-workspace-tool-id={tool.id}
-                  draggable={!isAgents && Boolean(props.attachmentFor)}
-                  onDragStart={
-                    props.attachmentFor && !isAgents
-                      ? (event) => writeSurfaceDrag(event, props.attachmentFor?.(tool.id) ?? null)
-                      : undefined
-                  }
-                  aria-selected={active}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => props.onSelectTool(tool.id)}
-                  className={cn("study-tool-tab group", active && "active")}
+              return (
+                <div
+                  key={tool.id}
+                  className="study-tool-tab-frame"
+                  data-slot="workspace-tool-tab"
+                  data-active={active || undefined}
                 >
-                  {active && <StudyToolBottomFillets />}
-                  <span
-                    className={cn(
-                      "study-tool-tab-icon shrink-0 transition-colors",
-                      active
-                        ? "text-foreground font-semibold"
-                        : "text-muted-foreground group-hover:text-foreground",
-                    )}
+                  <button
+                    ref={(el) => {
+                      tabRefs.current[index] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    data-tool-kind={tool.kind}
+                    data-workspace-tool-id={tool.id}
+                    draggable={!isAgents && Boolean(props.attachmentFor)}
+                    onDragStart={
+                      props.attachmentFor && !isAgents
+                        ? (event) => writeSurfaceDrag(event, props.attachmentFor?.(tool.id) ?? null)
+                        : undefined
+                    }
+                    aria-selected={active}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => props.onSelectTool(tool.id)}
+                    className={cn("study-tool-tab", active && "active")}
                   >
-                    {isAgents ? (
-                      <AssistantBubbleIcon className="size-4" />
-                    ) : (
-                      (tool.icon ?? resolveToolIcon(tool.kind))
-                    )}
-                  </span>
-                  <span>{t(tool.label)}</span>
-                  {tool.browserActivity && <BrowserToolActivity label={tool.browserActivity} />}
-
-                  {/* Agent live ping pulse */}
-                  {isAgents && hasActiveAgents && (
-                    <span
-                      className="study-agent-activity ml-0.5 size-1.5 animate-pulse rounded-full bg-emerald-500"
-                      title={t("Agents working")}
-                      aria-label={t("Agents working")}
-                    />
-                  )}
-
-                  {/* Git changes count pill */}
-                  {isGit && changeCount > 0 && (
-                    <span
-                      className={cn(
-                        "text-[10px] font-medium tabular-nums ml-0.5 transition-colors",
-                        active
-                          ? "bg-foreground/10 text-foreground"
-                          : "bg-foreground/5 text-muted-foreground group-hover:text-foreground",
+                    <span className="study-tool-tab-icon inline-flex shrink-0 items-center">
+                      {isAgents ? (
+                        <AssistantBubbleIcon className="size-4" />
+                      ) : (
+                        (tool.icon ?? resolveToolIcon(tool.kind))
                       )}
-                    >
-                      {changeCount}
                     </span>
-                  )}
-                </button>
-                <WorkspaceToolActions
-                  tool={tool}
-                  onClose={props.onCloseTool}
-                  onKeep={props.onKeepTool}
-                />
-              </div>
-            );
-          })}
-        </nav>
+                    <span>{t(tool.label)}</span>
+                    {tool.browserActivity && <BrowserToolActivity label={tool.browserActivity} />}
+
+                    {/* Agent live ping pulse */}
+                    {isAgents && hasActiveAgents && (
+                      <span
+                        className="study-agent-activity ml-0.5 size-1.5 animate-pulse rounded-full bg-emerald-500"
+                        title={t("Agents working")}
+                        aria-label={t("Agents working")}
+                      />
+                    )}
+
+                    {isGit && changeCount > 0 && (
+                      <span
+                        data-slot="study-git-change-count"
+                        className="ml-0.5 rounded-full bg-current/10 px-1.5 text-[10px] leading-4 font-medium tabular-nums"
+                      >
+                        {changeCount}
+                      </span>
+                    )}
+                  </button>
+                  <WorkspaceToolActions
+                    tool={tool}
+                    onClose={props.onCloseTool}
+                    onKeep={props.onKeepTool}
+                  />
+                  {active && <StudyToolBottomFillets />}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
       ) : (
-        <div className="flex-1" aria-hidden="true" />
+        <div className="study-titlebar-spacer flex-1" aria-hidden="true" />
       )}
 
       {/* ── Right: Quick Actions & Settings ── */}
-      <div className="no-drag flex items-center gap-1.5 shrink-0 self-center">
+      <div className="study-titlebar-actions no-drag ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 self-center">
         {/* Portal target for browser back/forward/refresh */}
-        <div id="project-toolbar-extra-controls" className="flex items-center empty:hidden" />
+        <div
+          id="project-toolbar-extra-controls"
+          className="flex min-w-0 max-w-full items-center empty:hidden"
+        />
         {props.issuesControl}
 
         {/* Quick Search */}
         <button
           type="button"
-          aria-label={t("Search files (⌘P)")}
-          title={t("Search files (⌘P)")}
-          onClick={() => {
-            window.dispatchEvent(
-              new KeyboardEvent("keydown", {
-                key: "p",
-                code: "KeyP",
-                metaKey: true,
-                bubbles: true,
-              }),
-            );
-          }}
-          className="size-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors"
+          aria-label={t("Search files")}
+          title={t("Search files")}
+          onClick={openFileSearch}
+          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
         >
           <SearchIcon className="size-4" />
         </button>
@@ -606,7 +610,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
           data-slot="workspace-settings-trigger"
           title={t("Settings (⌘,)")}
           onClick={props.onOpenSettings}
-          className="size-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors"
+          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
         >
           <SettingsIcon className="size-4" />
         </button>

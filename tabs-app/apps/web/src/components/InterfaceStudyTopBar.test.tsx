@@ -104,7 +104,7 @@ describe("InterfaceStudyTopBar", () => {
     expect(markup).toContain("Browser");
 
     // Search button present
-    expect(markup).toContain("Search files (⌘P)");
+    expect(markup).toContain('aria-label="Search files"');
 
     // Theme toggle button removed per feedback
     expect(markup).not.toContain("Toggle theme");

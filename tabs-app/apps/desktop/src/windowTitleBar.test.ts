@@ -1,5 +1,32 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { resolveDesktopTitleBarOptions, updateWindowControlsOverlay } from "./windowTitleBar";
+import {
+  publishWindowFullscreen,
+  resolveDesktopTitleBarOptions,
+  updateWindowControlsOverlay,
+  WINDOW_FULLSCREEN_CHANNEL,
+} from "./windowTitleBar";
+
+it("publishes native fullscreen state on load and on repeated transitions", () => {
+  const webContents = Object.assign(new EventEmitter(), { send: vi.fn() });
+  let fullscreen = true;
+  const window = Object.assign(new EventEmitter(), {
+    webContents,
+    isDestroyed: () => false,
+    isFullScreen: () => fullscreen,
+  });
+  publishWindowFullscreen(window as unknown as Electron.BrowserWindow);
+  webContents.emit("did-finish-load");
+  fullscreen = false;
+  window.emit("leave-full-screen");
+  fullscreen = true;
+  window.emit("enter-full-screen");
+  expect(webContents.send.mock.calls).toEqual([
+    [WINDOW_FULLSCREEN_CHANNEL, true],
+    [WINDOW_FULLSCREEN_CHANNEL, false],
+    [WINDOW_FULLSCREEN_CHANNEL, true],
+  ]);
+});
 
 describe("Windows window controls", () => {
   it("uses contrasting symbols after switching from dark to light and back", () => {
@@ -18,6 +45,9 @@ describe("Windows window controls", () => {
     expect(
       window.setTitleBarOverlay.mock.calls.every(([style]) => style.color === "#00000000"),
     ).toBe(true);
+    expect(window.setTitleBarOverlay.mock.calls.map(([style]) => style.height)).toEqual([
+      36, 36, 36,
+    ]);
   });
   it("does not update macOS or Linux controls or destroyed windows", () => {
     const window = { isDestroyed: () => false, setTitleBarOverlay: vi.fn() };
@@ -37,7 +67,7 @@ describe("Windows window controls", () => {
   it("starts Windows controls in the selected light theme", () => {
     expect(resolveDesktopTitleBarOptions("win32", false)).toMatchObject({
       titleBarStyle: "hidden",
-      titleBarOverlay: { symbolColor: "#202020", height: 52 },
+      titleBarOverlay: { symbolColor: "#202020", height: 36 },
     });
   });
 });
