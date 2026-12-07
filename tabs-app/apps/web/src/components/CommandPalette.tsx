@@ -71,6 +71,7 @@ import {
   TanStackSourceIcon,
 } from "~/components/Icons";
 import {
+  CommandPaletteFileSearchContext,
   CommandPaletteOpenContext,
   OpenAddProjectCommandPaletteProvider,
   type WorkspaceProjectSourceActions,
@@ -90,6 +91,7 @@ import { readModelStateAtom } from "../state/readModel";
 import { tagVisibleThreadsAtom } from "../state/threadVisibility";
 import { useKeybindings, useServerConfig } from "../state/settings";
 import { useThreadTerminalState } from "../state/terminal";
+import { useWorkspaceActiveProjectId } from "../state/workspaceShell";
 import { cn, newCommandId, newProjectId } from "../lib/utils";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { makeAppModelSelection } from "../modelSelection";
@@ -137,6 +139,7 @@ import "./project-source-picker.css";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { ProjectFavicon } from "./Sidebar";
+import { IssueIntakeDialog, type IssueIntakeProject } from "./chat/IssueIntakeDialog";
 import { useAgentsPaletteGroups } from "./remoteMachines/agents/usePaletteGroups";
 import {
   copyPromptLink,
@@ -153,6 +156,7 @@ import {
 } from "./ui/command";
 
 export function CommandPalette({ children }: { children: ReactNode }) {
+  const [issueProject, setIssueProject] = useState<IssueIntakeProject | null>(null);
   const [state, dispatch] = useReducer(reduceCommandPaletteUiState, {
     open: false,
     mode: "command",
@@ -160,6 +164,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   });
 
   const toggleOpen = useCallback(() => dispatch({ _tag: "ToggleMode", mode: "command" }), []);
+  const openFileSearch = useCallback(() => dispatch({ _tag: "ToggleMode", mode: "files" }), []);
   const openAddProject = useCallback((workspace?: WorkspaceProjectSourceActions) => {
     dispatch({ _tag: "OpenAddProject", ...(workspace ? { workspace } : {}) });
   }, []);
@@ -222,7 +227,11 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         }}
       >
         <div className="contents" inert={state.open}>
-          <CommandPaletteOpenContext value={state.open}>{children}</CommandPaletteOpenContext>
+          <CommandPaletteOpenContext value={state.open}>
+            <CommandPaletteFileSearchContext value={openFileSearch}>
+              {children}
+            </CommandPaletteFileSearchContext>
+          </CommandPaletteOpenContext>
         </div>
         <CommandPaletteDialog
           open={state.open}
@@ -231,8 +240,12 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           setOpen={(open) => dispatch({ _tag: "SetOpen", open })}
           clearOpenIntent={clearOpenIntent}
           keybindings={keybindings}
+          openIssueIntake={setIssueProject}
         />
       </CommandDialog>
+      {issueProject ? (
+        <IssueIntakeDialog project={issueProject} onClose={() => setIssueProject(null)} />
+      ) : null}
     </OpenAddProjectCommandPaletteProvider>
   );
 }
@@ -244,6 +257,7 @@ function CommandPaletteDialog(props: {
   readonly setOpen: (open: boolean) => void;
   readonly clearOpenIntent: () => void;
   readonly keybindings: ResolvedKeybindingsConfig;
+  readonly openIssueIntake: (project: IssueIntakeProject) => void;
 }) {
   const t = useT();
   if (!props.open) {
@@ -284,6 +298,7 @@ function CommandPaletteDialog(props: {
       setOpen={props.setOpen}
       clearOpenIntent={props.clearOpenIntent}
       keybindings={props.keybindings}
+      openIssueIntake={props.openIssueIntake}
     />
   );
 }
@@ -352,6 +367,7 @@ function OpenCommandPaletteDialog(props: {
   readonly setOpen: (open: boolean) => void;
   readonly clearOpenIntent: () => void;
   readonly keybindings: ResolvedKeybindingsConfig;
+  readonly openIssueIntake: (project: IssueIntakeProject) => void;
 }) {
   const t = useT();
   const navigate = useNavigate();
@@ -459,6 +475,14 @@ function OpenCommandPaletteDialog(props: {
     environmentId: routeEnvironmentId,
   });
   const currentProjectId = currentThread?.projectId ?? null;
+  const workspaceProjectId = useWorkspaceActiveProjectId();
+  const issueProject =
+    currentProject ??
+    projects.find(
+      (project) =>
+        project.id === (activeDraftThread?.projectId ?? workspaceProjectId) &&
+        (routeEnvironmentId === null || project.environmentId === routeEnvironmentId),
+    );
   const currentProjectCwd = currentProject?.cwd ?? null;
   const currentEnvironmentId = currentProject?.environmentId ?? routeEnvironmentId;
   const isT3Worker = useEnvironmentKind(currentEnvironmentId) === "t3";
@@ -1012,6 +1036,24 @@ function OpenCommandPaletteDialog(props: {
       });
     }
 
+    const issueEnvironment = issueProject?.environmentId;
+    if (issueProject && issueEnvironment) {
+      const title = t("Start from an issue");
+      actionItems.push({
+        kind: "action",
+        value: "action:new-thread-from-issue",
+        searchTerms: [title, "issue", "ticket", "acceptance criteria", "review plan"],
+        title,
+        icon: <LinkIcon className={ITEM_ICON_CLASS} />,
+        run: async () =>
+          props.openIssueIntake({
+            id: issueProject.id,
+            name: issueProject.name,
+            environmentId: issueEnvironment,
+          }),
+      });
+    }
+
     actionItems.push({
       kind: "submenu",
       value: "action:new-thread-in",
@@ -1526,7 +1568,7 @@ function OpenCommandPaletteDialog(props: {
       )}
       <Command>
         <div
-          className={isProjectPicker ? "project-source-search" : "flex items-center border-b px-3"}
+          className={isProjectPicker ? "project-source-search" : "flex min-w-0 items-center px-3"}
         >
           {!isSourceList && (currentView || addProjectCloneFlow) && (
             <button
@@ -1552,7 +1594,7 @@ function OpenCommandPaletteDialog(props: {
               type="button"
               disabled={isRemoteProjectCloning}
               aria-label="Back"
-              className="mr-2 flex size-6 items-center justify-center rounded-full hover:bg-muted"
+              className="mr-2 flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-muted"
             >
               <ArrowLeftIcon className="size-4" />
             </button>
@@ -1611,9 +1653,7 @@ function OpenCommandPaletteDialog(props: {
                   <span className="cmd-name truncate font-medium">
                     {remoteProjectContext.title}
                   </span>
-                  <span className="cmd-support truncate">
-                    {remoteProjectContext.description}
-                  </span>
+                  <span className="cmd-support truncate">{remoteProjectContext.description}</span>
                 </span>
               </div>
             </div>
@@ -1711,7 +1751,7 @@ function OpenCommandPaletteDialog(props: {
             </Button>
           </div>
         )}
-        <CommandFooter className={isProjectPicker ? "project-source-footer" : undefined}>
+        <CommandFooter className={isProjectPicker ? "project-source-footer border-t" : undefined}>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="flex items-center gap-1 text-xs">
               <kbd className="font-sans">↑↓</kbd> {t("Navigate")}

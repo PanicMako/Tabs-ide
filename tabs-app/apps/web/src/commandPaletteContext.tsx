@@ -10,6 +10,7 @@ type OpenAddProject = (workspace?: WorkspaceProjectSourceActions) => void;
 
 const OpenAddProjectCommandPaletteContext = createContext<OpenAddProject | null>(null);
 export const CommandPaletteOpenContext = createContext(false);
+export const CommandPaletteFileSearchContext = createContext<(() => void) | undefined>(undefined);
 
 export function OpenAddProjectCommandPaletteProvider(props: {
   readonly children: ReactNode;
