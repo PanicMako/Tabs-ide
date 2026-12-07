@@ -1,7 +1,7 @@
-import { useScopedPortalContainer } from "~/lib/scopedPortal";
-("use client");
+"use client";
 
 import { useGsapSurface } from "~/hooks/useGsapSurface";
+import { useScopedPortalContainer } from "~/lib/scopedPortal";
 
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
@@ -24,7 +24,7 @@ function PopoverBackdrop({ className, ...props }: PopoverPrimitive.Backdrop.Prop
   return (
     <PopoverPrimitive.Backdrop
       className={cn(
-        "fixed inset-0 z-40 bg-black/50 backdrop-blur-[8px] transition-opacity duration-200 motion-reduce:transition-none",
+        "fixed inset-0 z-40 bg-black/50 backdrop-blur-[8px] transition-opacity duration-100 motion-reduce:transition-none",
         className,
       )}
       data-slot="popover-backdrop"
@@ -67,14 +67,14 @@ function PopoverPopup({
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
-        className="z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none"
+        className="z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width)"
         data-slot="popover-positioner"
         side={side}
         sideOffset={sideOffset}
       >
         <PopoverPrimitive.Popup
           className={cn(
-            "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 outline-none transition-[width,height,scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            "relative flex h-(--popup-height,auto) w-(--popup-width,auto) origin-(--transform-origin) rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 outline-none transition-[scale,opacity] duration-100 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] has-data-[slot=calendar]:rounded-xl has-data-[slot=calendar]:before:rounded-[calc(var(--radius-xl)-1px)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             tooltipStyle &&
               "w-fit text-balance rounded-md text-xs shadow-md/5 before:rounded-[calc(var(--radius-md)-1px)]",
             className,

@@ -74,9 +74,9 @@ mark {
   box-decoration-break: clone;
 }
 
-/* Study tool tabs are rounded on both top and bottom. */
+/* Match the tab frame while keeping the workspace seam square. */
 html .study-tool-tab {
-  border-radius: var(--radius-joined) !important;
+  border-radius: inherit !important;
 }
 
 /* Project tabs preserve classic folder tab geometry with flush bottom connection for tab fillets. */

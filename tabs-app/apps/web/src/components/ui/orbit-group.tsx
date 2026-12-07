@@ -1,6 +1,23 @@
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 
+type OrbitMeasurement = () => () => void;
+const pendingMeasurements = new Set<OrbitMeasurement>();
+let measurementFrame = 0;
+
+function scheduleOrbitMeasurement(measure: OrbitMeasurement) {
+  pendingMeasurements.add(measure);
+  if (measurementFrame) return;
+  measurementFrame = requestAnimationFrame(() => {
+    measurementFrame = 0;
+    // Read every control's geometry before changing any styles. Interleaving the two forces
+    // the browser to recalculate layout for each segmented control on a Settings page.
+    const updates = Array.from(pendingMeasurements, (read) => read());
+    pendingMeasurements.clear();
+    for (const update of updates) update();
+  });
+}
+
 /** Shared decoration; each caller continues to own its selection and semantics. */
 export function OrbitGroup({
   children,
@@ -18,11 +35,10 @@ export function OrbitGroup({
   useLayoutEffect(() => {
     const group = root.current;
     if (!group) return;
-    let frame = 0;
+    let disposed = false;
     const observed = new Set<HTMLButtonElement>();
     const resize = new ResizeObserver(() => schedule());
-    const measure = () => {
-      frame = 0;
+    const measure: OrbitMeasurement = () => {
       const buttons = Array.from(group.children).filter(
         (child): child is HTMLButtonElement => child instanceof HTMLButtonElement,
       );
@@ -45,31 +61,33 @@ export function OrbitGroup({
           button.getAttribute("aria-pressed") === "true",
       );
       if (!selected) {
-        delete group.dataset.orbitReady;
-        return;
+        return () => {
+          delete group.dataset.orbitReady;
+        };
       }
       const full = group.dataset.orbitKind !== "spotlight";
       // CSS sizes retain fractional grid tracks and ignore ancestor animations.
       // offsetWidth rounds them, leaving the selection pill wider than its button.
-      const selectedStyle = getComputedStyle(selected);
-      const diameter = full ? 36 : Number.parseFloat(selectedStyle.width);
+      const selectedStyle = full ? null : getComputedStyle(selected);
+      const width = selectedStyle ? Number.parseFloat(selectedStyle.width) : 36;
+      const height = selectedStyle ? Number.parseFloat(selectedStyle.height) : 36;
       const index = buttons.indexOf(selected);
       const x = full
         ? 4 + (index / Math.max(1, buttons.length - 1)) * Math.max(0, group.clientWidth - 44)
         : selected.offsetLeft;
-      group.style.setProperty("--orbit-x", `${x}px`);
-      group.style.setProperty("--orbit-y", `${full ? 4 : selected.offsetTop}px`);
-      group.style.setProperty("--orbit-width", `${diameter}px`);
-      group.style.setProperty(
-        "--orbit-height",
-        `${full ? 36 : Number.parseFloat(selectedStyle.height)}px`,
-      );
-      group.dataset.orbitValue =
-        selected.dataset.value ?? selected.textContent?.trim().toLowerCase() ?? "";
-      group.dataset.orbitReady = "true";
+      const y = full ? 4 : selected.offsetTop;
+      const value = selected.dataset.value ?? selected.textContent?.trim().toLowerCase() ?? "";
+      return () => {
+        group.style.setProperty("--orbit-x", `${x}px`);
+        group.style.setProperty("--orbit-y", `${y}px`);
+        group.style.setProperty("--orbit-width", `${width}px`);
+        group.style.setProperty("--orbit-height", `${height}px`);
+        if (group.dataset.orbitValue !== value) group.dataset.orbitValue = value;
+        if (!group.dataset.orbitReady) group.dataset.orbitReady = "true";
+      };
     };
     function schedule() {
-      if (!frame) frame = requestAnimationFrame(measure);
+      if (!disposed) scheduleOrbitMeasurement(measure);
     }
     const changes = new MutationObserver((records) => {
       if (
@@ -95,13 +113,17 @@ export function OrbitGroup({
       ],
     });
     resize.observe(group);
-    measure();
-    const onResize = () => schedule();
-    window.addEventListener("resize", onResize);
-    void document.fonts?.ready?.then(() => schedule());
+    schedule();
+    window.addEventListener("resize", schedule);
+    void document.fonts?.ready?.then(schedule);
     return () => {
-      window.removeEventListener("resize", onResize);
-      cancelAnimationFrame(frame);
+      disposed = true;
+      window.removeEventListener("resize", schedule);
+      pendingMeasurements.delete(measure);
+      if (measurementFrame && pendingMeasurements.size === 0) {
+        cancelAnimationFrame(measurementFrame);
+        measurementFrame = 0;
+      }
       resize.disconnect();
       changes.disconnect();
     };

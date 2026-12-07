@@ -389,6 +389,23 @@ describe("projectSurfaceCoordinator & Per-Project Tool Restoration", () => {
     expect(surfaceHiddenAgents.toolId).toBe("code");
   });
 
+  it("lets Agents restore an omitted remembered thread instead of selecting a newer thread", async () => {
+    const navigate = vi.fn().mockResolvedValue(undefined);
+    const newerThread = { ...threadA1, id: ThreadId.makeUnsafe("newer-thread") };
+    const surface = await activateProjectSurface({
+      projectId: projectA.id,
+      projects,
+      threads: [newerThread, threadB1],
+      navigate,
+    });
+
+    expect(surface.destination).toEqual({ to: "/" });
+    expect(navigate).toHaveBeenCalledWith({ to: "/" });
+    expect(
+      useWorkspaceShellStore.getState().session.rememberedThreadIdByProjectId[projectA.id],
+    ).toBe(threadA1.id);
+  });
+
   it("8. Rapid repeated project switching commits target state cleanly without races", async () => {
     const navigate = vi.fn().mockResolvedValue(undefined);
 

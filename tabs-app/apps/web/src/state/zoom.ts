@@ -98,7 +98,6 @@ export function useZoomFactor(): [number, (factor: number) => void] {
   useEffect(() => {
     const current = getZoomFactor();
     setZoomState(current);
-    applyZoomFactor(current);
 
     const handleZoomChange = (e: Event) => {
       const customEvent = e as CustomEvent<{ zoomFactor?: number }>;

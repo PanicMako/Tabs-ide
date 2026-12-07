@@ -1,12 +1,12 @@
 import { Debouncer } from "@tanstack/react-pacer";
 
-export interface StateStorage<R = unknown> {
-  getItem: (name: string) => string | null | Promise<string | null>;
-  setItem: (name: string, value: string) => R;
+export interface StateStorage<R = unknown, Value = string> {
+  getItem: (name: string) => Value | null | Promise<Value | null>;
+  setItem: (name: string, value: Value) => R;
   removeItem: (name: string) => R;
 }
 
-export interface DebouncedStorage<R = unknown> extends StateStorage<R> {
+export interface DebouncedStorage<R = unknown, Value = string> extends StateStorage<R, Value> {
   flush: () => void;
 }
 
@@ -23,12 +23,12 @@ export function createMemoryStorage(): StateStorage {
   };
 }
 
-export function createDebouncedStorage(
-  baseStorage: StateStorage,
+export function createDebouncedStorage<Value>(
+  baseStorage: StateStorage<unknown, Value>,
   debounceMs: number = 300,
-): DebouncedStorage {
+): DebouncedStorage<unknown, Value> {
   const debouncedSetItem = new Debouncer(
-    (name: string, value: string) => {
+    (name: string, value: Value) => {
       baseStorage.setItem(name, value);
     },
     { wait: debounceMs },

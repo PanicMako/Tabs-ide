@@ -33,7 +33,7 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
   return (
     <CommandDialogPrimitive.Backdrop
       className={cn(
-        "fixed inset-0 z-50 bg-black/45 transition-opacity duration-200 motion-reduce:transition-none motion-reduce:duration-0",
+        "fixed inset-0 z-50 bg-black/45 transition-opacity duration-100 motion-reduce:transition-none motion-reduce:duration-0",
         className,
       )}
       style={{ backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)" }}
@@ -65,7 +65,7 @@ function CommandDialogPopup({ className, children, ...props }: CommandDialogPrim
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
           className={cn(
-            "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-2 flex max-h-105 min-h-0 w-full min-w-0 max-w-xl scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-lg/5 outline-none transition-[scale,opacity,translate] duration-200 ease-in-out motion-reduce:transition-none motion-reduce:duration-0 will-change-transform before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:bg-muted/72 before:shadow-[0_1px_--theme(--color-black/4%)] data-nested-dialog-open:origin-top **:data-[slot=scroll-area-viewport]:data-has-overflow-y:pe-1 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-2 flex max-h-105 min-h-0 w-full min-w-0 max-w-xl scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-lg/5 outline-none transition-[scale,opacity,translate] duration-100 ease-in-out motion-reduce:transition-none motion-reduce:duration-0 will-change-transform data-nested-dialog-open:origin-top **:data-[slot=scroll-area-viewport]:data-has-overflow-y:pe-1",
             className,
           )}
           data-slot="command-dialog-popup"
@@ -101,7 +101,7 @@ function CommandInput({
   ...props
 }: React.ComponentProps<typeof AutocompleteInput>) {
   return (
-    <div className="px-2.5 py-1.5">
+    <div className="min-w-0 flex-1 px-2.5 py-1.5">
       <AutocompleteInput
         autoFocus
         className={cn(
@@ -140,10 +140,8 @@ function CommandEmpty({ className, ...props }: React.ComponentProps<typeof Autoc
 function CommandPanel({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn(
-        "-mx-px not-has-[+[data-slot=command-footer]]:-mb-px relative min-h-0 rounded-t-shell not-has-[+[data-slot=command-footer]]:rounded-b-shell border border-b-0 bg-popover bg-clip-padding shadow-xs/5 [clip-path:inset(0_1px)] not-has-[+[data-slot=command-footer]]:[clip-path:inset(0_1px_1px_1px_round_0_0_var(--radius-shell)_var(--radius-shell))] before:pointer-events-none before:absolute before:inset-0 before:rounded-t-shell **:data-[slot=scroll-area-scrollbar]:mt-2",
-        className,
-      )}
+      className={cn("relative min-h-0 **:data-[slot=scroll-area-scrollbar]:mt-2", className)}
+      data-slot="command-panel"
       {...props}
     />
   );
@@ -167,9 +165,7 @@ function CommandCollection({ ...props }: React.ComponentProps<typeof Autocomplet
 }
 
 function CommandItem({ className, ...props }: React.ComponentProps<typeof AutocompleteItem>) {
-  return (
-    <AutocompleteItem className={className} data-slot="command-item" {...props} />
-  );
+  return <AutocompleteItem className={className} data-slot="command-item" {...props} />;
 }
 
 function CommandSeparator({
@@ -202,7 +198,7 @@ function CommandFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t px-5 py-3 text-muted-foreground text-xs",
+        "flex items-center justify-between gap-2 px-5 py-3 text-muted-foreground text-xs",
         className,
       )}
       data-slot="command-footer"

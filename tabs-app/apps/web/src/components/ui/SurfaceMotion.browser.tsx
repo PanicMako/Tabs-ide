@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { Dialog, DialogTrigger, DialogPopup, DialogTitle, DialogDescription } from "./dialog";
 import { Menu, MenuTrigger, MenuPopup, MenuItem } from "./menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
 
 vi.mock("../../panelAnimations", async () => {
   const { MOTION_PROFILE } = await vi.importActual<typeof import("../../lib/motionProfiles")>(
@@ -18,6 +19,27 @@ vi.mock("../../panelAnimations", async () => {
       profile: MOTION_PROFILE,
     }),
   };
+});
+
+it("keeps popup geometry responsive while retaining the entrance animation", async () => {
+  const view = await render(
+    <Popover defaultOpen>
+      <PopoverTrigger>Options</PopoverTrigger>
+      <PopoverPopup aria-label="Options">
+        <button type="button">An option</button>
+      </PopoverPopup>
+    </Popover>,
+  );
+  try {
+    const popup = page.getByRole("dialog", { name: "Options" });
+    await expect.element(popup.getByRole("button", { name: "An option" })).toBeVisible();
+    const element = popup.element();
+    const positioner = element.closest('[data-slot="popover-positioner"]')!;
+    expect(getComputedStyle(positioner).transitionDuration).toBe("0s");
+    await expect.poll(() => getComputedStyle(element).transitionProperty).toBe("scale, opacity");
+  } finally {
+    await view.unmount();
+  }
 });
 
 it("dismisses animated dialogs and menus and restores keyboard focus on repeated opens", async () => {

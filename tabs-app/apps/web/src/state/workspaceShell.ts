@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useCallback, useMemo } from "react";
 import type { ProjectId, ThreadId } from "@tabs/contracts";
 import type { ProjectWorkspaceSettings as ProjectWorkspaceSettingsType } from "@tabs/contracts/settings";
 import { Atom } from "@tabs/client-runtime/state";
@@ -14,6 +15,11 @@ import { appAtomRegistry } from "./atomRegistry";
 export const workspaceShellAtom = Atom.make<WorkspaceShellPersistedState>(
   useWorkspaceShellStore.getInitialState(),
 ).pipe(Atom.withLabel("tabs-workspace-shell"), Atom.keepAlive);
+const workspaceSessionAtom = Atom.map(workspaceShellAtom, (state) => state.session);
+const workspaceProjectSettingsAtom = Atom.map(
+  workspaceShellAtom,
+  (state) => state.projectSettingsByProjectId,
+);
 
 export function initializeWorkspaceShellState() {
   appAtomRegistry.set(workspaceShellAtom, useWorkspaceShellStore.getState());
@@ -34,7 +40,11 @@ export function initializeWorkspaceShellState() {
 }
 
 export function useWorkspaceShellState() {
-  return useAtomValue(workspaceShellAtom);
+  // Tool-specific state, such as the editor cursor or browser URL, belongs to
+  // the tool surface. Leave the workspace chrome out of those render updates.
+  const session = useAtomValue(workspaceSessionAtom);
+  const projectSettingsByProjectId = useAtomValue(workspaceProjectSettingsAtom);
+  return { session, projectSettingsByProjectId };
 }
 
 export function useWorkspaceActiveProjectId(): ProjectId | null {
@@ -50,11 +60,13 @@ export function useRememberedThreadId(projectId: ProjectId | null): ThreadId | n
 export function useProjectWorkspaceSettings(
   projectId: ProjectId | null,
 ): ProjectWorkspaceSettingsType | null {
-  return useAtomValue(workspaceShellAtom, (state) =>
-    projectId
-      ? (state.projectSettingsByProjectId[projectId] ?? createDefaultProjectWorkspaceSettings())
-      : createDefaultProjectWorkspaceSettings(),
+  const selectSettings = useCallback(
+    (state: WorkspaceShellPersistedState) =>
+      projectId ? state.projectSettingsByProjectId[projectId] : undefined,
+    [projectId],
   );
+  const settings = useAtomValue(workspaceShellAtom, selectSettings);
+  return useMemo(() => settings ?? createDefaultProjectWorkspaceSettings(), [settings]);
 }
 
 export function useResolvedProjectTools(projectId: ProjectId | null) {

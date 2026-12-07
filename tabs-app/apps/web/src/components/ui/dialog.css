@@ -4,4 +4,11 @@
   [data-slot="alert-dialog-title"] {
     font-family: var(--font-section, var(--font-sans));
   }
+
+  [data-slot="dialog-title"],
+  [data-slot="alert-dialog-title"],
+  [data-slot="dialog-description"],
+  [data-slot="alert-dialog-description"] {
+    overflow-wrap: anywhere;
+  }
 }

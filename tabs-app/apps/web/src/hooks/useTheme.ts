@@ -776,13 +776,15 @@ function applyTheme(
     };
   }
 
-  const originalConfig = config;
   const study = useSettingsLabsStore.getState();
-  if (study.editorialSettings && !study.editorialSettingsOnly)
-    config = interfaceStudyTheme(study.editorialAppearance, fonts);
-  if (study.editorialSettings && !study.editorialSettingsOnly)
-    document.documentElement?.setAttribute?.("data-interface-study", study.editorialAppearance);
-  else document.documentElement?.removeAttribute?.("data-interface-study");
+  const studyAppearance =
+    study.editorialSettings && !study.editorialSettingsOnly ? study.editorialAppearance : undefined;
+  if (studyAppearance) {
+    config = interfaceStudyTheme(studyAppearance, fonts);
+    document.documentElement?.setAttribute?.("data-interface-study", studyAppearance);
+  } else {
+    document.documentElement?.removeAttribute?.("data-interface-study");
+  }
   const isDark = config.baseVariant === "dark";
   const diffColorScheme = getStoredDiffColorScheme();
   const evaluatedTokens = evaluateThemeTokens(config, diffColorScheme);
@@ -886,23 +888,21 @@ function applyTheme(
     style.setProperty("--code-oss-accent", primary);
   }
 
-  // Send the resolved palette for built-ins too. The embedded workbench must
-  // share the shell's surface colors rather than a separate fallback palette.
-  const desktopConfig = originalConfig;
-  const desktopAppearanceMode: ThemePreferenceMode = options.ignoreAppearanceOverride
-    ? config.baseVariant
-    : appearanceMode;
+  // Full Interface Study overrides the live palette without replacing the saved theme.
+  const desktopThemeId = studyAppearance ? "custom" : activeThemeId;
+  const desktopAppearanceMode: ThemePreferenceMode =
+    studyAppearance ?? (options.ignoreAppearanceOverride ? config.baseVariant : appearanceMode);
   if (options.deferDesktopSync) {
     schedulePreviewDesktopThemeSync(
-      activeThemeId,
+      desktopThemeId,
       preference,
       desktopAppearanceMode,
-      desktopConfig,
+      config,
       fonts,
     );
   } else {
     cancelPreviewDesktopThemeSync();
-    syncDesktopTheme(activeThemeId, preference, desktopAppearanceMode, desktopConfig, fonts);
+    syncDesktopTheme(desktopThemeId, preference, desktopAppearanceMode, config, fonts);
   }
 
   if (

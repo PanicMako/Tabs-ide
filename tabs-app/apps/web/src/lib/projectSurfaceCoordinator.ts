@@ -79,6 +79,22 @@ export function resolveProjectAgentThreadId(
   return resolved?.id ?? null;
 }
 
+/** The Agents landing route verifies remembered threads missing from a partial shell. */
+export function missingRememberedProjectThread(
+  projectId: ProjectId,
+  environmentId: EnvironmentId | undefined,
+  threads: readonly Thread[],
+  rememberedThreadId: ThreadId | null,
+): ThreadId | null {
+  if (!environmentId || !rememberedThreadId) return null;
+  const draft = createScopedComposerDraftActions(environmentId).getDraftThread(rememberedThreadId);
+  if (draft?.projectId === projectId) return null;
+  const loaded = threads.some(
+    (thread) => thread.id === rememberedThreadId && thread.environmentId === environmentId,
+  );
+  return loaded ? null : rememberedThreadId;
+}
+
 export interface ResolveProjectTargetSurfaceInput {
   projectId: ProjectId;
   targetToolId?: string | undefined;
@@ -143,6 +159,23 @@ export function resolveProjectTargetSurface(
             ] ?? null);
 
     const environmentId = targetProject?.environmentId;
+    if (
+      input.targetThreadId === undefined &&
+      missingRememberedProjectThread(
+        input.projectId,
+        environmentId,
+        input.threads,
+        candidateThreadId,
+      )
+    ) {
+      return {
+        projectId: input.projectId,
+        toolId: effectiveToolId,
+        toolKind,
+        threadId: null,
+        destination: { to: "/" },
+      };
+    }
     const threads = environmentId
       ? input.threads.filter(
           (thread) => !thread.environmentId || thread.environmentId === environmentId,

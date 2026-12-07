@@ -99,6 +99,11 @@ const TOAST_ICONS = {
   warning: TriangleAlertIcon,
 } as const;
 
+const toastActionClassName = cn(
+  buttonVariants({ size: "xs" }),
+  "h-auto min-h-7 min-w-0 max-w-full whitespace-normal wrap-anywhere py-1 text-center sm:h-auto sm:min-h-6",
+);
+
 function CopyErrorButton({ text }: { text: string }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
@@ -122,7 +127,7 @@ function DismissToastButton({ onClick }: { onClick: () => void }) {
   return (
     <Button
       aria-label="Dismiss notification"
-      className="size-6 shrink-0"
+      className="absolute end-2.5 top-1/2 size-6 -translate-y-1/2"
       onClick={onClick}
       size="icon-xs"
       variant="ghost"
@@ -434,12 +439,12 @@ function Toasts({ position = "top-right" }: { position: ToastPosition }) {
               />
               <Toast.Content
                 className={cn(
-                  "pointer-events-auto relative flex items-center justify-between gap-1.5 overflow-hidden px-3.5 py-3 pr-8 text-sm transition-opacity duration-250 data-expanded:opacity-100",
+                  "pointer-events-auto relative flex flex-wrap items-center justify-end gap-1.5 overflow-hidden py-3 ps-3.5 pe-11 text-sm transition-opacity duration-250 data-expanded:opacity-100",
                   hideCollapsedContent &&
                     "not-data-expanded:pointer-events-none not-data-expanded:opacity-0",
                 )}
               >
-                <div className="flex min-w-0 flex-1 gap-2">
+                <div className="flex min-w-0 flex-[1_1_10rem] gap-2">
                   {Icon && (
                     <div
                       className="flex items-center justify-center self-center [&>svg]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0"
@@ -452,7 +457,7 @@ function Toasts({ position = "top-right" }: { position: ToastPosition }) {
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex items-center justify-between gap-1">
                       <Toast.Title
-                        className="min-w-0 break-words font-medium"
+                        className="min-w-0 wrap-anywhere font-medium"
                         data-slot="toast-title"
                       />
                       {toast.type === "error" && typeof toast.description === "string" && (
@@ -460,16 +465,13 @@ function Toasts({ position = "top-right" }: { position: ToastPosition }) {
                       )}
                     </div>
                     <Toast.Description
-                      className="min-w-0 select-text break-words text-muted-foreground"
+                      className="min-w-0 select-text wrap-anywhere text-muted-foreground"
                       data-slot="toast-description"
                     />
                   </div>
                 </div>
                 {toast.actionProps && (
-                  <Toast.Action
-                    className={cn(buttonVariants({ size: "xs" }), "shrink-0")}
-                    data-slot="toast-action"
-                  >
+                  <Toast.Action className={toastActionClassName} data-slot="toast-action">
                     {toast.actionProps.children}
                   </Toast.Action>
                 )}
@@ -536,11 +538,11 @@ function AnchoredToasts() {
                 >
                   {tooltipStyle ? (
                     <Toast.Content className="pointer-events-auto px-2 py-1">
-                      <Toast.Title data-slot="toast-title" />
+                      <Toast.Title className="wrap-anywhere" data-slot="toast-title" />
                     </Toast.Content>
                   ) : (
-                    <Toast.Content className="pointer-events-auto flex items-center justify-between gap-1.5 overflow-hidden px-3.5 py-3 text-sm">
-                      <div className="flex min-w-0 flex-1 gap-2">
+                    <Toast.Content className="pointer-events-auto relative flex flex-wrap items-center justify-end gap-1.5 overflow-hidden py-3 ps-3.5 pe-11 text-sm">
+                      <div className="flex min-w-0 flex-[1_1_10rem] gap-2">
                         {Icon && (
                           <div
                             className="flex items-center justify-center self-center [&>svg]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0"
@@ -553,7 +555,7 @@ function AnchoredToasts() {
                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <div className="flex items-center gap-1">
                             <Toast.Title
-                              className="min-w-0 break-words font-medium"
+                              className="min-w-0 wrap-anywhere font-medium"
                               data-slot="toast-title"
                             />
                             {toast.type === "error" && typeof toast.description === "string" && (
@@ -561,16 +563,13 @@ function AnchoredToasts() {
                             )}
                           </div>
                           <Toast.Description
-                            className="min-w-0 select-text break-words text-muted-foreground"
+                            className="min-w-0 select-text wrap-anywhere text-muted-foreground"
                             data-slot="toast-description"
                           />
                         </div>
                       </div>
                       {toast.actionProps && (
-                        <Toast.Action
-                          className={cn(buttonVariants({ size: "xs" }), "shrink-0")}
-                          data-slot="toast-action"
-                        >
+                        <Toast.Action className={toastActionClassName} data-slot="toast-action">
                           {toast.actionProps.children}
                         </Toast.Action>
                       )}

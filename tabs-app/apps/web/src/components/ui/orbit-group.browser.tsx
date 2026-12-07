@@ -1,7 +1,7 @@
 import "../../index.css";
 import { Moon, Sun } from "lucide-react";
 import { useState } from "react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SegmentedControl } from "./segmented-control";
@@ -51,6 +51,40 @@ function aligned(button: Element) {
   const target = button.getBoundingClientRect();
   return Math.abs(orb.left + orb.width / 2 - (target.left + target.width / 2)) < 1.5;
 }
+
+it("reads every group before applying selection geometry", async () => {
+  const readyCounts: number[] = [];
+  const getComputedStyle = window.getComputedStyle.bind(window);
+  const measure = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    if (element.hasAttribute("data-orbit-layout-probe")) {
+      readyCounts.push(
+        document.querySelectorAll("[data-orbit-layout-group][data-orbit-ready]").length,
+      );
+    }
+    return getComputedStyle(element, pseudo);
+  });
+  const view = await render(
+    <>
+      {["First layout group", "Second layout group"].map((name) => (
+        <OrbitGroup key={name} role="group" aria-label={name} data-orbit-layout-group="">
+          <button type="button" aria-pressed="true" data-orbit-layout-probe="">
+            Selected
+          </button>
+        </OrbitGroup>
+      ))}
+    </>,
+  );
+  try {
+    await expect
+      .element(page.getByRole("group", { name: "Second layout group" }))
+      .toHaveAttribute("data-orbit-ready", "true");
+    expect(readyCounts.slice(0, 2)).toEqual([0, 0]);
+  } finally {
+    measure.mockRestore();
+    await view.unmount();
+  }
+});
+
 it("positions one orb across variable-width, wrapped, dynamic and keyboard-selected choices", async () => {
   const view = await render(<Matrix />);
   try {
@@ -171,7 +205,11 @@ it("uses moving symbols for icon choices and a control-radius Spotlight track fo
     const button = grid.getByRole("button", { name: "Three" });
     await expect.poll(() => aligned(button.element())).toBe(true);
     const orb = grid.element().querySelector("[data-orbit-orb]")!;
-    expect(orb.getBoundingClientRect().width).toBe(button.element().getBoundingClientRect().width);
+    await expect
+      .poll(
+        () => orb.getBoundingClientRect().width - button.element().getBoundingClientRect().width,
+      )
+      .toBe(0);
     expect(getComputedStyle(orb).borderRadius).toBe("36px");
   } finally {
     await view.unmount();

@@ -1,7 +1,7 @@
-import { useScopedPortalContainer } from "~/lib/scopedPortal";
-("use client");
+"use client";
 
 import { useGsapSurface } from "~/hooks/useGsapSurface";
+import { useScopedPortalContainer } from "~/lib/scopedPortal";
 
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 
@@ -27,7 +27,7 @@ function AlertDialogBackdrop({ className, ...props }: AlertDialogPrimitive.Backd
     <AlertDialogPrimitive.Backdrop
       forceRender
       className={cn(
-        "fixed inset-0 z-50 bg-black/45 transition-opacity duration-200 ease-out motion-reduce:transition-none motion-reduce:duration-0",
+        "fixed inset-0 z-50 bg-black/45 transition-opacity duration-100 ease-out motion-reduce:transition-none motion-reduce:duration-0",
         className,
       )}
       style={{ backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)" }}
@@ -68,7 +68,7 @@ function AlertDialogPopup({
       >
         <AlertDialogPrimitive.Popup
           className={cn(
-            "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-2 flex max-h-[calc(100dvh-2rem)] min-h-0 w-full min-w-0 max-w-md scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-3xl border bg-popover backdrop-blur-3xl not-dark:bg-clip-padding text-popover-foreground opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-lg/5 transition-[scale,opacity,translate] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:duration-0 will-change-transform before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-3xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-nested-dialog-open:origin-top dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+            "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-2 flex max-h-[calc(100dvh-2rem)] min-h-0 w-full min-w-0 max-w-md scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-3xl border bg-popover backdrop-blur-3xl not-dark:bg-clip-padding text-popover-foreground opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-lg/5 transition-[scale,opacity,translate] duration-100 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:duration-0 will-change-transform before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-3xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-nested-dialog-open:origin-top dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             bottomStickOnMobile &&
               "max-sm:max-w-none max-sm:rounded-none max-sm:border-x-0 max-sm:border-t max-sm:border-b-0 max-sm:opacity-[calc(1-min(var(--nested-dialogs),1))] max-sm:before:hidden max-sm:before:rounded-none",
             className,
@@ -102,7 +102,7 @@ function AlertDialogFooter({
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-5 sm:flex-row sm:justify-end sm:rounded-b-[calc(var(--radius-3xl)-1px)]",
+        "flex flex-col-reverse gap-2 px-5 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-3xl)-1px)]",
         variant === "default" && "border-t bg-muted/30 py-3",
         variant === "bare" && "pb-5",
         className,
