@@ -87,10 +87,11 @@ it("filters worktrees and keeps protected or uninspected removals disabled", asy
 });
 
 it("reveals creation on demand, preserves cleanup controls and fits a narrow screen", async () => {
-  await page.viewport(390, 850);
-  const props = fixture({ branch: "feature/test" });
+  await page.viewport(1100, 850);
+  const warning = `Could not inspect /Users/test/${"storage".repeat(45)}`;
+  const props = fixture({ branch: "feature/test", storage: { ...storage, warnings: [warning] } });
   const view = await render(
-    <div className="workspace-maintenance">
+    <div className="workspace-maintenance" style={{ width: 320 }}>
       <WorkspaceMaintenanceView {...props} />
     </div>,
   );
@@ -107,7 +108,10 @@ it("reveals creation on demand, preserves cleanup controls and fits a narrow scr
   expect(page.getByRole("combobox", { name: "Repository" }).element().tagName).toBe("BUTTON");
   await page.getByRole("button", { name: "Clean eligible logs…" }).click();
   expect(props.onClean).toHaveBeenCalledOnce();
-  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  const warningText = page.getByText(warning, { exact: true }).element();
+  expect(warningText.scrollWidth).toBeLessThanOrEqual(warningText.clientWidth);
+  const panel = document.querySelector(".workspace-maintenance")!;
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
   await view.unmount();
 });
 

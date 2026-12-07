@@ -9,6 +9,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
+import { formatStorageBytes as maintenanceBytes } from "../../lib/formatStorageBytes";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -16,16 +17,7 @@ import { SettingsSection, SettingsRow } from "./SettingsLayout";
 import "./workspace-maintenance.css";
 import { Details, Summary } from "../ui/disclosure";
 
-export const maintenanceBytes = (value: number) =>
-  value === 0
-    ? "0 B"
-    : value < 1024
-      ? `${value} B`
-      : value < 1024 ** 2
-        ? `${(value / 1024).toFixed(1)} KB`
-        : value < 1024 ** 3
-          ? `${(value / 1024 ** 2).toFixed(1)} MB`
-          : `${(value / 1024 ** 3).toFixed(2)} GB`;
+export { maintenanceBytes };
 
 export function worktreeProtection(tree: ManagedWorktree): string | null {
   return tree.main

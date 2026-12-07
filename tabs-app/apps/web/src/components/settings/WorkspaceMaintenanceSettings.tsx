@@ -26,11 +26,13 @@ import { SettingsRow, SettingsSection, SettingsSectionHeader } from "./SettingsL
 import { NewWorktreeSettings } from "./NewWorktreeSettings";
 import { ArchivedThreadsSettings } from "./ArchivedThreadsSettings";
 import { WorkspaceCleanupSection } from "./WorkspaceCleanupSection";
+import { BrowserCapturesSettings } from "./BrowserCapturesSettings";
 import { DatabaseStorageSettings } from "./DatabaseStorageSettings";
 import { StorageCleanupSettings } from "./StorageCleanupSettings";
 import { WorkspaceMaintenanceView, maintenanceBytes } from "./WorkspaceMaintenanceView";
 
 export default function WorkspaceMaintenanceSettings() {
+  const browserBridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const projects = useAtomValue(projectsAtom).filter(
     (p) => p.environmentId === getPrimaryEnvironmentId(),
   );
@@ -44,6 +46,7 @@ export default function WorkspaceMaintenanceSettings() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [captureLibraryOpen, setCaptureLibraryOpen] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const { handleNewThread } = useHandleNewThread();
   const navigate = useNavigate();
@@ -117,148 +120,162 @@ export default function WorkspaceMaintenanceSettings() {
   };
   return (
     <div className="workspace-maintenance space-y-6" aria-busy={busy}>
-      <SettingsSectionHeader
-        title="Worktrees & Storage"
-        description="Manage isolated checkouts and application storage."
-        actions={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => void perform(async () => {})}
-          >
-            <RefreshCwIcon className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
-            {busy ? "Inspecting…" : "Refresh inventory"}
-          </Button>
-        }
-      />
-      {(busy || message || error) && (
-        <div
-          className="text-xs leading-relaxed"
-          role={error ? "alert" : "status"}
-          aria-live="polite"
-        >
-          <span className={error ? "text-destructive" : "text-muted-foreground"}>
-            {error ?? (busy ? "Inspecting worktrees and application storage…" : message)}
-          </span>
-        </div>
-      )}
-      <NewWorktreeSettings />
-      <SettingsSection title="Conversations">
-        <SettingsRow
-          title="Compact idle Claude threads"
-          description="Reduce the context Claude re-reads in long conversations. Conversation history stays available. Individual Claude providers can override this setting."
-          managedPolicy={compactionPolicy}
-          control={
-            <Select
-              disabled={Boolean(compactionPolicy)}
-              value={idleCompaction}
-              onValueChange={(value) => {
-                const mode = IDLE_COMPACTION_MODES.find((entry) => entry.value === value);
-                if (mode) void update({ idleCompaction: mode.value });
-              }}
-            >
-              <SelectTrigger
-                aria-label="Compact idle Claude threads"
+      {!captureLibraryOpen ? (
+        <>
+          <SettingsSectionHeader
+            title="Worktrees & Storage"
+            description="Manage isolated checkouts and review application storage and browser captures."
+            actions={
+              <Button
+                variant="outline"
                 size="sm"
-                className="w-full sm:w-56"
+                disabled={busy}
+                onClick={() => void perform(async () => {})}
               >
-                <SelectValue>
-                  {IDLE_COMPACTION_MODES.find((entry) => entry.value === idleCompaction)?.label}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {IDLE_COMPACTION_MODES.map((mode) => (
-                  <SelectItem key={mode.value} value={mode.value}>
-                    {mode.label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
+                <RefreshCwIcon className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
+                {busy ? "Inspecting…" : "Refresh inventory"}
+              </Button>
+            }
+          />
+          {(busy || message || error) && (
+            <div
+              className="min-w-0 wrap-anywhere text-xs leading-relaxed"
+              role={error ? "alert" : "status"}
+              aria-live="polite"
+            >
+              <span className={error ? "text-destructive" : "text-muted-foreground"}>
+                {error ?? (busy ? "Inspecting worktrees and application storage…" : message)}
+              </span>
+            </div>
+          )}
+          <NewWorktreeSettings />
+          <SettingsSection title="Conversations">
+            <SettingsRow
+              title="Compact idle Claude threads"
+              description="Reduce the context Claude re-reads in long conversations. Conversation history stays available. Individual Claude providers can override this setting."
+              managedPolicy={compactionPolicy}
+              control={
+                <Select
+                  disabled={Boolean(compactionPolicy)}
+                  value={idleCompaction}
+                  onValueChange={(value) => {
+                    const mode = IDLE_COMPACTION_MODES.find((entry) => entry.value === value);
+                    if (mode) void update({ idleCompaction: mode.value });
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Compact idle Claude threads"
+                    size="sm"
+                    className="w-full sm:w-56"
+                  >
+                    <SelectValue>
+                      {IDLE_COMPACTION_MODES.find((entry) => entry.value === idleCompaction)?.label}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {IDLE_COMPACTION_MODES.map((mode) => (
+                      <SelectItem key={mode.value} value={mode.value}>
+                        {mode.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          </SettingsSection>
+          <ArchivedThreadsSettings />
+          <WorkspaceCleanupSection cwd={project?.cwd ?? null} />
+          <WorkspaceMaintenanceView
+            projects={projects}
+            projectId={projectId}
+            onProjectChange={(id) => {
+              setProjectId(id);
+              setWorktrees([]);
+            }}
+            hasProject={Boolean(project)}
+            worktrees={worktrees}
+            storage={storage}
+            busy={busy}
+            branch={branch}
+            base={base}
+            onBranchChange={setBranch}
+            onBaseChange={setBase}
+            onCreate={() =>
+              void perform(async () => {
+                if (!project) return;
+                const result = await ensureNativeApi().git.createWorktree({
+                  cwd: project.cwd,
+                  branch: base.trim() || "HEAD",
+                  newBranch: branch.trim(),
+                  path: null,
+                });
+                setMessage(`Created ${result.worktree.branch} at ${result.worktree.path}`);
+                setBranch("");
+              })
+            }
+            onOpen={(tree) => void perform(() => openWorktree(tree))}
+            onStart={(tree) =>
+              void perform(async () => {
+                if (!project) return;
+                workspaceShellActions.setActiveProject(project.id);
+                workspaceShellActions.setActiveTool(project.id, "agents");
+                await handleNewThread(project.id, {
+                  branch: tree.branch,
+                  worktreePath: tree.path,
+                  envMode: "worktree",
+                  environmentId: project.environmentId,
+                });
+              })
+            }
+            onRemove={(tree) =>
+              void perform(async () => {
+                if (
+                  !project ||
+                  !(await confirm(
+                    `${tree.prunable ? "Remove stale Git record" : "Remove clean worktree"} ${tree.path}? Its branch is retained. This cannot be undone.`,
+                  ))
+                )
+                  return;
+                await ensureNativeApi().maintenance!.removeWorktree(project.cwd, tree.path);
+                setMessage("Removed worktree. Branch retained.");
+              })
+            }
+            onClean={() =>
+              void perform(async () => {
+                if (
+                  !storage ||
+                  !(await confirm(
+                    `Delete ${storage.candidates.length} old rotated logs (${maintenanceBytes(storage.reclaimableBytes)})?`,
+                  ))
+                )
+                  return;
+                const result = await ensureNativeApi().maintenance!.cleanStorage(
+                  storage.candidates.map((file) => file.id),
+                );
+                setMessage(
+                  `Removed ${result.deletedCount} files, reclaimed ${maintenanceBytes(result.deletedBytes)}.`,
+                );
+                if (result.errors.length) setError(result.errors.join("\n"));
+              })
+            }
+            retentionDays={cleanup.logsAfterDays}
+            retentionPolicy={retentionPolicy}
+            onRetentionChange={(days) => void update({ storageCleanup: { logsAfterDays: days } })}
+          />
+          <StorageCleanupSettings onComplete={() => void perform(async () => {})} />
+          <DatabaseStorageSettings />
+        </>
+      ) : null}
+      {browserBridge?.listBrowserCaptures ? (
+        <BrowserCapturesSettings
+          bridge={browserBridge}
+          navigation={{
+            open: captureLibraryOpen,
+            onOpen: () => setCaptureLibraryOpen(true),
+            onBack: () => setCaptureLibraryOpen(false),
+          }}
         />
-      </SettingsSection>
-      <ArchivedThreadsSettings />
-      <WorkspaceCleanupSection cwd={project?.cwd ?? null} />
-      <WorkspaceMaintenanceView
-        projects={projects}
-        projectId={projectId}
-        onProjectChange={(id) => {
-          setProjectId(id);
-          setWorktrees([]);
-        }}
-        hasProject={Boolean(project)}
-        worktrees={worktrees}
-        storage={storage}
-        busy={busy}
-        branch={branch}
-        base={base}
-        onBranchChange={setBranch}
-        onBaseChange={setBase}
-        onCreate={() =>
-          void perform(async () => {
-            if (!project) return;
-            const result = await ensureNativeApi().git.createWorktree({
-              cwd: project.cwd,
-              branch: base.trim() || "HEAD",
-              newBranch: branch.trim(),
-              path: null,
-            });
-            setMessage(`Created ${result.worktree.branch} at ${result.worktree.path}`);
-            setBranch("");
-          })
-        }
-        onOpen={(tree) => void perform(() => openWorktree(tree))}
-        onStart={(tree) =>
-          void perform(async () => {
-            if (!project) return;
-            workspaceShellActions.setActiveProject(project.id);
-            workspaceShellActions.setActiveTool(project.id, "agents");
-            await handleNewThread(project.id, {
-              branch: tree.branch,
-              worktreePath: tree.path,
-              envMode: "worktree",
-              environmentId: project.environmentId,
-            });
-          })
-        }
-        onRemove={(tree) =>
-          void perform(async () => {
-            if (
-              !project ||
-              !(await confirm(
-                `${tree.prunable ? "Remove stale Git record" : "Remove clean worktree"} ${tree.path}? Its branch is retained. This cannot be undone.`,
-              ))
-            )
-              return;
-            await ensureNativeApi().maintenance!.removeWorktree(project.cwd, tree.path);
-            setMessage("Removed worktree. Branch retained.");
-          })
-        }
-        onClean={() =>
-          void perform(async () => {
-            if (
-              !storage ||
-              !(await confirm(
-                `Delete ${storage.candidates.length} old rotated logs (${maintenanceBytes(storage.reclaimableBytes)})?`,
-              ))
-            )
-              return;
-            const result = await ensureNativeApi().maintenance!.cleanStorage(
-              storage.candidates.map((file) => file.id),
-            );
-            setMessage(
-              `Removed ${result.deletedCount} files, reclaimed ${maintenanceBytes(result.deletedBytes)}.`,
-            );
-            if (result.errors.length) setError(result.errors.join("\n"));
-          })
-        }
-        retentionDays={cleanup.logsAfterDays}
-        retentionPolicy={retentionPolicy}
-        onRetentionChange={(days) => void update({ storageCleanup: { logsAfterDays: days } })}
-      />
-      <StorageCleanupSettings onComplete={() => void perform(async () => {})} />
-      <DatabaseStorageSettings />
+      ) : null}
       {confirmDialog}
     </div>
   );
