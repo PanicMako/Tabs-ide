@@ -165,6 +165,7 @@ const WorkStep = memo(function WorkStep(props: {
   const { icon: Icon, tile } = STEP_STYLE[kind];
   const title = workStepTitle(entry);
   const detail = stepDetail(entry);
+  const hasReasoningSummary = entry.reasoningStreaming !== undefined;
   const failure = stepFailure(entry);
   const [failureOpen, setFailureOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -205,7 +206,7 @@ const WorkStep = memo(function WorkStep(props: {
           >
             {title}
           </span>
-          {detail && !title.includes(detail.slice(0, 40)) && (
+          {detail && !hasReasoningSummary && !title.includes(detail.slice(0, 40)) && (
             <span
               className={cn(
                 "min-w-0 truncate font-mono text-[11.5px] leading-[22px] text-muted-foreground/85",
@@ -223,6 +224,11 @@ const WorkStep = memo(function WorkStep(props: {
             </span>
           )}
         </div>
+        {hasReasoningSummary && detail && (
+          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+            {detail}
+          </p>
+        )}
         {entry.questionAttachments?.map(({ question, attachments }) => (
           <div key={attachments[0]?.id ?? question} className="mt-1.5">
             <p className="text-xs text-muted-foreground">{question}</p>
@@ -413,7 +419,10 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
               entry={entry}
               environmentId={props.environmentId}
               conversationThreadId={props.conversationThreadId}
-              active={active && index === visible.length - 1 && entry.tone !== "error"}
+              active={
+                entry.reasoningStreaming ??
+                (active && index === visible.length - 1 && entry.tone !== "error")
+              }
             />
           ))}
         </ol>

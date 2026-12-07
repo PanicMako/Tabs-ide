@@ -77,6 +77,7 @@ export interface WorkLogEntry {
   agentFeedback?: AgentFeedbackCard;
   mcpAppThreadId?: ThreadId;
   commandRunning?: boolean;
+  reasoningStreaming?: boolean;
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
@@ -643,7 +644,11 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
     if (groups.length) entry.questionAttachments = groups;
   }
   const requestKind = extractWorkLogRequestKind(payload);
-  if (payload && typeof payload.detail === "string" && payload.detail.length > 0) {
+  if (activity.kind === "reasoning.summary" && typeof payload?.detail === "string") {
+    entry.tone = "thinking";
+    entry.detail = boundToolDetail(payload.detail);
+    entry.reasoningStreaming = payload.streaming === true;
+  } else if (payload && typeof payload.detail === "string" && payload.detail.length > 0) {
     const detail = stripTrailingExitCode(payload.detail).output;
     if (detail) {
       entry.detail = boundToolDetail(detail);

@@ -92,6 +92,7 @@ import { useT } from "~/i18n/I18nProvider";
 import { UserReadReceipt, seenUserMessageIds } from "./UserReadReceipt";
 import {
   browserWorkflowResultSupersedes,
+  browserWorkflowStatusLine,
   computeMessageDurationStart,
   normalizeCompactToolLabel,
 } from "./MessagesTimeline.logic";
@@ -122,7 +123,11 @@ function browserWorkflowResultKey(result: BrowserWorkflowResultRef): string {
     result.workflowId,
     result.stage,
     result.pendingAction,
+    result.pendingAttemptId,
     result.submitRequiresUser,
+    result.evidence,
+    result.resolution?.kind,
+    result.resolution?.attemptId,
     result.partnerCenter?.storeStatus,
     result.partnerCenter?.observedAt,
   ]);
@@ -135,19 +140,6 @@ function browserWorkflowButtonLabel(result: BrowserWorkflowResultRef): string {
     return "Check submission status";
   if (result.stage === "ready_to_upload" || result.stage === "uploaded") return "Open draft";
   return "Open submission";
-}
-
-function browserWorkflowStatusLine(result: BrowserWorkflowResultRef): string {
-  if (result.submitRequiresUser) return "Submit in the original draft";
-  if (result.pendingAction === "upload") return "Upload outcome unverified";
-  if (result.pendingAction === "submit") return "Submission outcome unverified";
-  // The reference carries `evidence` once the server projects it; Partner Center
-  // data always comes from the connector.
-  const evidence = (result as { evidence?: string }).evidence;
-  if (evidence === "user") return "You confirmed it";
-  if (evidence === "connector" || result.partnerCenter) return "Confirmed by Partner Center";
-  if (result.stage === "ready_to_upload") return "The page shows Ready to upload";
-  return `The page shows ${capitalizePhrase(result.stage)}`;
 }
 
 interface MessagesTimelineProps {
@@ -362,6 +354,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const pending = pendingAction || submitRequiresUser;
           // A later tool receipt already supersedes this pending check.
           if (pending && (verifiedBrowserStages.get(workflowId) ?? -1) > rank) return [];
+          const latestPendingIndex =
+            pendingAction === "upload"
+              ? latestPendingUploadIndex.get(workflowId)
+              : latestPendingSubmitIndex.get(workflowId);
+          if (pendingAction && (latestPendingIndex ?? -1) > index + offset) return [];
           if (
             submitRequiresUser &&
             stage === "uploaded" &&
@@ -375,9 +372,13 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             (latestPendingUploadIndex.get(workflowId) ?? -1) > index + offset
           )
             return [];
-          const observed = pending ? observedBrowserWorkflowResults?.get(workflowId) : undefined;
+          const observed = observedBrowserWorkflowResults?.get(workflowId);
           const result =
-            observed && browserWorkflowResultSupersedes(observed, browserWorkflowResult)
+            observed &&
+            (pending ||
+              observed.resolution ||
+              (observed.stage === stage && observed.pendingAction)) &&
+            browserWorkflowResultSupersedes(observed, browserWorkflowResult)
               ? observed
               : browserWorkflowResult;
           const key = browserWorkflowResultKey(result);
@@ -692,15 +693,17 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                         {browserWorkflowButtonLabel(result)}
                       </Button>
                     )}
-                    <span className="text-xs text-muted-foreground">
-                      {browserWorkflowStatusLine(result)}
-                    </span>
-                    {result.pendingAction && environmentId && threadId && (
+                    {result.pendingAction && environmentId && threadId ? (
                       <BrowserWorkflowPendingRelease
+                        key={`${environmentId}:${threadId}`}
                         environmentId={environmentId}
                         threadId={threadId}
                         result={result}
                       />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        {browserWorkflowStatusLine(result)}
+                      </span>
                     )}
                     {result.partnerCenter && (
                       <span className="text-xs text-muted-foreground">
@@ -1340,7 +1343,10 @@ function UserMessageReviewCommentCard(props: {
         </DiffWorkerPoolProvider>
       )}
       {renderablePatch?.kind === "raw" && (
-        <pre data-chat-find-ignore className="overflow-x-auto rounded-control bg-muted/40 px-3 py-2 text-xs">
+        <pre
+          data-chat-find-ignore
+          className="overflow-x-auto rounded-control bg-muted/40 px-3 py-2 text-xs"
+        >
           {renderablePatch.text}
         </pre>
       )}

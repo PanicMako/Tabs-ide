@@ -1,4 +1,4 @@
-import { MessageId, type BrowserWorkflowResultRef } from "@tabs/contracts";
+import { EnvironmentId, MessageId, ThreadId, type BrowserWorkflowResultRef } from "@tabs/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -98,11 +98,41 @@ async function renderBrowserWorkflowTimeline(
       timestampFormat="locale"
       workspaceRoot={undefined}
       latestTaskDescription={null}
+      environmentId={EnvironmentId.make("timeline-test")}
+      threadId={ThreadId.make("timeline-thread")}
     />,
   );
 }
 
 describe("MessagesTimeline", { timeout: 30000 }, () => {
+  it("shows multiline Codex summaries and marks a summary active only while it streams", async () => {
+    const { WorkLogGroup } = await import("./WorkLogGroup");
+    const detail = "Checking the worker.\n\nReviewing its response.";
+    const render = (reasoningStreaming: boolean) =>
+      renderToStaticMarkup(
+        <WorkLogGroup
+          entries={[
+            {
+              id: "reasoning-summary",
+              createdAt: "2026-03-17T19:12:20.000Z",
+              label: "Reasoning summary",
+              tone: "thinking",
+              detail,
+              reasoningStreaming,
+            },
+          ]}
+          expanded={false}
+          onToggle={() => {}}
+          active
+        />,
+      );
+
+    expect(render(true)).toContain(">Thinking<");
+    const completed = render(false);
+    expect(completed).not.toContain(">Thinking<");
+    expect(completed).toContain(`>${detail}</p>`);
+  });
+
   it("renders the same skill label in user prose alongside terminal context", async () => {
     const { UserMessageBody } = await import("./MessagesTimeline");
     const skills = [{ name: "code-review", path: "/skills/review/SKILL.md", enabled: true }];
@@ -488,6 +518,77 @@ describe("MessagesTimeline", { timeout: 30000 }, () => {
     expect(markup.match(/The page shows Uploaded/g)).toHaveLength(1);
     expect(markup).not.toContain("Check upload status");
     expect(markup).not.toContain("Upload outcome unverified");
+  });
+
+  it("shows the pending upload discovered when an earlier draft is opened after a lost tool reply", async () => {
+    const workflowId = "a".repeat(64);
+    const ready = { workflowId, stage: "ready_to_upload" } as const;
+    const pending = {
+      ...ready,
+      pendingAction: "upload",
+      pendingAttemptId: "current-attempt",
+    } as const;
+    const markup = await renderBrowserWorkflowTimeline([ready], new Map([[workflowId, pending]]));
+    expect(markup).toContain("Check upload status");
+    expect(markup).toContain("Upload outcome unverified");
+    expect(markup).toContain("It sent");
+    expect(markup).toContain("It didn&#x27;t send");
+    expect(markup).not.toContain("The page shows Ready to upload");
+  });
+
+  it("shows one confirmation for the latest attempt at the same stage", async () => {
+    const pending = {
+      workflowId: "a".repeat(64),
+      stage: "uploaded",
+      pendingAction: "submit",
+    } as const;
+    const markup = await renderBrowserWorkflowTimeline([
+      { ...pending, pendingAttemptId: "old-attempt" },
+      { ...pending, pendingAttemptId: "current-attempt" },
+    ]);
+    expect(markup.match(/Check submission status/g)).toHaveLength(1);
+    expect(markup.match(/It sent/g)).toHaveLength(1);
+  });
+
+  it("restores a saved answer onto a draft without clearing a later attempt", async () => {
+    const workflowId = "a".repeat(64);
+    const ready = { workflowId, stage: "ready_to_upload" } as const;
+    const answer = {
+      ...ready,
+      resolution: {
+        kind: "confirmNotSent",
+        action: "upload",
+        attemptId: "first",
+        at: "2026-12-02T00:00:00.000Z",
+      },
+    } as const;
+    const observed = new Map([[workflowId, answer]]);
+    const restored = await renderBrowserWorkflowTimeline([ready], observed);
+    expect(restored).toContain("You confirmed it did not send");
+    const sent = {
+      ...answer,
+      stage: "uploaded",
+      evidence: "user",
+      resolution: { ...answer.resolution, kind: "confirmSent" },
+    } as const;
+    const restoredSent = await renderBrowserWorkflowTimeline(
+      [ready],
+      new Map([[workflowId, sent]]),
+    );
+    expect(restoredSent).toContain("You confirmed it sent");
+    expect(restoredSent).not.toContain("The page shows Uploaded");
+    const pageReceipt = await renderBrowserWorkflowTimeline(
+      [{ ...ready, stage: "uploaded" }],
+      new Map([[workflowId, sent]]),
+    );
+    expect(pageReceipt).toContain("The page shows Uploaded");
+    expect(pageReceipt).not.toContain("You confirmed it sent");
+    const newer = await renderBrowserWorkflowTimeline(
+      [ready, { ...ready, pendingAction: "upload", pendingAttemptId: "second" }],
+      observed,
+    );
+    expect(newer).toContain("Upload outcome unverified");
+    expect(newer).not.toContain("You confirmed it did not send");
   });
 
   it("preserves a later pending submission when the journal confirms the upload", async () => {

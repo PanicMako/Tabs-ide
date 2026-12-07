@@ -1,9 +1,7 @@
 import { mcpAppFromToolOutput } from "@tabs/shared/mcpApp";
 import { htmlRenderFromToolItem } from "@tabs/shared/toolOutput";
 /**
- * Turns the tool-related items of a V2 thread projection (shell commands, tool calls such as
- * `read`, file changes, searches and provider errors) into the activities the timeline already
- * knows how to render as a work log.
+ * Turns the work items of a V2 thread projection into activities the timeline can render.
  *
  * The server stores these as turn items; without this step the web app copied only messages out
  * of a projection, so an agent's tool calls were in the database but never appeared in the chat.
@@ -43,6 +41,38 @@ function text(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+const CODEX_ITEM_ID_PREFIX = "turn-item:provider:codex:native-item:";
+
+function isCodexReasoningSummary(item: ItemRecord): boolean {
+  if (typeof item.id !== "string" || !item.id.startsWith(CODEX_ITEM_ID_PREFIX)) return false;
+  const nativeRef = item.nativeItemRef as ItemRecord | null | undefined;
+  if (nativeRef?.driver !== "codex" || nativeRef.strength !== "strong") return false;
+
+  // Stock T3 0.1.12 uses the same wire type for both Codex reasoning streams.
+  // Its derived item ID retains the stream kind, native turn/item IDs, and part index.
+  try {
+    const part: unknown = JSON.parse(
+      decodeURIComponent(item.id.slice(CODEX_ITEM_ID_PREFIX.length)),
+    );
+    if (!Array.isArray(part) || part.length !== 4) return false;
+    const [turnId, nativeItemId, stream, index] = part;
+    return (
+      stream === "summary" &&
+      typeof nativeItemId === "string" &&
+      nativeItemId.length > 0 &&
+      nativeItemId === nativeRef.nativeId &&
+      typeof turnId === "string" &&
+      turnId.length > 0 &&
+      item.providerTurnId ===
+        `provider-turn:provider:codex:native-turn:${encodeURIComponent(turnId)}` &&
+      Number.isSafeInteger(index) &&
+      index >= 0
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Tool output may be a string or structured data; show strings as-is and structures as JSON. */
@@ -105,7 +135,7 @@ function toActivity(
   } as OrchestrationThreadActivity;
 }
 
-/** One activity for a tool-related turn item, or null for items that are not part of the work log. */
+/** One activity for a work log item, or null when there is nothing to show. */
 export function activityFromTurnItem(
   item: ItemRecord,
   pendingUserInputRequests?: ReadonlySet<string>,
@@ -114,6 +144,17 @@ export function activityFromTurnItem(
   const title = text(item.title);
 
   switch (item.type) {
+    case "reasoning": {
+      if (!isCodexReasoningSummary(item)) return null;
+      const detail = text(item.text);
+      if (detail === null) return null;
+      return toActivity(item, {
+        tone: "info",
+        kind: "reasoning.summary",
+        summary: "Reasoning summary",
+        payload: { detail, streaming: item.streaming === true && item.status === "running" },
+      });
+    }
     case "feedback_request":
       return toActivity(item, {
         tone: "info",

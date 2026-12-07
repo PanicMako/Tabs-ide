@@ -152,13 +152,71 @@ describe("activitiesFromTurnItems", () => {
     ).toBeUndefined();
   });
 
-  it("ignores messages, reasoning and checkpoints", () => {
+  it("ignores messages, unclassified reasoning and checkpoints", () => {
     const activities = activitiesFromTurnItems([
       { id: "m", type: "assistant_message", status: "completed", ordinal: 1 },
       { id: "r", type: "reasoning", status: "completed", ordinal: 2 },
       { id: "c", type: "checkpoint", status: "completed", ordinal: 3 },
     ]);
     expect(activities).toEqual([]);
+  });
+
+  const nativeTurnId = "turn:1";
+  const nativeItemId = "reasoning:1";
+  const reasoningId = (stream: "summary" | "content", index = 0) =>
+    `turn-item:provider:codex:native-item:${encodeURIComponent(
+      JSON.stringify([nativeTurnId, nativeItemId, stream, index]),
+    )}`;
+  const reasoning = {
+    id: reasoningId("summary"),
+    type: "reasoning",
+    providerTurnId: `provider-turn:provider:codex:native-turn:${encodeURIComponent(nativeTurnId)}`,
+    nativeItemRef: { driver: "codex", strength: "strong", nativeId: nativeItemId },
+    status: "running",
+    streaming: true,
+    text: "Checked the configuration.",
+    ordinal: 12,
+    startedAt: "2026-11-14T07:30:00.000Z",
+  };
+
+  it("updates one work step as a Codex reasoning summary streams and completes", () => {
+    const activities = activitiesFromTurnItems([reasoning]);
+    const [liveEntry] = deriveWorkLogEntries(activities, undefined);
+    expect(liveEntry).toMatchObject({
+      tone: "thinking",
+      label: "Reasoning summary",
+      detail: reasoning.text,
+      reasoningStreaming: true,
+    });
+
+    const finalText = `${reasoning.text}\n\nVerified the worker's response.`;
+    const completed = activitiesFromTurnItems([
+      { ...reasoning, status: "completed", streaming: false, text: finalText },
+    ]);
+    const updatedEntries = deriveWorkLogEntries(
+      mergeTurnItemActivities(activities, completed),
+      undefined,
+    );
+    expect(updatedEntries).toHaveLength(1);
+    expect(updatedEntries[0]).toMatchObject({
+      id: liveEntry?.id,
+      detail: finalText,
+      reasoningStreaming: false,
+    });
+  });
+
+  it("only shows reasoning text with a recognized Codex summary identity", () => {
+    expect(
+      activitiesFromTurnItems([
+        { ...reasoning, id: reasoningId("content") },
+        { ...reasoning, id: reasoningId("summary", -1) },
+        { ...reasoning, id: "turn-item:provider:codex:native-item:%" },
+        { ...reasoning, providerTurnId: "other-turn" },
+        { ...reasoning, nativeItemRef: { ...reasoning.nativeItemRef, driver: "opencode" } },
+        { ...reasoning, nativeItemRef: { ...reasoning.nativeItemRef, nativeId: "other-item" } },
+        { ...reasoning, text: " " },
+      ]),
+    ).toEqual([]);
   });
 
   it("shows provider errors as error entries", () => {
