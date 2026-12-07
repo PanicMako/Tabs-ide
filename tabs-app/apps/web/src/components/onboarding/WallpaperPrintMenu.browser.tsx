@@ -1,7 +1,7 @@
 import "../../index.css";
 import "../settings/wallpaper-labs.css";
 import { expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { WallpaperPrintMenu } from "./WallpaperPrintMenu";
 import {
@@ -28,7 +28,11 @@ it("changes and saves the print style, strength and motion from the dock", async
     await page.getByRole("button", { name: "Wallpaper print style" }).click();
     await expect.element(page.getByRole("dialog", { name: "Wallpaper print style" })).toBeVisible();
     await page.getByRole("button", { name: "Dither" }).click();
-    await page.getByRole("radio", { name: "Bold" }).click();
+    const strength = page.getByRole("radiogroup", { name: "Print strength" });
+    await strength.getByRole("radio", { name: "Balanced" }).click();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(strength.getByRole("radio", { name: "Bold" })).toHaveFocus();
+    await expect.element(strength.getByRole("radio", { name: "Bold" })).toBeChecked();
     expect(getWallpaperPrintStyle()).toBe("dither");
     expect(getWallpaperPrintStrength()).toBe(3);
     // Motion is a real switch, not a checkbox.

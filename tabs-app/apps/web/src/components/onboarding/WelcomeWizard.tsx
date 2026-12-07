@@ -15,7 +15,7 @@ import { makeAppModelSelection } from "../../modelSelection";
 import { basenameOfPath } from "../../vscode-icons";
 import { readModelStateAtom } from "../../state/readModel";
 import { updateClientSettings } from "../../state/settings";
-import { isElectron } from "../../env";
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
 import { afterStartupPaint } from "../../lib/afterStartupPaint";
 import { APP_VERSION } from "../../branding";
 import { MOTION_EASE } from "../../lib/motion";
@@ -1267,8 +1267,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       ? "/onboarding/app-icon-light.png"
       : "/onboarding/app-icon-dark.png";
 
-  const clientPlatform = window.desktopBridge?.getClientPlatform?.() ?? navigator.platform;
-  const hasNativeWindowControls = isElectron && /darwin|mac|win/i.test(clientPlatform);
+  const titlebar = useWindowControlsInset(0, 44);
 
   return (
     <div className="setup-typography relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden overflow-y-auto bg-black text-white select-none antialiased">
@@ -1325,27 +1324,21 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       ────────────────────────────────────────────────────────────────────── */}
       <AnimatedHalftoneCanvas isLaunching={isLaunching} isSkipping={isSkipping} />
 
-      {/* Keep setup content below the same native control strip used by the desktop window. */}
-      {hasNativeWindowControls && (
-        <div
-          aria-hidden="true"
-          data-onboarding-titlebar
-          className="drag-region relative z-40 h-[env(titlebar-area-height,52px)] min-h-[44px] w-full shrink-0"
+      <div className="drag-region relative z-40 flex w-full shrink-0" style={titlebar.style}>
+        <SetupHeader
+          logoSrc={currentLogoSrc}
+          musicPlaying={isMusicPlaying}
+          disabled={isLaunching || isSkipping}
+          onToggleMusic={toggleMusic}
+          onWallpaper={() => setIsGalleryOpen(true)}
+          onSkip={handleSkip}
+          className={cn(
+            "no-drag",
+            isLaunching && "-translate-y-16 opacity-0 pointer-events-none",
+            isSkipping && "-translate-y-10 opacity-0 pointer-events-none",
+          )}
         />
-      )}
-
-      <SetupHeader
-        logoSrc={currentLogoSrc}
-        musicPlaying={isMusicPlaying}
-        disabled={isLaunching || isSkipping}
-        onToggleMusic={toggleMusic}
-        onWallpaper={() => setIsGalleryOpen(true)}
-        onSkip={handleSkip}
-        className={cn(
-          isLaunching && "-translate-y-16 opacity-0 pointer-events-none",
-          isSkipping && "-translate-y-10 opacity-0 pointer-events-none",
-        )}
-      />
+      </div>
 
       {/* Main: Card carousel — card 0 = welcome, card 1 = icon, card 2 = theme */}
       <main

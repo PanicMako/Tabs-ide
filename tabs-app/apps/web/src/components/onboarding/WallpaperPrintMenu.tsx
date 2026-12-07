@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { Switch } from "../ui/switch";
 import { WALLPAPER_PRINT_STYLES } from "./wallpaperPrint";
-import { PRINT_STRENGTHS, useWallpaperPrintSettings } from "./WallpaperPrintPicker";
+import { WallpaperPrintStrengthControl, useWallpaperPrintSettings } from "./WallpaperPrintPicker";
 
 export function WallpaperPrintMenu({ disabled }: { readonly disabled?: boolean | undefined }) {
   const [open, setOpen] = useState(false);
@@ -64,19 +64,11 @@ export function WallpaperPrintMenu({ disabled }: { readonly disabled?: boolean |
               );
             })}
           </ul>
-          <div role="radiogroup" aria-label="Print strength" className="wallpaper-dock-segment">
-            {PRINT_STRENGTHS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={print.strength === option.value}
-                onClick={() => print.chooseStrength(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <WallpaperPrintStrengthControl
+            value={print.strength}
+            onChange={print.chooseStrength}
+            className="mt-2"
+          />
           <label className="wallpaper-dock-switch">
             <span>Animate</span>
             <Switch

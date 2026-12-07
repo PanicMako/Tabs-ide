@@ -202,6 +202,18 @@ describe("resolveFirstRunDecision", () => {
     expect(result.decision).toBe("pending");
   });
 
+  it.each([false, true])(
+    "opens a saved workspace without onboarding when the first snapshot has hydrated: %s",
+    (threadsHydrated) => {
+      const result = resolveFirstRunDecision({
+        ...baseInput,
+        threadsHydrated,
+        hasRestorableSession: true,
+      });
+      expect(result.decision).toBe("app");
+    },
+  );
+
   it("routes to app for existing users with multiple projects", () => {
     const result = resolveFirstRunDecision({
       ...baseInput,

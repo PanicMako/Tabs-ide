@@ -547,6 +547,7 @@ export interface WorkspaceShellStore extends WorkspaceShellPersistedState {
   setActiveProject: (projectId: ProjectId | null) => void;
   setActiveTool: (projectId: ProjectId, toolId: string) => void;
   rememberThread: (projectId: ProjectId, threadId: ThreadId) => void;
+  forgetRememberedThread: (projectId: ProjectId, threadId: ThreadId) => void;
   upsertProjectSettings: (
     projectId: ProjectId,
     updater:
@@ -916,14 +917,14 @@ export function syncWorkspaceShellState(
   projects: ReadonlyArray<Project>,
   threads: ReadonlyArray<Thread>,
 ): WorkspaceShellPersistedState {
-  const projectIds = new Set(projects.map((project) => project.id));
+  const projectsById = new Map(projects.map((project) => [project.id, project]));
   let nextState = createDefaultWorkspaceShellPersistedState();
   // Projects missing from this list are kept, not discarded. With several
   // environments (local, remote, relay) the first snapshot to arrive can hold
   // only some of them; pruning here used to close those tabs and delete their
   // workspace settings for good, so data appeared to vanish on some launches.
   // A project that is really gone only leaves inert entries behind.
-  const isDormant = (projectId: string) => !projectIds.has(projectId as ProjectId);
+  const isDormant = (projectId: string) => !projectsById.has(projectId as ProjectId);
   const keepDormant = <T>(source: Record<ProjectId, T> | undefined) =>
     Object.fromEntries(
       Object.entries(source ?? {}).filter(([projectId]) => isDormant(projectId)),
@@ -959,57 +960,45 @@ export function syncWorkspaceShellState(
     }
   }
 
-  const openProjectIds = input.session.openProjectIds.filter((projectId) =>
-    projectIds.has(projectId),
-  );
-  // Open tabs whose environment has not reported yet stay open (the shell only
-  // renders tabs it can resolve), so they come back as soon as it does.
-  const dormantOpenProjectIds = input.session.openProjectIds.filter(isDormant);
+  const openProjectIds = input.session.openProjectIds;
   // Preserve pending tab IDs as-is — they have no server-side project to
   // resolve against, so the existing "resolve or drop" filter must not touch them.
   const pendingTabIds = [...(input.session.pendingTabIds ?? [])];
-  const nextOpenProjectIds = openProjectIds;
   let activePendingTabId =
     input.session.activePendingTabId && pendingTabIds.includes(input.session.activePendingTabId)
       ? input.session.activePendingTabId
       : null;
-  let activeProjectId = activePendingTabId
+  const selectedProjectId = input.session.activeProjectId;
+  // Keep the user's selected tab while its environment is offline. The shell
+  // still offers the available projects, and selecting one replaces this ID.
+  const activeProjectId = activePendingTabId
     ? null
-    : input.session.activeProjectId &&
-        projectIds.has(input.session.activeProjectId) &&
-        nextOpenProjectIds.includes(input.session.activeProjectId)
-      ? input.session.activeProjectId
-      : nextOpenProjectIds.length === 0 &&
-          input.session.activeProjectId &&
-          dormantOpenProjectIds.includes(input.session.activeProjectId)
-        ? // Nothing else is ready to show and the remembered project belongs to an
-          // environment that has not reported yet. Keep it, so it is restored when it
-          // arrives instead of being forgotten. With a live open project available we
-          // show that one instead of waiting on a project that may never return.
-          input.session.activeProjectId
-        : (nextOpenProjectIds[0] ?? null);
+    : selectedProjectId && openProjectIds.includes(selectedProjectId)
+      ? selectedProjectId
+      : (openProjectIds.find((projectId) => !isDormant(projectId)) ?? openProjectIds[0] ?? null);
 
-  if (
-    nextOpenProjectIds.length === 0 &&
-    dormantOpenProjectIds.length === 0 &&
-    pendingTabIds.length === 0
-  ) {
+  if (openProjectIds.length === 0 && pendingTabIds.length === 0) {
     const freshPendingId = randomUUID();
     pendingTabIds.push(freshPendingId);
     activePendingTabId = freshPendingId;
-    activeProjectId = null;
   }
-  const rememberedThreadIdByProjectId: Record<ProjectId, ThreadId> = keepDormant(
-    input.session.rememberedThreadIdByProjectId,
-  );
-  const threadIds = new Set(threads.map((thread) => thread.id));
-  for (const [projectId, threadId] of Object.entries(
-    input.session.rememberedThreadIdByProjectId,
-  ) as Array<[ProjectId, ThreadId]>) {
-    if (!projectIds.has(projectId) || !threadIds.has(threadId)) {
-      continue;
+  // Shell snapshots may omit older settled threads. An absent shell cannot
+  // invalidate a remembered thread, but a confirmed change of project can.
+  const rememberedThreadIdByProjectId = { ...input.session.rememberedThreadIdByProjectId };
+  const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
+  for (const [projectId, threadId] of Object.entries(rememberedThreadIdByProjectId) as Array<
+    [ProjectId, ThreadId]
+  >) {
+    const project = projectsById.get(projectId);
+    const thread = threadsById.get(threadId);
+    if (
+      project &&
+      thread &&
+      thread.environmentId === project.environmentId &&
+      thread.projectId !== projectId
+    ) {
+      delete rememberedThreadIdByProjectId[projectId];
     }
-    rememberedThreadIdByProjectId[projectId] = threadId;
   }
 
   const activeToolIdByProjectId: Record<ProjectId, string> = keepDormant(
@@ -1023,9 +1012,7 @@ export function syncWorkspaceShellState(
   }
 
   nextState.session = {
-    openProjectIds: input.session.openProjectIds.filter(
-      (projectId) => nextOpenProjectIds.includes(projectId) || isDormant(projectId),
-    ),
+    openProjectIds,
     activeProjectId,
     pendingTabIds,
     activePendingTabId,
@@ -1219,6 +1206,13 @@ export const useWorkspaceShellStore = create<WorkspaceShellStore>()(
             },
           },
         })),
+      forgetRememberedThread: (projectId, threadId) =>
+        set((state) => {
+          if (state.session.rememberedThreadIdByProjectId[projectId] !== threadId) return state;
+          const rememberedThreadIdByProjectId = { ...state.session.rememberedThreadIdByProjectId };
+          delete rememberedThreadIdByProjectId[projectId];
+          return { session: { ...state.session, rememberedThreadIdByProjectId } };
+        }),
       upsertProjectSettings: (projectId, updater) =>
         set((state) => {
           const current =

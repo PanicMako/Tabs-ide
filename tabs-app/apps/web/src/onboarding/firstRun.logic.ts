@@ -105,6 +105,7 @@ export function transitionFirstRunGateState(
  * Resolves the gate decision based on current client settings and workspace state:
  * - If disabled or already completed: "app"
  * - If settings not hydrated: "pending"
+ * - If saved project tabs exist: "app"
  * - If multiple projects/threads exist: "app"
  * - If threads not yet hydrated: "pending"
  * - If workspace is fresh: "wizard"

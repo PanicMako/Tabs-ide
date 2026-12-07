@@ -422,7 +422,7 @@ describe("workspaceShellStore", () => {
     });
   });
 
-  it("syncs persisted shell state against available projects and valid threads", () => {
+  it("keeps the chosen project and remembered threads across partial snapshots", () => {
     const alpha = makeProject("project-alpha");
     const beta = makeProject("project-beta");
     const alphaThread = makeThread("thread-alpha", alpha.id);
@@ -476,18 +476,60 @@ describe("workspaceShellStore", () => {
 
     const next = syncWorkspaceShellState(input, [alpha, beta], [alphaThread]);
 
-    // Gamma has not been reported (yet): its tab stays open but the active
-    // project falls back to one that can be shown.
+    // Gamma's tab stays selected even when only local projects have loaded.
     expect(next.session.openProjectIds).toEqual([alpha.id, gammaProjectId]);
-    expect(next.session.activeProjectId).toBe(alpha.id);
+    expect(next.session.activeProjectId).toBe(gammaProjectId);
     expect(next.session.activeToolIdByProjectId[gammaProjectId]).toBe("server");
     expect(next.session.activeToolIdByProjectId[alpha.id]).toBe("git");
     expect(next.session.activeToolIdByProjectId[beta.id]).toBe("browser");
     expect(next.session.rememberedThreadIdByProjectId).toEqual({
       [alpha.id]: alphaThread.id,
+      [beta.id]: "thread-missing",
     });
     expect(next.projectSettingsByProjectId[beta.id]).toBeDefined();
     expect(next.browserStateByProjectId[beta.id]).toBeDefined();
+  });
+
+  it("does not reactivate a late project after selecting an available tab", () => {
+    const local = makeProject("local");
+    const remote = makeProject("remote");
+    const store = useWorkspaceShellStore.getState();
+    store.openProject(local.id);
+    store.openProject(remote.id);
+    store.syncProjects([local], []);
+
+    expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(remote.id);
+    store.setActiveProject(local.id);
+    store.syncProjects([local, remote], []);
+
+    expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(local.id);
+    expect(useWorkspaceShellStore.getState().session.openProjectIds).toEqual([local.id, remote.id]);
+  });
+
+  it("keeps a remembered thread through repeated partial snapshots and clears only a matching pointer", () => {
+    const project = makeProject("project-with-history");
+    const older = makeThread("older-history", project.id);
+    const newer = makeThread("newer-history", project.id);
+    const store = useWorkspaceShellStore.getState();
+    store.openProject(project.id);
+    store.rememberThread(project.id, older.id);
+
+    store.syncProjects([project], [newer]);
+    store.syncProjects([project], [older, newer]);
+    store.syncProjects([project], [newer]);
+    expect(
+      useWorkspaceShellStore.getState().session.rememberedThreadIdByProjectId[project.id],
+    ).toBe(older.id);
+
+    store.forgetRememberedThread(project.id, older.id);
+    expect(
+      useWorkspaceShellStore.getState().session.rememberedThreadIdByProjectId[project.id],
+    ).toBeUndefined();
+    store.rememberThread(project.id, newer.id);
+    store.forgetRememberedThread(project.id, older.id);
+    expect(
+      useWorkspaceShellStore.getState().session.rememberedThreadIdByProjectId[project.id],
+    ).toBe(newer.id);
   });
 
   it("drops custom terminal tools that no longer have a backing process", () => {
@@ -566,6 +608,7 @@ describe("workspaceShellStore", () => {
 
     const early = syncWorkspaceShellState(input, [], []);
     expect(early.session.openProjectIds).toEqual([project.id]);
+    expect(early.session.activeProjectId).toBe(project.id);
     expect(early.session.pendingTabIds).toEqual([]);
     expect(early.projectSettingsByProjectId[project.id]?.serverPresets).toHaveLength(1);
 

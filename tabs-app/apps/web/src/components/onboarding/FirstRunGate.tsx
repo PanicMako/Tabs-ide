@@ -15,8 +15,8 @@ import {
   useClientSettings,
 } from "../../state/settings";
 import { threadsHydratedAtom } from "../../state/threads";
-import { useWorkspaceShellStore } from "../../workspaceShellStore";
 import { useGuidedTourStore } from "../../stores/guidedTourStore";
+import { useWorkspaceShellStore } from "../../workspaceShellStore";
 import { WelcomeWizard } from "./WelcomeWizard";
 
 const FIRST_RUN_DECISION_TIMEOUT_MS = 4_000;
@@ -33,7 +33,6 @@ export function FirstRunGate({ enabled = true, children }: FirstRunGateProps) {
   const manualOnboardingActive = useAtomValue(manualOnboardingActiveAtom);
   const threadsHydrated = useAtomValue(threadsHydratedAtom);
   const readModel = useAtomValue(readModelStateAtom);
-
   const hasRestorableSession = useWorkspaceShellStore(
     (state) => state.session.openProjectIds.length > 0,
   );
@@ -60,7 +59,7 @@ export function FirstRunGate({ enabled = true, children }: FirstRunGateProps) {
   });
 
   const [gateState, setGateState] = useState<FirstRunGateState>(() => ({
-    decision: !enabled || onboardingCompletedAt !== null ? "app" : "pending",
+    decision: resolvedDecision === "app" ? "app" : "pending",
     stalled: false,
   }));
 
@@ -84,21 +83,27 @@ export function FirstRunGate({ enabled = true, children }: FirstRunGateProps) {
     );
   }, [enabled, manualOnboardingActive, resolvedDecision]);
 
-  // A restorable session proves onboarding already happened; record it so a
-  // lost flag cannot bring the wizard back on a later launch.
   useEffect(() => {
     if (
       enabled &&
+      settingsHydrated &&
       hasRestorableSession &&
       onboardingCompletedAt === null &&
       !manualOnboardingActive
     ) {
-      updateClientSettings((current) => ({
-        ...current,
-        onboardingCompletedAt: new Date().toISOString(),
-      }));
+      updateClientSettings((current) =>
+        current.onboardingCompletedAt === null
+          ? { ...current, onboardingCompletedAt: new Date().toISOString() }
+          : current,
+      );
     }
-  }, [enabled, hasRestorableSession, manualOnboardingActive, onboardingCompletedAt]);
+  }, [
+    enabled,
+    settingsHydrated,
+    hasRestorableSession,
+    onboardingCompletedAt,
+    manualOnboardingActive,
+  ]);
 
   // Stalled safety timer: after 4s timeout, transition to "app" so user is never locked out
   useEffect(() => {

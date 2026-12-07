@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/utils";
+import { SegmentedControl } from "../ui/segmented-control";
 import { Switch } from "../ui/switch";
 import {
   WALLPAPER_PRINT_STYLES,
@@ -16,11 +17,33 @@ import {
 } from "./wallpaperPrint";
 import { AGENT_WALLPAPER_CHANGE_EVENT } from "./wallpapers";
 
-export const PRINT_STRENGTHS: ReadonlyArray<{ value: WallpaperPrintStrength; label: string }> = [
-  { value: 1, label: "Subtle" },
-  { value: 2, label: "Balanced" },
-  { value: 3, label: "Bold" },
-];
+const PRINT_STRENGTHS = [
+  { value: "1", label: "Subtle" },
+  { value: "2", label: "Balanced" },
+  { value: "3", label: "Bold" },
+] as const;
+
+export function WallpaperPrintStrengthControl({
+  value,
+  onChange,
+  className,
+}: {
+  value: WallpaperPrintStrength;
+  onChange: (value: WallpaperPrintStrength) => void;
+  className?: string;
+}) {
+  return (
+    <SegmentedControl
+      aria-label="Print strength"
+      options={PRINT_STRENGTHS}
+      value={`${value}`}
+      onValueChange={(option) => onChange(Number(option) as WallpaperPrintStrength)}
+      size="sm"
+      className={cn("w-full", className)}
+      itemClassName="min-w-0 flex-1 px-1.5"
+    />
+  );
+}
 
 /** Reads and writes the saved print settings, staying in sync with every other control. */
 export function useWallpaperPrintSettings() {
@@ -86,20 +109,11 @@ export function WallpaperPrintPicker({ className }: { readonly className?: strin
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="radiogroup" aria-label="Print strength" className="flex gap-1.5">
-          {PRINT_STRENGTHS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={print.strength === option.value}
-              onClick={() => print.chooseStrength(option.value)}
-              className={chip(print.strength === option.value)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <WallpaperPrintStrengthControl
+          value={print.strength}
+          onChange={print.chooseStrength}
+          className="min-w-36 flex-1"
+        />
         <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
           Animate
           <Switch
