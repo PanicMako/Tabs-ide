@@ -3542,6 +3542,20 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  it("shows inline access choices beside builds with in a wide conversation", async () => {
+    await using mounted = await mountChatView({
+      viewport: { name: "wide-composer", width: 1600, height: 1000 },
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const access = page.getByRole("button", { name: "Permissions", exact: true });
+    await access.click();
+    const rail = page.getByRole("toolbar", { name: "Permissions" });
+    await expect.element(rail).toBeVisible();
+    expect(mounted.host.querySelector(".composer-row")?.contains(rail.element())).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(access).toHaveFocus();
+  });
+
   it("folds away the default workspace rail when the companion pane opens", async () => {
     const mounted = await mountChatView({
       viewport: { name: "wide-companion", width: 1600, height: 1000 },

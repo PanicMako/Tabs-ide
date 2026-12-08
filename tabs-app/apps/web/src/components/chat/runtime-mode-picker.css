@@ -1,0 +1,144 @@
+.composer-access-rail {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: max-content;
+}
+
+.composer-access-options {
+  display: flex;
+  align-items: stretch;
+  inline-size: var(--composer-access-open-width);
+  block-size: 32px;
+  overflow: hidden;
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  color: var(--muted-foreground);
+}
+
+.composer-access-rail[data-animate] .composer-access-options {
+  animation: composer-access-expand 300ms cubic-bezier(0.2, 0.9, 0.3, 1.05) both;
+}
+
+.composer-access-track {
+  display: flex;
+  flex: none;
+  --composer-access-track-start: calc(-1 * var(--composer-access-selected-offset));
+}
+
+.composer-access-track:dir(rtl) {
+  --composer-access-track-start: var(--composer-access-selected-offset);
+}
+
+.composer-access-rail[data-animate] .composer-access-track {
+  animation: composer-access-reveal 300ms cubic-bezier(0.2, 0.9, 0.3, 1.05) both;
+}
+
+.composer-access-label {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.composer-access-label-measure {
+  position: absolute;
+  display: grid;
+  grid-template-columns: max-content;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.composer-access-label-measure > span {
+  grid-area: 1 / 1;
+}
+
+@keyframes composer-access-expand {
+  from {
+    inline-size: 34px;
+  }
+  to {
+    inline-size: var(--composer-access-open-width);
+  }
+}
+
+@keyframes composer-access-reveal {
+  from {
+    translate: var(--composer-access-track-start) 0;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+.composer-access-choice {
+  display: grid;
+  flex: 0 0 30px;
+  place-items: center;
+  border-radius: var(--radius-md);
+}
+
+.composer-access-choice:hover:enabled {
+  color: var(--foreground);
+}
+
+.composer-access-choice[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.composer-access-choice:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.composer-access-choice:disabled {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-access-trigger-icon {
+    transition: none;
+  }
+
+  .composer-access-rail[data-animate] :is(.composer-access-options, .composer-access-track) {
+    animation: none;
+  }
+}
+.composer-access-trigger {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  background: transparent;
+  color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+}
+
+.composer-access-trigger-icon {
+  display: grid;
+  flex-shrink: 0;
+  inline-size: 34px;
+  block-size: 32px;
+  place-items: center;
+  border-radius: var(--radius-md);
+  transition: color 150ms ease;
+}
+
+.composer-access-trigger-icon:hover,
+.composer-access-trigger:focus-visible .composer-access-trigger-icon {
+  color: var(--foreground);
+}
+
+.composer-access-trigger:focus-visible {
+  outline: none;
+}
+
+.composer-access-trigger:focus-visible .composer-access-trigger-icon {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
