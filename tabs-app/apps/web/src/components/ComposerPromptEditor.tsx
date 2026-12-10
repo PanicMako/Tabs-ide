@@ -154,7 +154,13 @@ type SerializedComposerTerminalContextNode = Spread<
   SerializedLexicalNode
 >;
 
-type ComposerContextKind = "thread" | "review-comment" | "model";
+type ComposerContextKind = "thread" | "review-comment" | "model" | "skill";
+const composerContextPresentation = {
+  thread: { Icon: MessageSquareIcon, label: "Conversation" },
+  "review-comment": { Icon: MessageCircleIcon, label: "Review comment" },
+  model: { Icon: BotIcon, label: "Model" },
+  skill: { Icon: BookOpenIcon, label: "Skill" },
+} satisfies Record<ComposerContextKind, { Icon: typeof BookOpenIcon; label: string }>;
 type SerializedComposerContextNode = Spread<
   {
     title: string;
@@ -331,8 +337,7 @@ class ComposerContextNode extends DecoratorNode<ReactElement> {
   override decorate(): ReactElement {
     const isThread = this.__kind === "thread";
     const isModel = this.__kind === "model";
-    const Icon = isThread ? MessageSquareIcon : isModel ? BotIcon : MessageCircleIcon;
-    const labelPrefix = isThread ? "Conversation" : isModel ? "Model" : "Review comment";
+    const { Icon, label } = composerContextPresentation[this.__kind];
     return (
       <span
         className={COMPOSER_INLINE_CHIP_CLASS_NAME}
@@ -341,7 +346,7 @@ class ComposerContextNode extends DecoratorNode<ReactElement> {
         data-composer-thread-chip={isThread || undefined}
         data-composer-model-chip={isModel || undefined}
         data-composer-review-comment-chip={this.__kind === "review-comment" || undefined}
-        aria-label={`${labelPrefix}: ${this.__title}`}
+        aria-label={`${label}: ${this.__title}`}
         title={isModel ? this.__source : this.__title}
       >
         <Icon aria-hidden="true" className={COMPOSER_INLINE_CHIP_ICON_CLASS_NAME} />
@@ -1054,7 +1059,7 @@ function $setComposerEditorPrompt(
       continue;
     }
     if (segment.type === "skill") {
-      $appendTextWithLineBreaks(paragraph, `@${segment.name} `);
+      paragraph.append($createComposerContextNode("skill", segment.name, segment.source));
       continue;
     }
     if (segment.type === "text") {

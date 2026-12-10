@@ -37,6 +37,7 @@ export type ComposerPromptSegment =
   | {
       type: "skill";
       name: string;
+      source: string;
     }
   | {
       type: "citation";
@@ -241,7 +242,7 @@ function splitPromptTextIntoComposerSegments(
     } else if (preserveSkillText) {
       pushTextSegment(segments, match.source);
     } else {
-      segments.push({ type: "skill", name: match.value });
+      segments.push({ type: "skill", name: match.value, source: match.source });
     }
 
     cursor = match.end;

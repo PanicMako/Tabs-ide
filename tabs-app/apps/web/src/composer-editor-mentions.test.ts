@@ -160,7 +160,7 @@ describe("splitPromptIntoComposerSegments", () => {
       { type: "text", text: " " },
       { type: "citation", citation, source },
       { type: "text", text: "\n" },
-      { type: "skill", name: "review" },
+      { type: "skill", name: "review", source: "$review" },
       { type: "text", text: " " },
       { type: "terminal-context", context: null },
       { type: "citation", citation, source },

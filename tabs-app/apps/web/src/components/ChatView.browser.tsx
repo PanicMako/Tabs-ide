@@ -2340,14 +2340,18 @@ describe("ChatView browser behavior (full app)", () => {
     const action = page.getByRole("button", { name: "Use template" });
     await expect.element(action).toBeVisible();
     expect(action.element().hasAttribute("data-chat-find-ignore")).toBe(true);
+    const expectedDraft =
+      "Keep this draft. Create a document using this $artifact-template-doc about…";
     for (let count = 0; count < 2; count += 1) {
       (action.element() as HTMLButtonElement).focus();
       await userEvent.keyboard("{Enter}");
-      await expect.poll(() => document.activeElement).toBe(editor);
+      await expect
+        .poll(() => useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.prompt)
+        .toBe(expectedDraft);
+      await expect
+        .poll(() => document.activeElement, { message: `Activation ${count + 1}` })
+        .toBe(editor);
     }
-    expect(useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.prompt).toBe(
-      "Keep this draft. Create a document using this $artifact-template-doc about…",
-    );
   });
 
   it("starts a chat in the chosen repositories of a plain workspace", async () => {
