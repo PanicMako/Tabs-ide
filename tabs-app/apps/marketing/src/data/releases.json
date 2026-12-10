@@ -1,340 +1,376 @@
 [
   {
-    "tag_name": "v2.11.0",
-    "prerelease": true,
-    "channel": "beta",
-    "name": "Tabs v2.11.0",
-    "published_at": "2026-11-27T09:38:30Z",
-    "body": "## Tabs IDE is on the Microsoft Store, and Linux gets a .deb package\n\nTabs 2.11.0 adds two new ways to install: Tabs IDE from the Microsoft Store on Windows, and a Debian/Ubuntu `.deb` package on Linux. The installer and AppImage are unchanged, and the Code tab moves up to VS Code 1.148.\n\n### What changed\n\n- **Microsoft Store**: Install Tabs IDE from the [Microsoft Store](https://apps.microsoft.com/detail/9P8P9XTGZQM9). The Store installs it and keeps it up to date, so the Store copy does not run the in-app updater.\n- **Debian and Ubuntu package**: Each release now includes a `.deb`, such as `Tabs-2.11.0-amd64.deb`. Install it with `sudo apt install ./Tabs-2.11.0-amd64.deb`.\n- **Downloads page**: The Windows and Linux download cards now link the Microsoft Store and the `.deb`. On Windows, the Store link opens the Microsoft Store app.\n- **VS Code 1.148 in the Code tab**: The built-in editor now runs VS Code 1.148, up from 1.146, with the upstream editor, terminal and extension changes from those releases. Your Tabs layout, styling and theme carry over unchanged.\n\n### Upgrade notes\n\n- If you use the Windows installer or the Linux AppImage, nothing changes: they keep updating themselves, and you do not need to switch.\n- A `.deb` install does not update itself. Install the newer `.deb` from the releases page when a new version comes out.\n- New versions reach the Microsoft Store after Microsoft reviews them, which can take a few days after a release.\n- Windows installers are still not code-signed, so SmartScreen or your antivirus may warn about the `.exe`. The Microsoft Store version avoids that warning.",
-    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.11.0",
+    "tag_name": "v2.15.0",
+    "prerelease": false,
+    "channel": "stable",
+    "name": "Tabs v2.15.0",
+    "published_at": "2026-12-10T06:35:08Z",
+    "body": "## Bring your project tools into the conversation\n\nTabs 2.15.0 brings Dock, Browser, and Devices into the composer. You can see the commands an agent ran and move between conversations more easily. The built-in editor moves to Code-OSS 1.150.\n\n### What changed\n\n- Start a prompt with **`@dock`** to ask for new or updated presets that match your project and request. Review one preset at a time, edit its command or working folder, and choose which ones to save. Use **`@browser`** for mobile, tablet, and desktop layout checks or **`@devices`** for checks on attached simulators and emulators.\n- See **agent commands** and available output in the Agents side panel, in Dock, or in both. In Dock, drag a terminal onto another pane to swap the two.\n- **Switch conversations** with less waiting, return to the same reading position in long chats, and jump to older messages from search results. Use **Fork from this response** to start a thread with the conversation up to that point. New conversations started from a copied conversation link use the linked title.\n- The **Access picker** expands inline when there is room. Custom answers to agent questions start on one line and grow as you type. Drop a screenshot onto an answer to preview, replace, or remove it before sending. Dictation shows a compact recording animation, and the message queue uses less room above the composer.\n- Close individual tools from the **Agents side panel** header. At narrow widths, the panel opens over the workspace to preserve chat space. Project icons follow your Workspace setting, the Active count reflects the top-level tasks shown, and disabled connectors stay out of chat notices and work logs. Setup and the Workspace Tour have more room around window controls.\n- Search **Settings** for a specific control and jump directly to it. Use **Quick Actions** to find commands, files, project search, Settings, and issue actions. Pull-request file lists and diffs handle large changes with less upfront loading.\n- **Tabs Mascot** is the default for startup and closing animations. If the workspace cannot open, the recovery screen lets you copy diagnostics and install an available update. **Code** includes Code-OSS 1.150.0 and GitHub Copilot 0.78.0.\n\n[VS Code 1.150.0 release](https://github.com/microsoft/vscode/releases/tag/1.150.0)",
+    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.15.0",
     "assets": [
       {
         "name": "beta-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/beta-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/beta-linux.yml"
       },
       {
         "name": "beta-mac.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/beta-mac.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/beta-mac.yml"
       },
       {
         "name": "beta.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/beta.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/beta.yml"
       },
       {
         "name": "latest-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/latest-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/latest-linux.yml"
       },
       {
         "name": "latest.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/latest.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/latest.yml"
       },
       {
-        "name": "Tabs-2.11.0-amd64.deb",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-amd64.deb"
+        "name": "Tabs-2.15.0-amd64.deb",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-amd64.deb"
       },
       {
-        "name": "Tabs-2.11.0-arm64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-arm64.dmg"
+        "name": "Tabs-2.15.0-arm64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-arm64.dmg"
       },
       {
-        "name": "Tabs-2.11.0-arm64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-arm64.zip"
+        "name": "Tabs-2.15.0-arm64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-arm64.zip"
       },
       {
-        "name": "Tabs-2.11.0-x64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-x64.dmg"
+        "name": "Tabs-2.15.0-x64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-x64.dmg"
       },
       {
-        "name": "Tabs-2.11.0-x64.exe",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-x64.exe"
+        "name": "Tabs-2.15.0-x64.exe",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-x64.exe"
       },
       {
-        "name": "Tabs-2.11.0-x64.exe.blockmap",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-x64.exe.blockmap"
+        "name": "Tabs-2.15.0-x64.exe.blockmap",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-x64.exe.blockmap"
       },
       {
-        "name": "Tabs-2.11.0-x64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-x64.zip"
+        "name": "Tabs-2.15.0-x64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-x64.zip"
       },
       {
-        "name": "Tabs-2.11.0-x86_64.AppImage",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/Tabs-2.11.0-x86_64.AppImage"
+        "name": "Tabs-2.15.0-x86_64.AppImage",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/Tabs-2.15.0-x86_64.AppImage"
+      },
+      {
+        "name": "tabs-computer-use-windows.ps1",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/tabs-computer-use-windows.ps1"
       },
       {
         "name": "tabs-mac-preview-update.json",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/tabs-mac-preview-update.json"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/tabs-mac-preview-update.json"
       },
       {
         "name": "tabs-mac-preview-update.json.sig",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.11.0/tabs-mac-preview-update.json.sig"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.15.0/tabs-mac-preview-update.json.sig"
       }
     ]
   },
   {
-    "tag_name": "v2.10.0",
+    "tag_name": "v2.14.0",
     "prerelease": false,
     "channel": "stable",
-    "name": "Tabs v2.10.0",
-    "published_at": "2026-11-22T14:37:38Z",
-    "body": "## A redesigned Notch, a top-bar teammate, custom teammates and a slimmer model picker\n\nTabs 2.10.0 redesigns the Teammates space and the New teammate flow, tucks your teammate into the top bar as a pair of eyes, lets you describe a custom teammate and have it written for you, and adds a compact model and mode picker for narrow chat panels.\n\n### What changed\n\n- **Redesigned teammate pages**: Now shows what is waiting on you, in progress and ready to review in grouped lists. Memory groups facts by topic, has search once the list grows, and shows a short undo timer after Forget. Soul is edited like a SOUL.md file with a save bar. Settings is grouped into sections, and you can rename a teammate there.\n- **Swipe through starting points**: New teammate now shows Generalist, PR reviewer, Bug triager, Release captain and Docs keeper as a fan of cards. Swipe or drag across them, scroll sideways, use the arrow keys or click the card beside the middle one. The mascot's eyes follow your pointer.\n- **Custom teammates, written for you**: Choose the Custom card, pick an emblem and say what it is for. When you create it, the model you chose under Set up writes its soul and what it looks out for. Use Write it to read the result first.\n- **A finish dial**: Choose a finish on an orbit around the mascot, with 13 finishes, including lit metal and gem looks and the Afterglow logo treatment. Hover one to see its name and preview it in the middle. Pick Custom colour to turn a hue ring to any colour. In Settings, open it from Change finish.\n- **Minimise your teammate**: Hover the floating avatar and press its minus to tuck the teammate into the top bar beside Settings as a pair of eyes. The eyes blink, glance around and follow your cursor. Hover them for a quick card with an Ask field, or click them to open the Teammates space. The card's menu brings the floating avatar back.\n- **A slim model picker for narrow chats**: In a side chat or popped-out chat, the model button opens one small panel with provider icons, search, models and the thinking level, so you can change both in one visit.\n- **One control for mode and access**: In narrow chat boxes, build or plan and the access level share one small button with a short description of each level.\n- **Thinking level for teammates**: Pick a model and its thinking level for a teammate in New teammate and in Settings. The model picker's popup now lines up with its button.\n\n### Upgrade notes\n\n- The floating avatar now starts minimised. To keep it on screen, turn on Settings → Teammates → Show the floating avatar, or use Bring back from the card's menu.\n- Writing a custom teammate uses the model you choose, or your writing model from Settings. If the provider cannot write it, the teammate starts from a plain soul.\n- Windows installers are not code-signed yet, so Windows SmartScreen or your antivirus may warn about the installer. The README explains how to continue and how to report a false alarm.",
-    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.10.0",
+    "name": "Tabs v2.14.0",
+    "published_at": "2026-12-07T23:13:08Z",
+    "body": "## Split your terminals, review pull requests, and pick up where you left off\n\nTabs 2.14.0 gives project terminals a workspace of their own in Dock. Pull requests open into a dedicated review workspace, and the new Workspace Tour walks you through the tools in your project.\n\n### What changed\n\n- **Dock** keeps shells and saved commands in tabs you can arrange side by side or stack. Run an interactive command in Live, switch to Read to search its output, and collect useful lines in the clip tray to add to a chat draft. Close a finished tab and reopen its saved preset from the sidebar.\n- **Pull requests** open in a dedicated review workspace with the summary, changed files, evidence, commits, and activity close at hand. Drag in or paste a PNG screenshot or a text log to attach evidence to the revision you reviewed.\n- **Browser captures** can be named when you save them, with a folder you can remember for next time. Open **Worktrees & Storage** to search, preview, and delete selected screenshots and recordings from the capture library.\n- **Workspace Tour** tracks your progress as you try Tabs features in a real project. Tabs remembers your workspace so you can return to the project you had open.\n- **Start from an issue** opens from the command palette and turns an issue link, title, and acceptance criteria into an editable plan draft. When an agent asks a question, picking a suggested answer moves you to the next question or sends your reply. You can also write your own answer.\n- **Remote machines** guide you through setting up SSH connections from Settings. For a compatible T3 worker, push the worker branch and fetch it into your local checkout to continue there.\n- **Tabs identity** offers five desktop icon finishes on Windows and Linux. The workspace chrome also adapts to available space and zoom around the window controls on macOS, Windows, and Linux.\n\n### Upgrade notes\n\n- On Windows, unpin and pin Tabs again if a pinned taskbar shortcut still shows the previous icon.",
+    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.14.0",
     "assets": [
       {
         "name": "beta-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/beta-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/beta-linux.yml"
       },
       {
         "name": "beta-mac.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/beta-mac.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/beta-mac.yml"
       },
       {
         "name": "beta.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/beta.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/beta.yml"
       },
       {
         "name": "latest-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/latest-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/latest-linux.yml"
       },
       {
         "name": "latest.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/latest.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/latest.yml"
       },
       {
-        "name": "Tabs-2.10.0-arm64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-arm64.dmg"
+        "name": "Tabs-2.14.0-amd64.deb",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-amd64.deb"
       },
       {
-        "name": "Tabs-2.10.0-arm64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-arm64.zip"
+        "name": "Tabs-2.14.0-arm64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-arm64.dmg"
       },
       {
-        "name": "Tabs-2.10.0-x64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-x64.dmg"
+        "name": "Tabs-2.14.0-arm64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-arm64.zip"
       },
       {
-        "name": "Tabs-2.10.0-x64.exe",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-x64.exe"
+        "name": "Tabs-2.14.0-x64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-x64.dmg"
       },
       {
-        "name": "Tabs-2.10.0-x64.exe.blockmap",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-x64.exe.blockmap"
+        "name": "Tabs-2.14.0-x64.exe",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-x64.exe"
       },
       {
-        "name": "Tabs-2.10.0-x64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-x64.zip"
+        "name": "Tabs-2.14.0-x64.exe.blockmap",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-x64.exe.blockmap"
       },
       {
-        "name": "Tabs-2.10.0-x86_64.AppImage",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/Tabs-2.10.0-x86_64.AppImage"
+        "name": "Tabs-2.14.0-x64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-x64.zip"
+      },
+      {
+        "name": "Tabs-2.14.0-x86_64.AppImage",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/Tabs-2.14.0-x86_64.AppImage"
+      },
+      {
+        "name": "tabs-computer-use-windows.ps1",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/tabs-computer-use-windows.ps1"
       },
       {
         "name": "tabs-mac-preview-update.json",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/tabs-mac-preview-update.json"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/tabs-mac-preview-update.json"
       },
       {
         "name": "tabs-mac-preview-update.json.sig",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.10.0/tabs-mac-preview-update.json.sig"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.14.0/tabs-mac-preview-update.json.sig"
       }
     ]
   },
   {
-    "tag_name": "v2.9.0",
+    "tag_name": "v2.13.0",
     "prerelease": false,
     "channel": "stable",
-    "name": "Tabs v2.9.0",
-    "published_at": "2026-11-22T06:27:15Z",
-    "body": "## Meet Notch, your AI teammate, plus session search, worktree cleanup and computer use\n\nTabs 2.9.0 adds Notch, an optional AI teammate that hands code work to normal Tabs threads and tracks it for you. It also adds search across your past agent sessions, evidence-based worktree cleanup, terminal quick commands, optional computer use for agents, and a new set of themed menus, dropdowns and scrollbars.\n\n### What changed\n\n- **Notch, your AI teammate**: Turn on Settings → Labs → Teammates and a teammate named Notch is created. Rename it, or add more teammates, each with its own personality, memory, model and schedule. Manage them in Settings → Teammates.\n- **Workers and a Teammates space**: Ask a teammate for code work and it starts a worker, a normal Tabs thread in its own worktree, then tracks it as to do, working, needs you, done or dropped. The Teammates space holds the chat and the item list.\n- **Up next suggestions**: A teammate can look around your projects on a schedule, read-only, and post suggestions. Start one to turn it into a worker, or dismiss it. Look around now runs it on demand.\n- **Memory and soul**: Each teammate keeps a SOUL.md and a MEMORY.md that you can read and edit, and you can forget individual memories. Everything stays on your machine and uses your own agent subscriptions.\n- **Notch avatar**: The teammate appears as the Tabs mascot that you can drag anywhere in the window. It shows idle, thinking, working, waiting for you, happy, upset or asleep, and you can hide it.\n- **Session search**: Search past Claude Code, Codex, Gemini and OpenCode sessions on this machine from the Command Palette or Quick Actions, filtered by agent, folder or date. Enter resumes the session in a terminal, and Cmd/Ctrl Enter copies the resume command. It is off until you turn on Settings → Labs → Session search, and nothing is uploaded.\n- **Worktree cleanup**: In Settings → Workspace Maintenance, see each old agent worktree with its last activity, size, uncommitted files, unpushed commits and pull request state. Tabs removes only what you select, after a confirmation, and keeps worktrees with unsaved or unpushed work unless you relax the rules.\n- **Terminal quick commands**: Save commands in Settings → Terminal Commands, optionally per project and with or without a trailing Enter, then run them in your active terminal from the terminal toolbar, the Command Palette or Quick Actions.\n- **Computer use for agents**: Let an agent read and control native desktop apps through accessibility, with snapshots, clicks, typing, scrolling, drags and window screenshots. It is off by default, only full-access threads can use it, and agents cannot type into password fields. Turn it on in Settings → Labs → Computer use and use Check permissions to see what is missing.\n- **Themed controls**: Dropdowns, menus and scrollbars now follow your theme instead of using the system look, including the right-click and spellcheck menus.\n- **Settings navigation**: The Settings sidebar is regrouped so every page fits without scrolling.\n- **Antigravity Gemini 3.8 Flash**: The thinking level you pick now takes effect and shows as level dots in the model picker.\n- **Startup and close animation**: The splash and close screens now show the Tabs mascot and wordmark drawn as a dot pattern that prints in on startup and breaks apart on close, replacing the previous walking and bedtime animations. Animations settings now list the animation typeface as a simple list.\n\n### Upgrade notes\n\n- Notch, Session search and Computer use are Labs features and stay off until you turn them on.\n- On macOS, computer use needs Tabs allowed under System Settings → Privacy & Security → Accessibility, plus Screen Recording for screenshots. On Windows it needs PowerShell, and on Linux it needs python3 with AT-SPI and xdotool.",
-    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.9.0",
+    "name": "Tabs v2.13.0",
+    "published_at": "2026-12-06T18:26:25Z",
+    "body": "## Code now runs on VS Code 1.149\n\nTabs 2.13.0 updates the built-in editor and its bundled GitHub Copilot extension.\n\n### What changed\n\n- **Code** now uses VS Code 1.149.0, with the upstream editor and extension updates.\n- **GitHub Copilot** in Code moves to version 0.77.0.\n\n[VS Code 1.149.0 release](https://github.com/microsoft/vscode/releases/tag/1.149.0)",
+    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.13.0",
     "assets": [
       {
         "name": "beta-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/beta-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/beta-linux.yml"
       },
       {
         "name": "beta-mac.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/beta-mac.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/beta-mac.yml"
       },
       {
         "name": "beta.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/beta.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/beta.yml"
       },
       {
         "name": "latest-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/latest-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/latest-linux.yml"
       },
       {
         "name": "latest.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/latest.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/latest.yml"
       },
       {
-        "name": "Tabs-2.9.0-arm64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-arm64.dmg"
+        "name": "Tabs-2.13.0-amd64.deb",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-amd64.deb"
       },
       {
-        "name": "Tabs-2.9.0-arm64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-arm64.zip"
+        "name": "Tabs-2.13.0-arm64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-arm64.dmg"
       },
       {
-        "name": "Tabs-2.9.0-x64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-x64.dmg"
+        "name": "Tabs-2.13.0-arm64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-arm64.zip"
       },
       {
-        "name": "Tabs-2.9.0-x64.exe",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-x64.exe"
+        "name": "Tabs-2.13.0-x64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-x64.dmg"
       },
       {
-        "name": "Tabs-2.9.0-x64.exe.blockmap",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-x64.exe.blockmap"
+        "name": "Tabs-2.13.0-x64.exe",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-x64.exe"
       },
       {
-        "name": "Tabs-2.9.0-x64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-x64.zip"
+        "name": "Tabs-2.13.0-x64.exe.blockmap",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-x64.exe.blockmap"
       },
       {
-        "name": "Tabs-2.9.0-x86_64.AppImage",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/Tabs-2.9.0-x86_64.AppImage"
+        "name": "Tabs-2.13.0-x64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-x64.zip"
+      },
+      {
+        "name": "Tabs-2.13.0-x86_64.AppImage",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/Tabs-2.13.0-x86_64.AppImage"
+      },
+      {
+        "name": "tabs-computer-use-windows.ps1",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/tabs-computer-use-windows.ps1"
       },
       {
         "name": "tabs-mac-preview-update.json",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/tabs-mac-preview-update.json"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/tabs-mac-preview-update.json"
       },
       {
         "name": "tabs-mac-preview-update.json.sig",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.9.0/tabs-mac-preview-update.json.sig"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.13.0/tabs-mac-preview-update.json.sig"
       }
     ]
   },
   {
-    "tag_name": "v2.8.1",
+    "tag_name": "v2.12.1",
     "prerelease": false,
     "channel": "stable",
-    "name": "Tabs v2.8.1",
-    "published_at": "2026-11-20T17:59:28Z",
-    "body": "## Tabs opens in seconds again, and you can arrange providers and favorite models\n\nTabs 2.8.1 fixes the long launch that kept the Dock icon bouncing for a minute or more after updating, and on the first launch of each day. It also lets you drag providers into your own order, brings a cleaner Pinned models list, and adds optional per-provider favorites to the model picker.\n\n### What changed\n\n- **Fast launch**: The data backup Tabs takes before opening now copies only what changed, so the step that held launch for about two minutes takes about a second. Keeping many old backups no longer slows down every launch.\n- **Quicker first load**: The app's settings and editor list arrive sooner on a busy machine instead of waiting on each check in turn.\n- **Arrange your providers**: In Settings → Providers, press a provider and drag it, or use its handle with Space and the arrow keys. Tabs remembers the order, keeps new providers at the end and offers Reset order.\n- **Pinned models**: Pins are one ordered list that matches the model picker, with drag to reorder, unpin on each row, a note when a pinned model is no longer offered, and one-click suggestions when nothing is pinned yet. The Pin a model dialog groups models by provider.\n- **Favorites first (optional)**: Turn on Favorites first in a provider's Models settings, star models in the picker, and that provider's tab lists your favorites first with the rest behind Show more. It is off unless you turn it on.\n- **Everything from 2.8.0**: 2.8.0 was not published on its own, so this release also brings its seven new themes, curved Quick Actions menus, blank browser settings, message box formatting shortcuts, the redesigned Usage and Limits page and the faster interface.\n\n### Upgrade notes\n\n- The first launch after updating can take up to about half a minute while Tabs converts its existing data backups. Every launch after that is fast.",
-    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.8.1",
+    "name": "Tabs v2.12.1",
+    "published_at": "2026-12-06T17:21:41Z",
+    "body": "## Protect your GitHub Copilot sign-in during Tabs updates\n\nTabs keeps your encrypted Code login available for recovery if it can't read it after an update.\n\n### What changed\n\n- If Code temporarily loses access to the saved login, Tabs keeps it and restores it when the operating system lets Tabs read it again.\n- If you sign in again, Tabs keeps the newer login.",
+    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.12.1",
     "assets": [
       {
         "name": "beta-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/beta-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/beta-linux.yml"
       },
       {
         "name": "beta-mac.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/beta-mac.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/beta-mac.yml"
       },
       {
         "name": "beta.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/beta.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/beta.yml"
       },
       {
         "name": "latest-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/latest-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/latest-linux.yml"
       },
       {
         "name": "latest.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/latest.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/latest.yml"
       },
       {
-        "name": "Tabs-2.8.1-arm64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-arm64.dmg"
+        "name": "Tabs-2.12.1-amd64.deb",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-amd64.deb"
       },
       {
-        "name": "Tabs-2.8.1-arm64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-arm64.zip"
+        "name": "Tabs-2.12.1-arm64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-arm64.dmg"
       },
       {
-        "name": "Tabs-2.8.1-x64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-x64.dmg"
+        "name": "Tabs-2.12.1-arm64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-arm64.zip"
       },
       {
-        "name": "Tabs-2.8.1-x64.exe",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-x64.exe"
+        "name": "Tabs-2.12.1-x64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-x64.dmg"
       },
       {
-        "name": "Tabs-2.8.1-x64.exe.blockmap",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-x64.exe.blockmap"
+        "name": "Tabs-2.12.1-x64.exe",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-x64.exe"
       },
       {
-        "name": "Tabs-2.8.1-x64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-x64.zip"
+        "name": "Tabs-2.12.1-x64.exe.blockmap",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-x64.exe.blockmap"
       },
       {
-        "name": "Tabs-2.8.1-x86_64.AppImage",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/Tabs-2.8.1-x86_64.AppImage"
+        "name": "Tabs-2.12.1-x64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-x64.zip"
+      },
+      {
+        "name": "Tabs-2.12.1-x86_64.AppImage",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/Tabs-2.12.1-x86_64.AppImage"
+      },
+      {
+        "name": "tabs-computer-use-windows.ps1",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/tabs-computer-use-windows.ps1"
       },
       {
         "name": "tabs-mac-preview-update.json",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/tabs-mac-preview-update.json"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/tabs-mac-preview-update.json"
       },
       {
         "name": "tabs-mac-preview-update.json.sig",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.8.1/tabs-mac-preview-update.json.sig"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/tabs-mac-preview-update.json.sig"
       }
     ]
   },
   {
-    "tag_name": "v2.7.0",
+    "tag_name": "v2.12.0",
     "prerelease": false,
     "channel": "stable",
-    "name": "Tabs v2.7.0",
-    "published_at": "2026-11-18T00:19:23Z",
-    "body": "## Companion surface, Antigravity provider, and robust thread orchestration\n\nTabs 2.7.0 introduces the companion surface with an embedded web browser and interactive omnibox, native integration for Google Antigravity with local ACP and quota telemetry, enhanced Cursor adapter v2 error reporting, thread context handoffs, local speech transcription models, and expanded workspace layout controls.\n\n### What changed\n\n- **Companion Surface & Embedded Browser**: An integrated companion pane featuring an interactive omnibox browser, start page, multi-view diff layouts, terminal panels, and swift surface switching.\n- **Google Antigravity Provider**: Native support for Google Antigravity including automatic CLI discovery, local ACP protocol bridging, OAuth credential handling, and realtime quota telemetry.\n- **Cursor Adapter V2**: Modernized Cursor driver integration with structured run failure reporting and recovery diagnostics.\n- **Orchestration V2 Services**: File system checkpoint capture, restore safety verification, instant rollback mechanics, thread branching, and context handoffs across sessions.\n- **Composer & Prompt Stash**: Persistent prompt stashing surviving restarts, sequential message queueing during active turns, and extensible composer sheet controls.\n- **Side Chats & Multi-Agent Splits**: Drag-and-drop agent split panes and auxiliary side-chat panels for running parallel sub-agent workflows.\n- **Voice Dictation & Custom Dictionary**: Local transcription services with download management for speech models, custom dictionary vocabulary, and external speech app detection.\n- **Git & Pull Request Workflows**: Redesigned branch toolbar with search filtering, linked PR conversation threads, and integrated code review thread cards.\n- **Settings & Navigation Ergonomics**: Streamlined provider addition flow, motion duration controls, token pricing overrides, and hierarchical settings navigation with history stack.",
-    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.7.0",
+    "name": "Tabs v2.12.0",
+    "published_at": "2026-11-29T10:25:00Z",
+    "body": "## Hand the agent the exact tab, device or window, and correct it with My turn\n\nTabs 2.12.0 lets you give an agent exactly what you mean: a browser tab, a terminal session, a toolbar app, a simulator, or a desktop window. When the agent gets one step wrong, take over for that step and hand control back without restarting the task.\n\n### What changed\n\n- **Attach what you mean**: Drag a terminal session, a project toolbar button, part of a browser page or a running simulator into the composer. From the keyboard, focus it and choose **Use this in thread** in Quick Actions. Clicking the attachment later takes you back to it.\n- **My turn**: In a browser tab, a Device tab or an attached desktop window, choose **My turn** to stop agent input right away. Make the one change yourself, optionally describe it, and choose **Return to agent**. The agent continues in the same conversation. **Mod+Alt+Shift+Y** takes your turn, **Mod+Alt+Shift+X** stops the agent in this conversation, and **Ctrl/Cmd+Alt+Shift+X** stops all agent control, even when Tabs is not focused.\n- **Teach a Quick Action**: In a browser tab, choose **Record issue or Quick Action**, perform the steps, and keep the ones you want. Tabs suggests which values should vary and saves the result as a project Quick Action that you or an agent can run. If a page changes and the right control is unclear, Tabs pauses and lets you point to it once.\n- **Compare two devices**: Record a demonstration on one simulator or emulator and replay it on another, for example iPhone and Android. Tabs stops at the first screen where the two differ and shows both side by side, so you can take over that step and resume.\n- **Desktop windows (Labs)**: With **Settings → Labs → Computer use** on, attach a specific desktop window to a conversation, even when two windows share a title. Only one thread can control a window at a time.\n- **Agent notebook for extensions**: Extensions built on extension API 1.11 can ask for the **Agent notebook** permission to read and write a project's Relay notebook and hand work to an agent.\n\n### Upgrade notes\n\n- Desktop window control is a Labs feature and stays off until you turn it on.\n- Windows desktop-window control is a preview and has not yet been verified on a live Windows desktop. On Linux Wayland, Tabs can read and click windows but cannot type into them or capture them.\n- On macOS, capturing a window needs Screen Recording permission for Tabs.\n- Windows installers are still not code-signed, so SmartScreen or your antivirus may warn about the `.exe`. The Microsoft Store version avoids that warning.",
+    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.12.0",
     "assets": [
       {
         "name": "beta-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/beta-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/beta-linux.yml"
       },
       {
         "name": "beta-mac.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/beta-mac.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/beta-mac.yml"
       },
       {
         "name": "beta.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/beta.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/beta.yml"
       },
       {
         "name": "latest-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/latest-linux.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/latest-linux.yml"
       },
       {
         "name": "latest.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/latest.yml"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/latest.yml"
       },
       {
-        "name": "Tabs-2.7.0-arm64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-arm64.dmg"
+        "name": "Tabs-2.12.0-amd64.deb",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-amd64.deb"
       },
       {
-        "name": "Tabs-2.7.0-arm64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-arm64.zip"
+        "name": "Tabs-2.12.0-arm64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-arm64.dmg"
       },
       {
-        "name": "Tabs-2.7.0-x64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-x64.dmg"
+        "name": "Tabs-2.12.0-arm64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-arm64.zip"
       },
       {
-        "name": "Tabs-2.7.0-x64.exe",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-x64.exe"
+        "name": "Tabs-2.12.0-x64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.dmg"
       },
       {
-        "name": "Tabs-2.7.0-x64.exe.blockmap",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-x64.exe.blockmap"
+        "name": "Tabs-2.12.0-x64.exe",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.exe"
       },
       {
-        "name": "Tabs-2.7.0-x64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-x64.zip"
+        "name": "Tabs-2.12.0-x64.exe.blockmap",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.exe.blockmap"
       },
       {
-        "name": "Tabs-2.7.0-x86_64.AppImage",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/Tabs-2.7.0-x86_64.AppImage"
+        "name": "Tabs-2.12.0-x64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.zip"
+      },
+      {
+        "name": "Tabs-2.12.0-x86_64.AppImage",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x86_64.AppImage"
+      },
+      {
+        "name": "tabs-computer-use-windows.ps1",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/tabs-computer-use-windows.ps1"
       },
       {
         "name": "tabs-mac-preview-update.json",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/tabs-mac-preview-update.json"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/tabs-mac-preview-update.json"
       },
       {
         "name": "tabs-mac-preview-update.json.sig",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.7.0/tabs-mac-preview-update.json.sig"
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/tabs-mac-preview-update.json.sig"
       }
     ]
   }
