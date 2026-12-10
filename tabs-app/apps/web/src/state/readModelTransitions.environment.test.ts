@@ -208,12 +208,15 @@ describe("environment-scoped read model mutations", () => {
   it("keeps the owning shell's background work when applying a bounded projection", () => {
     const timestamp = "2026-01-01T00:00:00.000Z";
     const pendingBackgroundTasks = [{ taskId: "remote-task", kind: "command" }];
+    const conversationReference =
+      "[Remote conversation](</5b351a7a-b1e4-4b6a-adf2-123456789012/ab9d0d12-d1b3-474b-92d1-123456789012#conversation>)";
     const snapshot = {
       projects: [],
       threads: [
         {
           id: threadId,
           projectId: ProjectId.make("project-1"),
+          title: `${conversationReference.slice(0, 50)}...`,
           providerInstanceId: "codex",
           modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
           lineage: {},
@@ -226,11 +229,12 @@ describe("environment-scoped read model mutations", () => {
     const state = syncV2ShellSnapshot(makeState(), snapshot, remoteEnvironment);
     expect(state.threads[0]?.pendingBackgroundTasks).toBeUndefined();
     expect(state.threads[1]?.pendingBackgroundTasks).toEqual(pendingBackgroundTasks);
+    expect(state.threads[1]?.title).toBe("Remote conversation");
     const projection = {
       thread: {
         id: threadId,
         projectId: ProjectId.make("project-1"),
-        title: "Remote conversation",
+        title: conversationReference,
         activeProviderThreadId: "current",
         modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
         runtimeMode: "full-access",

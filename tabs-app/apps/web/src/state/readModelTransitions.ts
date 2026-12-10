@@ -23,6 +23,7 @@ import {
 } from "@tabs/contracts";
 import { resolveModelSlugForProvider } from "@tabs/shared/model";
 import { supersededAssistantReplies } from "@tabs/shared/orchestrationV2Timeline";
+import { formatSavedThreadTitle } from "../truncateTitle";
 import { type ChatMessage, type Project, type Thread, type QueuedRunItem } from "../types";
 import { activitiesFromTurnItems, mergeTurnItemActivities } from "./turnItemActivities";
 
@@ -389,7 +390,7 @@ export function syncServerReadModel(
         environmentId: environmentId ?? existing?.environmentId,
         codexThreadId: null,
         projectId: thread.projectId,
-        title: thread.title,
+        title: formatSavedThreadTitle(thread.title),
         modelSelection: {
           ...thread.modelSelection,
           model: resolveModelSlugForProvider(
@@ -750,10 +751,13 @@ function mapChatAttachments(
   ) as ChatMessage["attachments"];
 }
 
+type AssistantTurnItem = Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>;
+
 function messageTurnItemMetadata(
   row: OrchestrationV2ProjectedTurnItem | undefined,
   liveReplies?: ReturnType<typeof supersededAssistantReplies>,
-): Pick<ChatMessage, "inputIntent" | "assistantPhase" | "supersededReply"> {
+  canForkResponse?: (item: AssistantTurnItem) => boolean,
+): Pick<ChatMessage, "inputIntent" | "assistantPhase" | "supersededReply" | "forkSource"> {
   if (row === undefined) return {};
   const { item } = row;
   if (item.type === "user_message" && item.inputIntent !== undefined) {
@@ -767,6 +771,14 @@ function messageTurnItemMetadata(
     return {
       ...(item.phase === undefined ? {} : { assistantPhase: item.phase }),
       ...(supersededReply === undefined ? {} : { supersededReply }),
+      ...(row.visibility !== "synthetic" &&
+      item.status === "completed" &&
+      !item.streaming &&
+      !supersededReply &&
+      item.runId !== null &&
+      (canForkResponse?.(item) ?? true)
+        ? { forkSource: { threadId: row.sourceThreadId, runId: item.runId } }
+        : {}),
     };
   }
   return {};
@@ -780,6 +792,7 @@ function messageTurnItemMetadata(
 export function inheritedConversationMessages(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   ownMessageIds: ReadonlySet<string>,
+  canForkResponse?: (item: AssistantTurnItem) => boolean,
 ): ChatMessage[] {
   const out: ChatMessage[] = [];
   const seen = new Set<string>();
@@ -797,7 +810,7 @@ export function inheritedConversationMessages(
       id: item.messageId,
       role: item.type === "user_message" ? "user" : "assistant",
       text: item.text,
-      ...messageTurnItemMetadata(row),
+      ...messageTurnItemMetadata(row, undefined, canForkResponse),
       createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
       streaming,
       ...(streaming ? {} : { completedAt: toIsoDate(item.completedAt ?? item.updatedAt) }),
@@ -877,7 +890,7 @@ function mapThreadFromV2Shell(
     environmentId: environmentId ?? existing?.environmentId,
     codexThreadId: null,
     projectId: shell.projectId,
-    title: shell.title,
+    title: formatSavedThreadTitle(shell.title),
     tags: shell.tags ?? [],
     delegatedFrom:
       shell.delegatedFrom === undefined ? existing?.delegatedFrom : shell.delegatedFrom,
@@ -1303,6 +1316,40 @@ export function applyThreadProjection(
     projection.attempts ?? [],
     projection.nodes ?? [],
   );
+  const runStatuses = new Map((projection.runs ?? []).map((run) => [run.id, run.status]));
+  const sessionCapabilities = new Map(
+    (projection.providerSessions ?? []).map((session) => [session.id, session.capabilities]),
+  );
+  const providerCapabilities = new Map(
+    (projection.providerThreads ?? []).map((thread) => [
+      thread.id,
+      thread.providerSessionId === null
+        ? undefined
+        : sessionCapabilities.get(thread.providerSessionId),
+    ]),
+  );
+  const canForkResponse = (item: AssistantTurnItem): boolean => {
+    const status = item.runId === null ? undefined : runStatuses.get(item.runId);
+    if (
+      status === "preparing" ||
+      status === "queued" ||
+      status === "starting" ||
+      status === "running" ||
+      status === "rolled_back"
+    ) {
+      return false;
+    }
+    const capabilities =
+      item.providerThreadId === null ? undefined : providerCapabilities.get(item.providerThreadId);
+    // Inherited and older responses can outlive their provider records.
+    return (
+      capabilities === undefined ||
+      capabilities.context.supportsFullThreadHandoff ||
+      (capabilities.threads.canForkThread &&
+        capabilities.threads.canForkFromTurn &&
+        capabilities.identity.nativeThreadIds === "strong")
+    );
+  };
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
@@ -1312,7 +1359,11 @@ export function applyThreadProjection(
         ...(message.runId === null ? {} : { runId: message.runId }),
         role: message.role,
         text: message.text,
-        ...messageTurnItemMetadata(messageTurnItems.get(message.id), liveSupersededReplies),
+        ...messageTurnItemMetadata(
+          messageTurnItems.get(message.id),
+          liveSupersededReplies,
+          canForkResponse,
+        ),
         ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),
         createdAt: toIsoDate(message.createdAt),
         streaming: message.streaming,
@@ -1330,6 +1381,7 @@ export function applyThreadProjection(
     ...inheritedConversationMessages(
       projection.visibleTurnItems ?? [],
       new Set(ownMessages.map((message) => message.id)),
+      canForkResponse,
     ),
     ...ownMessages,
   ];
@@ -1400,7 +1452,7 @@ export function applyThreadProjection(
     environmentId: environmentId ?? existing?.environmentId,
     codexThreadId: null,
     projectId: projection.thread.projectId,
-    title: projection.thread.title,
+    title: formatSavedThreadTitle(projection.thread.title),
     tags: projection.thread.tags ?? existing?.tags ?? [],
     delegatedFrom:
       projection.thread.delegatedFrom === undefined

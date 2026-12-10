@@ -30,11 +30,11 @@ function steerReplies(entries: ReadonlyArray<TimelineEntry>): ReadonlySet<string
 }
 
 export function visibleChatTimeline(
-  entries: TimelineEntry[],
+  entries: readonly TimelineEntry[],
   activities: readonly OrchestrationThreadActivity[],
   visibility: ToolCallVisibility,
   activeResponse: { readonly runId: RunId | null } | null = null,
-): TimelineEntry[] {
+): readonly TimelineEntry[] {
   if (visibility === "showAll") return entries;
   const successIds = new Set(
     activities

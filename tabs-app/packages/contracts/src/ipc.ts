@@ -1,5 +1,9 @@
 import type { AgentFeedbackAnswerInput } from "./agentFeedback.ts";
 import type {
+  OrchestrationSearchThreadsInput,
+  OrchestrationSearchThreadsResult,
+} from "./threadSearch.ts";
+import type {
   McpAppCallToolInput,
   McpAppCallToolResult,
   McpAppInitialState,
@@ -2176,6 +2180,8 @@ export interface DesktopBridge {
   notifyReadyToExit: () => Promise<void>;
   /** First loading-animation frame committed, before workspace imports. */
   notifyStartupPaint?: () => void;
+  /** Main workspace rendered with the local backend's initial snapshot. */
+  notifyWorkspaceReady?: () => void;
   getConfirmBeforeQuit: () => Promise<boolean>;
   resetTabsUserData?: () => Promise<boolean>;
   getBackendStartupError?: () => Promise<string | null>;
@@ -2774,6 +2780,10 @@ export interface EnvironmentApi {
         onProgress?: (result: OrchestrationV2SearchThreadResult) => void;
       },
     ) => Promise<OrchestrationV2SearchThreadResult>;
+    searchThreads: (
+      input: OrchestrationSearchThreadsInput,
+      options?: { signal?: AbortSignal },
+    ) => Promise<OrchestrationSearchThreadsResult>;
     getThreadFindContext: (
       input: OrchestrationV2GetThreadFindContextInput,
       options?: { signal?: AbortSignal },

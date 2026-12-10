@@ -198,7 +198,10 @@ function FullAppRootView() {
   }, [bootstrapReady]);
 
   useEffect(() => {
-    if (bootstrapReady) markStartupStage("workspace-interactive");
+    if (bootstrapReady) {
+      markStartupStage("workspace-interactive");
+      window.desktopBridge?.notifyWorkspaceReady?.();
+    }
   }, [bootstrapReady]);
 
   // Labs: tell the desktop when to rest out-of-sight project browsers.

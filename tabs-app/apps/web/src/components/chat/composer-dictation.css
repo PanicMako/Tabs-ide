@@ -1,0 +1,87 @@
+.composer-dictation-control {
+  display: inline-flex;
+  height: calc(var(--spacing) * 9);
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background-color: var(--background);
+  padding: 1px 3px;
+}
+
+.composer-dictation-control > button {
+  height: 100%;
+}
+
+.composer-dictation-control[data-reduced-motion="false"] {
+  animation: composer-dictation-appear 140ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+.composer-dictation-waveform {
+  display: inline-flex;
+  height: 14px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.composer-dictation-waveform > span {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background-color: currentColor;
+}
+
+.composer-dictation-control .composer-dictation-waveform {
+  height: 18px;
+  gap: 3px;
+}
+
+.composer-dictation-control .composer-dictation-waveform > span {
+  width: 4px;
+}
+
+.composer-dictation-waveform[data-mode="recording"][data-reduced-motion="false"] > span {
+  transition: scale 85ms ease-out;
+}
+
+.composer-dictation-waveform[data-mode="processing"][data-reduced-motion="false"] > span {
+  animation: composer-dictation-processing 820ms ease-in-out infinite;
+}
+
+.composer-dictation-waveform > span:nth-child(2) {
+  animation-delay: -700ms;
+}
+.composer-dictation-waveform > span:nth-child(3) {
+  animation-delay: -580ms;
+}
+.composer-dictation-waveform > span:nth-child(4) {
+  animation-delay: -460ms;
+}
+.composer-dictation-waveform > span:nth-child(5) {
+  animation-delay: -340ms;
+}
+
+@keyframes composer-dictation-appear {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes composer-dictation-processing {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scaleY(0.68);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleY(1.22);
+  }
+}

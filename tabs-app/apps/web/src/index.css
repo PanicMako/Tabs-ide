@@ -2462,6 +2462,9 @@ label:has(> select#reasoning-effort) select {
 .dark [data-slot="workspace-project-tab"]:not([data-active="true"]):hover,
 .dark [data-slot="workspace-project-tab"]:not([data-active="true"]):hover span {
   color: #ffffff !important;
+}
+
+.dark [data-slot="workspace-project-tab"]:not([data-active="true"]):hover {
   background: rgba(255, 255, 255, 0.06);
 }
 
@@ -2907,6 +2910,7 @@ html[data-reduced-motion="reduce"] .nav-track .toolbar-pill-effect::before {
 .surface-tab-scroll::-webkit-scrollbar {
   display: none;
 }
+
 .companion-expanded [data-slot="sidebar"] {
   width: 100%;
   height: 100%;
@@ -2921,6 +2925,33 @@ html[data-reduced-motion="reduce"] .nav-track .toolbar-pill-effect::before {
   height: 100%;
   border-left: 0;
   transition: none;
+}
+
+/* Release the chat width once. Only the panel itself moves during dismissal. */
+.agents-inline-companion [data-slot="sidebar-gap"] {
+  transition: none;
+}
+
+.agents-inline-companion [data-slot="sidebar-container"] {
+  right: 0;
+  transition: none;
+}
+
+.agents-inline-companion
+  [data-slot="sidebar"][data-state="collapsed"]
+  > [data-slot="sidebar-container"] {
+  opacity: 0;
+  visibility: hidden;
+  translate: 12px 0;
+}
+
+.agents-inline-companion[data-companion-motion="on"]
+  [data-slot="sidebar"][data-state="collapsed"]
+  > [data-slot="sidebar-container"] {
+  transition:
+    opacity var(--companion-exit-duration) ease-out,
+    translate var(--companion-exit-duration) cubic-bezier(0.22, 1, 0.36, 1),
+    visibility var(--companion-exit-duration);
 }
 
 /* Controls follow the selected pairing; code and terminal text keep --font-mono. */

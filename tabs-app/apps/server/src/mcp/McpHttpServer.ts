@@ -39,6 +39,11 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as PreviewBrowser from "../htmlRender/PreviewBrowser.ts";
 import { AGENT_FEEDBACK_TOOL_NAME } from "../feedback/AgentFeedback.ts";
+import {
+  DOCK_PRESET_PROPOSAL_TOOL,
+  DockPresetsToolkit,
+  dockPresetsHandlers,
+} from "./toolkits/dockPresets.ts";
 import { FeedbackToolkit, feedbackHandlers } from "./toolkits/feedback.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -307,6 +312,7 @@ export const makeMcpAuthMiddleware = Effect.gen(function* () {
       }
       if (name === WORKFLOW_TOOL_NAME) return !workflowClient || current?.workflowsEnabled !== true;
       if (workflowClient) return true;
+      if (name === DOCK_PRESET_PROPOSAL_TOOL) return invocation.thread === undefined;
       return (
         (hideComputer && isComputerTool(name)) || (hideTeammate && TEAMMATE_TOOL_NAMES.has(name))
       );
@@ -1094,6 +1100,10 @@ export const layerTerminalInputToolkit = toolkit(TerminalInputToolkit).pipe(
   Layer.provide(TerminalInputHandlers.layer),
 );
 
+export const layerDockPresetsToolkit = toolkit(DockPresetsToolkit).pipe(
+  Layer.provide(dockPresetsHandlers),
+);
+
 const layerWorkflowRegistration = toolkit(WorkflowToolkit).pipe(
   Layer.provide(WorkflowHandlers.layer),
 );
@@ -1191,6 +1201,7 @@ export const layerTools = Layer.mergeAll(
   layerTeammateToolkit,
   layerAttachmentRegistration,
   layerTerminalInputToolkit,
+  layerDockPresetsToolkit,
   layerWorkflowRegistration,
   layerProjectRegistration,
   layerEnvironmentRegistration,

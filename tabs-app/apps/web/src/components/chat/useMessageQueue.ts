@@ -17,7 +17,7 @@ import { toastManager } from "../ui/toast";
 import { showCustomConfirm } from "~/lib/customConfirm";
 import type { UnifiedQueueItem } from "./MessageQueuePanel";
 import type { MessageEdit } from "./MessageEditor";
-import { overmindVisibleMessageText } from "@tabs/shared/overmind";
+import { visibleUserPromptText } from "@tabs/shared/userPromptText";
 import { MessageId, type ChatAttachment } from "@tabs/contracts";
 import { readFileAsDataUrl } from "~/components/ChatView.logic";
 
@@ -410,7 +410,7 @@ export function useMessageQueue({
     async (item: UnifiedQueueItem, edit: MessageEdit) => {
       if (!activeThreadId) return false;
       // Hidden instructions around the visible text stay where they were.
-      const visible = overmindVisibleMessageText(item.text);
+      const visible = visibleUserPromptText(item.text);
       const text =
         visible && visible !== item.text && item.text.includes(visible)
           ? item.text.replace(visible, edit.text)

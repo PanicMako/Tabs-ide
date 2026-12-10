@@ -1432,6 +1432,12 @@ export function createWsNativeApi(options?: {
         transport.request(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, input),
       getOlderSettledThreads: (input) =>
         transport.request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, input),
+      searchThreads: (input, options) =>
+        transport.request(
+          ORCHESTRATION_V2_WS_METHODS.searchThreads,
+          stockT3 ? { query: input.query, limit: input.limit } : input,
+          options,
+        ),
       searchThread: async (input, options) => {
         const onProgress = options?.onProgress;
         if (!threadFindStreamingSupported || !onProgress)
@@ -1626,8 +1632,11 @@ export function createWsNativeApi(options?: {
               if (stockT3) return resume;
               return {
                 ...resume,
-                acceptDedupedBodies: !recovering,
-                acceptVersionedLiveBodies: !recovering,
+                ...("requestCompletionMarker" in input &&
+                  input.requestCompletionMarker && { requestCompletionMarker: true }),
+                // A new subscriber resuming a persisted projection has no retained wire bodies.
+                acceptDedupedBodies: !recovering && input.afterSequence === undefined,
+                acceptVersionedLiveBodies: !recovering && input.afterSequence === undefined,
                 acceptBoundedSnapshot: recovering
                   ? false
                   : "acceptBoundedSnapshot" in input

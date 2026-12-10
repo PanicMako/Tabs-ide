@@ -378,12 +378,26 @@ export function timelineHasEphemeralPreviewUrls(
 }
 
 export const MAX_REMEMBERED_SCROLL_POSITIONS = 32;
-let rememberedScrollTops = new Map<string, number>();
+export interface TimelineReadingPosition {
+  rowId: string;
+  offsetWithinRow: number;
+}
+let rememberedScrollTops = new Map<
+  string,
+  {
+    scrollTop: number;
+    readingPosition?: TimelineReadingPosition | undefined;
+  }
+>();
 let rememberedScrollTopOrder: string[] = [];
 
-export function rememberThreadScrollTop(threadKey: string | null, scrollTop: number): void {
+export function rememberThreadScrollTop(
+  threadKey: string | null,
+  scrollTop: number,
+  readingPosition?: TimelineReadingPosition,
+): void {
   if (!threadKey || scrollTop < 0) return;
-  rememberedScrollTops.set(threadKey, scrollTop);
+  rememberedScrollTops.set(threadKey, { scrollTop, readingPosition });
   rememberedScrollTopOrder = [
     ...rememberedScrollTopOrder.filter((key) => key !== threadKey),
     threadKey,
@@ -398,7 +412,13 @@ export function rememberThreadScrollTop(threadKey: string | null, scrollTop: num
 
 export function peekRememberedThreadScrollTop(threadKey: string | null): number | null {
   if (!threadKey) return null;
-  return rememberedScrollTops.get(threadKey) ?? null;
+  return rememberedScrollTops.get(threadKey)?.scrollTop ?? null;
+}
+
+export function peekTimelineReadingPosition(
+  threadKey: string | null,
+): TimelineReadingPosition | null {
+  return threadKey ? (rememberedScrollTops.get(threadKey)?.readingPosition ?? null) : null;
 }
 
 export function resetRememberedThreadScrollTops(): void {

@@ -46,6 +46,10 @@ The repository is divided into `apps/` (runnable applications) and `packages/` (
 
 The composer sends a selected browser tab, device, terminal, or project tool through the existing file-attachment path. A surface reference names its environment, project, thread, and resource. Opening a reference resolves the live instance. Granting control is a separate user gesture. Native window attachments use the server’s window picker and thread grant. Opening a sent window attachment resolves the original grant before asking the platform to activate that window.
 
+### Thread history startup
+
+The web renderer shares a thread-detail subscription between sidebar prefetch and the open chat. A bounded IndexedDB cache stores recent Tabs projections by environment and thread alongside the server event sequence. The renderer can paint saved messages while the server replays from that sequence. Approval and runtime controls read the live projection after the server confirms synchronization or returns a fresh snapshot.
+
 For an eligible browser page, the desktop keeps a local bookmark bound to the original installation, browser partition, project, tab and thread. Chat carries an opaque ID. A human can reopen the verified address after a restart while the original logical tab still exists. A verified screenshot draft uses the existing transfer ID and checks the saved digest against the live draft on re-entry. Sensitive pages use the original tab’s session-scoped history reference. Opening either reference does not issue a browser grant.
 
 The browser workflow journal also stores lifecycle watches. A server worker restores them and polls only a desktop advertising the matching thread, tab and browser partition. The desktop requires its live page grant for every sample. Monitoring reads status and can refresh an explicitly chosen background draft. Submitted receipts resolve an uncertain dispatch in the journal, and a watch ends at its verified goal stage.

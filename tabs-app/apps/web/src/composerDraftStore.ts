@@ -56,9 +56,40 @@ const COMPOSER_PERSIST_DEBOUNCE_MS = 300;
 const composerJsonStorage = createJSONStorage<PersistedComposerDraftStoreState>(() =>
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage(),
 );
+let composerDraftBaseline: PersistedComposerDraftStoreState | undefined;
 // Queue the snapshot before serializing so typing does not re-encode persisted image data.
 const composerDebouncedStorage =
-  composerJsonStorage && createDebouncedStorage(composerJsonStorage, COMPOSER_PERSIST_DEBOUNCE_MS);
+  composerJsonStorage &&
+  createDebouncedStorage<Parameters<typeof composerJsonStorage.setItem>[1]>(
+    {
+      getItem: (name) => composerJsonStorage.getItem(name),
+      setItem: (name, value) => {
+        let stored;
+        try {
+          stored = composerJsonStorage.getItem(name);
+        } catch {
+          // Overwrite malformed JSON with a valid snapshot.
+        }
+        const local = value.state;
+        const baseline = composerDraftBaseline ?? EMPTY_PERSISTED_DRAFT_STORE_STATE;
+        const state =
+          stored &&
+          !(stored instanceof Promise) &&
+          stored.version === value.version &&
+          stored.state &&
+          typeof stored.state === "object"
+            ? mergePersistedComposerDrafts(stored.state, local, baseline)
+            : local;
+        composerJsonStorage.setItem(name, { ...value, state });
+        composerDraftBaseline = local;
+      },
+      removeItem: (name) => {
+        composerJsonStorage.removeItem(name);
+        composerDraftBaseline = undefined;
+      },
+    },
+    COMPOSER_PERSIST_DEBOUNCE_MS,
+  );
 
 // Flush pending composer draft writes before page unload to prevent data loss.
 if (typeof window !== "undefined") {
@@ -179,6 +210,56 @@ const PersistedComposerDraftStoreState = Schema.Struct({
   stickyActiveProvider: Schema.optionalKey(Schema.NullOr(ProviderKind)),
 });
 type PersistedComposerDraftStoreState = typeof PersistedComposerDraftStoreState.Type;
+
+/** Apply the changes made in this window to the latest stored draft records. */
+function mergeDraftRecord<T>(
+  stored: Readonly<Record<string, T>> | undefined,
+  local: Readonly<Record<string, T>> | undefined,
+  baseline: Readonly<Record<string, T>> | undefined,
+): Record<string, T> {
+  const next = { ...stored };
+  for (const key of new Set([...Object.keys(local ?? {}), ...Object.keys(baseline ?? {})])) {
+    const value = local?.[key];
+    if (Equal.equals(value, baseline?.[key])) continue;
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  return next;
+}
+
+function mergePersistedComposerDrafts(
+  stored: PersistedComposerDraftStoreState,
+  local: PersistedComposerDraftStoreState,
+  baseline: PersistedComposerDraftStoreState,
+): PersistedComposerDraftStoreState {
+  return {
+    ...stored,
+    draftsByThreadId: mergeDraftRecord(
+      stored.draftsByThreadId,
+      local.draftsByThreadId,
+      baseline.draftsByThreadId,
+    ),
+    draftThreadsByThreadId: mergeDraftRecord(
+      stored.draftThreadsByThreadId,
+      local.draftThreadsByThreadId,
+      baseline.draftThreadsByThreadId,
+    ),
+    projectDraftThreadIdByProjectId: mergeDraftRecord(
+      stored.projectDraftThreadIdByProjectId,
+      local.projectDraftThreadIdByProjectId,
+      baseline.projectDraftThreadIdByProjectId,
+    ),
+    stickyModelSelectionByProvider: mergeDraftRecord(
+      stored.stickyModelSelectionByProvider,
+      local.stickyModelSelectionByProvider,
+      baseline.stickyModelSelectionByProvider,
+    ),
+    ...(!Equal.equals(local.stickyActiveProvider, baseline.stickyActiveProvider) &&
+      local.stickyActiveProvider !== undefined && {
+        stickyActiveProvider: local.stickyActiveProvider,
+      }),
+  };
+}
 
 const PersistedComposerDraftStoreStorage = Schema.Struct({
   version: Schema.Number,
@@ -2524,7 +2605,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             toHydratedThreadDraft(draft),
           ]),
         );
-        return {
+        const hydrated = {
           ...currentState,
           draftsByThreadId,
           draftThreadsByThreadId: normalizedPersisted.draftThreadsByThreadId,
@@ -2532,6 +2613,8 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           stickyModelSelectionByProvider: normalizedPersisted.stickyModelSelectionByProvider ?? {},
           stickyActiveProvider: normalizedPersisted.stickyActiveProvider ?? null,
         };
+        composerDraftBaseline = partializeComposerDraftStoreState(hydrated);
+        return hydrated;
       },
     },
   ),

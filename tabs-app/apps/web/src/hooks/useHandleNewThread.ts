@@ -12,7 +12,6 @@ import { newThreadId } from "../lib/utils";
 export function useHandleNewThread() {
   const defaultRuntimeMode = useSettings((settings) => settings.defaultRuntimeMode);
   const projects = useAtomValue(projectsAtom);
-  const threads = useAtomValue(threadsAtom);
   const navigate = useNavigate();
   const routeThreadId = useParams({
     strict: false,
@@ -24,11 +23,11 @@ export function useHandleNewThread() {
   });
   const activeDraftThread = useDraftThread(routeThreadId, routeEnvironmentId);
 
-  const activeThread = routeThreadId
-    ? threads.find(
-        (thread) => thread.id === routeThreadId && thread.environmentId === routeEnvironmentId,
-      )
-    : undefined;
+  const activeThread = useAtomValue(threadsAtom, (threads) =>
+    threads.find(
+      (thread) => thread.id === routeThreadId && thread.environmentId === routeEnvironmentId,
+    ),
+  );
 
   const handleNewThread = useCallback(
     (

@@ -9,37 +9,12 @@ import {
 import { environmentApi } from "~/connection/environmentApiRegistry";
 import { appAtomRegistry } from "~/state/atomRegistry";
 import { readModelStateAtom } from "~/state/readModel";
+import { waitForThread } from "~/state/threads";
 import { clientSettingsAtom } from "~/state/settings";
 import { isMacPlatform, newCommandId, newMessageId, newThreadId } from "~/lib/utils";
 import { truncateTitle } from "~/truncateTitle";
 import { useCompanionSurfaceStore } from "~/stores/companionSurfaceStore";
 import { useRightPanelStore } from "~/stores/rightPanelStore";
-
-const SHELL_WAIT_MS = 8_000;
-
-/** Resolves once the read model on this client holds `threadId`, or false after a timeout. */
-function waitForThread(environmentId: EnvironmentId, threadId: ThreadId): Promise<boolean> {
-  const present = () =>
-    appAtomRegistry
-      .get(readModelStateAtom)
-      .threads.some(
-        (thread) =>
-          thread.id === threadId &&
-          (thread.environmentId === undefined || thread.environmentId === environmentId),
-      );
-  if (present()) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const finish = (value: boolean) => {
-      unsubscribe();
-      clearTimeout(timer);
-      resolve(value);
-    };
-    const unsubscribe = appAtomRegistry.subscribe(readModelStateAtom, () => {
-      if (present()) finish(true);
-    });
-    const timer = setTimeout(() => finish(present()), SHELL_WAIT_MS);
-  });
-}
 
 /** The right-panel scope that owns the surface tabs of one parent thread. */
 export function sideChatScope(environmentId: string | undefined, parentThreadId: ThreadId) {

@@ -9,7 +9,7 @@ import { scoreProviderSkill } from "../../providerSkillSearch";
 
 type SlashSearchItem = Extract<
   ComposerCommandItem,
-  { type: "slash-command" | "provider-slash-command" | "skill" }
+  { type: "slash-command" | "provider-slash-command" | "skill" | "workspace-action" }
 >;
 
 /** Provider commands and thread actions consume the entire prompt. */
@@ -44,8 +44,7 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
     return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
   }
 
-  const primaryValue =
-    item.type === "slash-command" ? item.command.toLowerCase() : item.command.name.toLowerCase();
+  const primaryValue = primarySearchName(item).toLowerCase();
   const description = item.description.toLowerCase();
 
   const scores = [
@@ -102,16 +101,24 @@ export function searchSlashCommandItems(
       {
         item,
         score,
-        tieBreaker:
-          item.type === "slash-command"
-            ? `0\u0000${item.command}`
-            : item.type === "provider-slash-command"
-              ? `1\u0000${item.command.name}`
-              : `2\u0000${item.skill.name}`,
+        tieBreaker: `${item.type === "skill" ? 2 : item.type === "provider-slash-command" ? 1 : 0}\u0000${primarySearchName(item)}`,
       },
       Number.POSITIVE_INFINITY,
     );
   }
 
   return ranked.map((entry) => entry.item);
+}
+
+function primarySearchName(item: SlashSearchItem): string {
+  switch (item.type) {
+    case "workspace-action":
+      return item.label.slice(1);
+    case "slash-command":
+      return item.command;
+    case "provider-slash-command":
+      return item.command.name;
+    case "skill":
+      return item.skill.name;
+  }
 }

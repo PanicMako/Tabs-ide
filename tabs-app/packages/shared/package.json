@@ -36,6 +36,10 @@
       "types": "./src/userPromptText.ts",
       "import": "./src/userPromptText.ts"
     },
+    "./workspaceAgentAction": {
+      "types": "./src/workspaceAgentAction.ts",
+      "import": "./src/workspaceAgentAction.ts"
+    },
     "./tourMascot": {
       "types": "./src/tourMascot.ts",
       "import": "./src/tourMascot.ts"

@@ -7,6 +7,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ChatImageAttachment,
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -48,6 +49,7 @@ import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { ThreadToolkit } from "./thread/tools.ts";
 import { WorktreeToolkit } from "./worktree/tools.ts";
 import { DeviceToolkit } from "./device/tools.ts";
+import { DockPresetsToolkit } from "./dockPresets.ts";
 
 // Effect returns a declared tool failure as `isError` with its encoded payload
 // as JSON text, never as `structuredContent`.
@@ -79,6 +81,7 @@ it("publishes unique tool names with reference-free object-root inputs", () => {
     EnvironmentToolkit,
     PreviewControlsToolkit,
     DeviceToolkit,
+    DockPresetsToolkit,
     PullRequestsToolkit,
     HtmlToolkit,
   ]) {
@@ -131,6 +134,56 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+
+it.effect(
+  "proposes Dock edits only for the calling thread's project",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const presets = [{ label: "Frontend", command: "bun run dev", cwd: "apps/web" }];
+      const propose = (scope: McpInvocationContext.McpInvocationScope) =>
+        server
+          .callTool({ name: "propose_dock_presets", arguments: { presets } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const result = yield* propose(scope);
+      expect(result.structuredContent).toEqual({
+        dockPresetProposal: { projectId: "mcp-core-project", presets },
+      });
+      expect(declaredFailure(yield* propose({ ...scope, thread: undefined }))).toMatchObject({
+        code: "thread_credential_required",
+      });
+      expect(
+        declaredFailure(
+          yield* propose({
+            ...scope,
+            thread: { ...scope.thread!, providerInstanceId: ProviderInstanceId.make("claude") },
+          }),
+        ),
+      ).toMatchObject({ code: "parent_not_active" });
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerDockPresetsToolkit.pipe(
+          Layer.provideMerge(McpServer.McpServer.layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  id: threadId,
+                  projectId: ProjectId.make("mcp-core-project"),
+                  deletedAt: null,
+                  archivedAt: null,
+                  activeRunId: RunId.make("mcp-core-run"),
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                } as OrchestrationV2ThreadShell),
+            }),
+          ),
+        ),
+      ),
+    ) as any,
+);
 
 it.effect(
   "checks capability before accessing services through the production registration",

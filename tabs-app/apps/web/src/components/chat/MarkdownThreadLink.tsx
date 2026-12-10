@@ -17,7 +17,7 @@ import {
 } from "../../hooks/useThreadTitleLookup";
 import { projectsAtom, threadsAtom } from "../../state/threads";
 import { useT } from "../../i18n/I18nProvider";
-import { ProjectFavicon } from "../ProjectFavicon";
+import { WorkspaceProjectFavicon } from "../ProjectFavicon";
 import "./conversation-cards.css";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 
@@ -136,10 +136,7 @@ export function MarkdownThreadLink({
         {project && description && (
           <TooltipPopup role="tooltip" side="top">
             <span className="flex min-w-0 items-center gap-1.5">
-              <ProjectFavicon
-                project={{ ...project, workspaceRoot: project.cwd, title: projectName }}
-                className="size-3 shrink-0"
-              />
+              <WorkspaceProjectFavicon project={project} className="size-3 shrink-0" />
               {description}
             </span>
           </TooltipPopup>

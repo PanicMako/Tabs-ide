@@ -18,6 +18,8 @@ import { Button } from "../ui/button";
 import { getSurfacePreset, MOTION_TIME_SCALE, playSurfaceExit } from "../../lib/motion";
 import { useSurfaceMotionSettings } from "../../panelAnimations";
 import { useGsapEnter } from "../../hooks/useGsapSurface";
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
+import { ComposerDictationWaveform } from "./ComposerDictationWaveform";
 
 const neverFocused = () => false;
 function useElapsed(active: boolean) {
@@ -41,6 +43,7 @@ const noStart = () => Promise.resolve();
 
 export function ComposerDictationIndicator() {
   const t = useT();
+  const { style: caption } = useWindowControlsInset(0);
   const destinationRevision = useVoiceDestinationRevision();
   useEffect(
     () =>
@@ -84,7 +87,7 @@ export function ComposerDictationIndicator() {
     ownsFocus: neverFocused,
   });
 
-  const { active, seconds, profile } = useSurfaceMotionSettings();
+  const { active, seconds, profile, reducedMotion } = useSurfaceMotionSettings();
   const nodeRef = useRef<HTMLDivElement | null>(null);
   const enterRef = useGsapEnter<HTMLDivElement>("popover", nodeRef);
   const [mounted, setMounted] = useState(false);
@@ -110,17 +113,21 @@ export function ComposerDictationIndicator() {
   return (
     <div
       ref={enterRef}
-      className="fixed inset-x-0 top-3 z-50 mx-auto flex w-fit max-w-[90vw] items-center gap-1 rounded-surface border border-border/60 bg-popover/95 p-1 font-[family-name:var(--font-ui-meta)] text-xs text-popover-foreground backdrop-blur-md"
+      className="fixed inset-x-0 z-50 mx-auto flex w-fit max-w-[90vw] flex-wrap items-center justify-center gap-1 rounded-surface border border-border/60 bg-popover/95 p-1 font-[family-name:var(--font-ui-meta)] text-xs text-popover-foreground backdrop-blur-md"
+      style={{ top: (caption.minHeight ?? 0) + 12 }}
       aria-label={t("Dictation in another conversation")}
       role="group"
     >
       {open && (
-        <Button type="button" variant="ghost" size="sm" onClick={open} className="min-w-0">
+        <Button type="button" variant="ghost" size="sm" onClick={open} className="min-w-0 max-w-48">
           <span className="truncate">{label}</span>
         </Button>
       )}
       <span className="flex items-center gap-1.5 px-2">
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-foreground/70" />
+        <ComposerDictationWaveform
+          recording={state.phase === "recording"}
+          reducedMotion={reducedMotion}
+        />
         <span role="status">{composerDictationStatus(state.phase, t)}</span>
         {state.phase === "recording" ? (
           <span className="tabular-nums text-muted-foreground">{elapsed}</span>

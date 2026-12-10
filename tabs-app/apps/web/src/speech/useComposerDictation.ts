@@ -32,6 +32,7 @@ import {
   useComposerDictationSession,
   usePresentComposerDictationTarget,
   type ComposerDictationTarget,
+  type DictationCommitOptions,
 } from "./composerDictationSession";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { primaryVoiceConnection } from "./primaryVoiceConnection";
@@ -68,6 +69,7 @@ export type ComposerDictationInput = {
   readonly commitDraft: (
     text: string,
     selection: { readonly start: number; readonly end: number },
+    options: DictationCommitOptions,
   ) => void;
 };
 
@@ -93,7 +95,6 @@ export function useComposerDictation(input: ComposerDictationInput) {
   const sharedState = useComposerDictationSession((value) => value.state);
   const ownsRecording = activeOwner === input.ownerKey;
   const state = preparing ? PREPARING : ownsRecording ? sharedState : IDLE_DICTATION;
-  const level = useComposerDictationSession((value) => (ownsRecording ? value.level : 0));
   const preview = useComposerDictationSession((value) => (ownsRecording ? value.preview : null));
   const busyElsewhere = !ownsRecording && voiceInputBlocksSubmission(sharedState);
   const latest = useRef({ input, clientSettings, projectWords });
@@ -112,10 +113,10 @@ export function useComposerDictation(input: ComposerDictationInput) {
           ? current.readDraft()
           : null;
       },
-      commitDraft: (text, selection) => {
+      commitDraft: (text, selection, options) => {
         const current = latest.current.input;
         if (current.ownerKey !== input.ownerKey || current.disabled) return false;
-        current.commitDraft(text, selection);
+        current.commitDraft(text, selection, options);
         return true;
       },
     }),
@@ -387,7 +388,6 @@ export function useComposerDictation(input: ComposerDictationInput) {
           : clientSettings.voiceTranscriptionProvider !== "local" ||
             statusValue?.supported === true)),
     state,
-    level,
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
     setup: { ...setup, download: downloadModel, close: closeSetup },
     start,

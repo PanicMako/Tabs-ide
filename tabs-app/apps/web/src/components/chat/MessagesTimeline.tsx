@@ -24,6 +24,7 @@ import {
   type DeviceAccessRequestRef,
   type DeviceComparisonResultRef,
   type DeviceComparisonViewRef,
+  type DockPresetProposalResult,
   type FigmaCanvasResultRef,
   type TerminalAgentInputRef,
   type ThreadId,
@@ -37,6 +38,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import { deriveTimelineEntries, formatElapsed } from "../../session-logic";
 import { isScrollContainerNearBottom } from "../../chat-scroll";
@@ -51,7 +53,7 @@ import { WorkLogGroup } from "./WorkLogGroup";
 import { HtmlRenderPreview } from "./HtmlRenderPreview";
 import type { HtmlRenderReference } from "@tabs/shared/htmlRender";
 import type { CodexArtifactTemplate } from "@tabs/client-runtime/codex-artifact-templates";
-import { type TurnDiffSummary } from "../../types";
+import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import { summarizeTurnDiffStats } from "../../lib/turnDiffTree";
 import ChatMarkdown from "../ChatMarkdown";
 import { FileDiff } from "@pierre/diffs/react";
@@ -70,6 +72,7 @@ import {
   CircleAlertIcon,
   EyeIcon,
   FileTextIcon,
+  GitForkIcon,
   GlobeIcon,
   HammerIcon,
   LinkIcon,
@@ -82,6 +85,7 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ChangedFilesTree } from "./ChangedFilesTree";
@@ -117,6 +121,12 @@ import { AssistantCitationSource, type AssistantCitationRequest } from "./Assist
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { BrowserWorkflowPendingRelease } from "./BrowserWorkflowPendingRelease";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
+import {
+  DockPresetProposalCard,
+  type DockPresetProjectScope,
+} from "../dock/DockPresetProposalCard";
+import { useStreamingAssistantText, type StreamingAssistantText } from "./streamingAssistantText";
+import { MIN_VIRTUAL_TIMELINE_SIZE, useTimelineRowWindow } from "./useTimelineRowWindow";
 
 function browserWorkflowResultKey(result: BrowserWorkflowResultRef): string {
   return JSON.stringify([
@@ -149,7 +159,7 @@ interface MessagesTimelineProps {
   activeTurnInProgress: boolean;
   activeTurnStartedAt: string | null;
   scrollContainer: HTMLDivElement | null;
-  timelineEntries: ReturnType<typeof deriveTimelineEntries>;
+  timelineEntries: Readonly<ReturnType<typeof deriveTimelineEntries>>;
   findActive?: boolean;
   completionDividerBeforeEntryId: string | null;
   completionSummary: string | null;
@@ -169,6 +179,10 @@ interface MessagesTimelineProps {
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onRevertUserMessage: (messageId: MessageId) => void;
+  onForkFromResponse?:
+    | ((source: NonNullable<ChatMessage["forkSource"]>, messageId: MessageId) => Promise<void>)
+    | undefined;
+  forkingResponseId?: MessageId | undefined;
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   markdownCwd: string | undefined;
@@ -189,7 +203,10 @@ interface MessagesTimelineProps {
   ) => boolean;
   threadId?: ThreadId;
   projectId?: string | undefined;
-  routeThreadKey?: string;
+  dockPresetProject?: DockPresetProjectScope | undefined;
+  routeThreadKey?: string | undefined;
+  streamingAssistantText?: StreamingAssistantText | undefined;
+  onTimelineResize?: (() => void) | undefined;
 }
 
 export const MessagesTimeline = memo(function MessagesTimeline({
@@ -219,6 +236,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   onUseArtifactTemplate,
   revertTurnCountByUserMessageId,
   onRevertUserMessage,
+  onForkFromResponse,
+  forkingResponseId,
   isRevertingCheckpoint,
   onImageExpand,
   markdownCwd,
@@ -235,7 +254,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   onCiteAssistantText,
   threadId,
   projectId,
+  dockPresetProject,
   routeThreadKey,
+  streamingAssistantText,
+  onTimelineResize,
 }: MessagesTimelineProps) {
   const t = useT();
   const citationThreadRef = useMemo(() => {
@@ -279,6 +301,18 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       }
 
       if (timelineEntry.kind === "work") {
+        if (
+          dockPresetProject &&
+          timelineEntry.entry.dockPresetProposal?.projectId === dockPresetProject.id
+        ) {
+          nextRows.push({
+            kind: "dock-preset-proposal",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            proposal: timelineEntry.entry.dockPresetProposal,
+          });
+          continue;
+        }
         if (timelineEntry.entry.agentFeedback) {
           nextRows.push({
             kind: "agent-feedback",
@@ -305,6 +339,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             !nextEntry ||
             nextEntry.kind !== "work" ||
             nextEntry.entry.agentFeedback ||
+            (dockPresetProject &&
+              nextEntry.entry.dockPresetProposal?.projectId === dockPresetProject.id) ||
             (environmentId && nextEntry.entry.htmlRender)
           )
             break;
@@ -486,11 +522,42 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     activeTurnStartedAt,
     observedBrowserWorkflowResults,
     environmentId,
+    dockPresetProject,
   ]);
 
   const seenPromptIds = useMemo(() => seenUserMessageIds(rows), [rows]);
   const timelineRootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = timelineRootRef.current;
+    if (!root || !onTimelineResize || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(onTimelineResize);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [hasMessages, isWorking, onTimelineResize]);
   const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
+  // Find and deep links work with exact DOM ranges, including off-screen matches.
+  const virtual =
+    Boolean(scrollContainer) &&
+    rows.length >= MIN_VIRTUAL_TIMELINE_SIZE &&
+    !findActive &&
+    !citationRequest;
+  const estimateSize = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      if (row?.kind !== "message") return 116;
+      return Math.max(78, Math.min(780, 58 + Math.ceil(row.message.text.length / 85) * 23));
+    },
+    [rows],
+  );
+  const list = useTimelineRowWindow({
+    enabled: virtual,
+    restore: !findActive && !citationRequest,
+    root: timelineRootRef,
+    viewport: scrollContainer,
+    rowIds,
+    threadKey: routeThreadKey,
+    estimateSize,
+  });
   useTimelineRowEntrance(timelineRootRef, rowIds);
 
   const { target: citationTarget } = useAssistantCitationTarget({
@@ -520,7 +587,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   } | null>(null);
 
   useLayoutEffect(() => {
-    if (!scrollContainer) return;
+    if (!scrollContainer || virtual) return;
     const isNearBottom = isScrollContainerNearBottom(scrollContainer);
     if (isNearBottom) {
       scrollAnchorRef.current = null;
@@ -556,7 +623,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         }
       }
     }
-  }, [scrollContainer, timelineEntries, isWorking]);
+  }, [scrollContainer, timelineEntries, isWorking, virtual]);
 
   const renderRowContent = (row: TimelineRow) => (
     <div
@@ -753,6 +820,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           reference={row.reference}
         />
       )}
+      {row.kind === "dock-preset-proposal" && dockPresetProject && (
+        <DockPresetProposalCard project={dockPresetProject} presets={row.proposal.presets} />
+      )}
 
       {row.kind === "message" && row.message.freshContext && (
         <p className="mb-3 text-center text-xs text-muted-foreground">Fresh session started</p>
@@ -918,6 +988,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         row.message.role === "assistant" &&
         (() => {
           const messageText = row.message.text || (row.message.streaming ? "" : "(empty response)");
+          const liveText = row.message.streaming ? streamingAssistantText : undefined;
+          const forkSource = row.message.streaming ? undefined : row.message.forkSource;
           // Resolve provider icon for the header
           const ProviderIconComp = resolveProviderIcon(providerInstanceId, providerDriverKind);
           const providerLabel = providerInstanceId ?? "agent";
@@ -954,9 +1026,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     itemKey={row.id}
                     request={citationTarget}
                   >
-                    <ChatMarkdown
-                      text={messageText}
+                    <StreamingAssistantMarkdown
+                      source={liveText}
+                      messageId={row.message.id}
+                      fallback={messageText}
                       assistantFileChips
+                      dockPresetProject={dockPresetProject}
                       skills={skills}
                       onUseArtifactTemplate={onUseArtifactTemplate}
                       cwd={markdownCwd}
@@ -965,12 +1040,42 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     />
                   </AssistantCitationSource>
                 </div>
-                {/* Action footer: copy + timestamp (visible on hover, focus-within, and touch/pointer-coarse) */}
+                {/* Message actions appear on hover, focus, and touch. */}
                 <div
                   data-assistant-footer="true"
                   className="-ml-1.5 mt-1 flex items-center gap-1.5 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none"
                 >
-                  <MessageCopyButton text={messageText} variant="ghost" size="icon-xs" />
+                  <StreamingAssistantCopyButton
+                    source={liveText}
+                    messageId={row.message.id}
+                    fallback={messageText}
+                  />
+                  {forkSource && onForkFromResponse && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t("Fork from this response")}
+                            aria-busy={forkingResponseId === row.message.id}
+                            disabled={forkingResponseId !== undefined}
+                            onClick={() => void onForkFromResponse(forkSource, row.message.id)}
+                          />
+                        }
+                      >
+                        <GitForkIcon
+                          aria-hidden="true"
+                          className={cn(
+                            "size-3",
+                            forkingResponseId === row.message.id && "motion-safe:animate-pulse",
+                          )}
+                        />
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">{t("Fork from this response")}</TooltipPopup>
+                    </Tooltip>
+                  )}
                   <p className="conv-meta text-[10px] text-muted-foreground/30 transition-colors duration-150 hover:text-foreground/60 cursor-default">
                     {row.message.streaming ? (
                       <LiveElapsedText startIso={row.durationStart} nowIso={nowIso}>
@@ -1150,6 +1255,43 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     );
   }
 
+  const renderRow = (row: TimelineRow, index: number) => (
+    <RenderErrorBoundary
+      key={`timeline-row-boundary:${row.id}`}
+      fallback={
+        <div className="my-2 rounded-md border border-border/70 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          Failed to render message.
+        </div>
+      }
+      resetKeys={[
+        row.id,
+        row.kind === "message" ? row.message.text : undefined,
+        row.kind === "work" ? row.groupedEntries.length : undefined,
+      ]}
+    >
+      <div key={`timeline-row-group:${row.id}`} data-timeline-row-id={row.id}>
+        <div
+          key={`timeline-row:${row.id}`}
+          className={cn(
+            "mx-auto w-full min-w-0",
+            row.kind !== "html-render" || htmlPreviewWidth === "chat"
+              ? "max-w-(--chat-column-width)"
+              : htmlPreviewWidth === "wide" && "max-w-6xl",
+          )}
+        >
+          {renderRowContent(row)}
+        </div>
+        {changedFilesMapByIndex.get(index)?.map((msgId) => (
+          <div
+            key={`changed-files-for:${msgId}`}
+            className="mx-auto w-full max-w-(--chat-column-width)"
+          >
+            {renderChangedFilesForMessage(msgId)}
+          </div>
+        ))}
+      </div>
+    </RenderErrorBoundary>
+  );
   return (
     <div
       ref={timelineRootRef}
@@ -1164,48 +1306,56 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           onCite={onCiteAssistantText}
         />
       ) : null}
-      {rows.map((row, index) => (
-        <RenderErrorBoundary
-          key={`timeline-row-boundary:${row.id}`}
-          fallback={
-            <div className="my-2 rounded-md border border-border/70 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-              Failed to render message.
-            </div>
-          }
-          resetKeys={[
-            row.id,
-            row.kind === "message" ? row.message.text : undefined,
-            row.kind === "work" ? row.groupedEntries.length : undefined,
-          ]}
+      {virtual ? (
+        <div
+          className="relative [overflow-anchor:none]"
+          role="list"
+          style={{ height: list.getTotalSize() }}
         >
-          <div key={`timeline-row-group:${row.id}`} data-timeline-row-id={row.id}>
+          {list.getVirtualItems().map((item) => (
             <div
-              key={`timeline-row:${row.id}`}
-              className={cn(
-                "mx-auto w-full min-w-0",
-                row.kind !== "html-render" || htmlPreviewWidth === "chat"
-                  ? "max-w-(--chat-column-width)"
-                  : htmlPreviewWidth === "wide" && "max-w-6xl",
-              )}
+              key={item.key}
+              ref={list.measureElement}
+              data-index={item.index}
+              role="listitem"
+              aria-posinset={item.index + 1}
+              aria-setsize={rows.length}
+              className="absolute left-0 top-0 w-full"
+              style={{ translate: `0 ${item.start - list.options.scrollMargin}px` }}
             >
-              {renderRowContent(row)}
+              {renderRow(rows[item.index]!, item.index)}
             </div>
-            {changedFilesMapByIndex.get(index)?.map((msgId) => (
-              <div
-                key={`changed-files-for:${msgId}`}
-                className="mx-auto w-full max-w-(--chat-column-width)"
-              >
-                {renderChangedFilesForMessage(msgId)}
-              </div>
-            ))}
-          </div>
-        </RenderErrorBoundary>
-      ))}
+          ))}
+        </div>
+      ) : (
+        rows.map(renderRow)
+      )}
     </div>
   );
 });
 
 type TimelineEntry = ReturnType<typeof deriveTimelineEntries>[number];
+
+interface AssistantTextProps {
+  source: StreamingAssistantText | undefined;
+  messageId: MessageId;
+  fallback: string;
+}
+
+function StreamingAssistantMarkdown({
+  source,
+  messageId,
+  fallback,
+  ...markdown
+}: AssistantTextProps & Omit<ComponentProps<typeof ChatMarkdown>, "text">) {
+  const text = useStreamingAssistantText(source, messageId, fallback);
+  return <ChatMarkdown {...markdown} text={text} />;
+}
+
+function StreamingAssistantCopyButton({ source, messageId, fallback }: AssistantTextProps) {
+  const text = useStreamingAssistantText(source, messageId, fallback);
+  return <MessageCopyButton text={text} variant="ghost" size="icon-xs" />;
+}
 type TimelineMessage = Extract<TimelineEntry, { kind: "message" }>["message"];
 type TimelineProposedPlan = Extract<TimelineEntry, { kind: "proposed-plan" }>["proposedPlan"];
 type TimelineWorkEntry = Extract<TimelineEntry, { kind: "work" }>["entry"];
@@ -1243,6 +1393,12 @@ type TimelineRow =
   | { kind: "tasks"; id: string; createdAt: string; tasks: TimelineTasks }
   | { kind: "agent-feedback"; id: string; createdAt: string; feedback: AgentFeedbackCardData }
   | { kind: "html-render"; id: string; createdAt: string; reference: HtmlRenderReference }
+  | {
+      kind: "dock-preset-proposal";
+      id: string;
+      createdAt: string;
+      proposal: DockPresetProposalResult["dockPresetProposal"];
+    }
   | { kind: "working"; id: string; createdAt: string | null };
 
 export function placeTaskRowsAtTurnEnds(rows: ReadonlyArray<TimelineRow>): TimelineRow[] {

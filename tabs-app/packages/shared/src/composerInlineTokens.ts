@@ -1,4 +1,5 @@
 import { markdownCodeContains, markdownCodeRanges } from "./markdownCodeRanges.ts";
+import { workspaceAgentMentionStart } from "./workspaceAgentAction.ts";
 
 export type ComposerInlineToken =
   | {
@@ -139,7 +140,10 @@ export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
-  const matches = collectMentionTokens(text);
+  const workspaceMentionStart = workspaceAgentMentionStart(text);
+  const matches = collectMentionTokens(text).filter(
+    (token) => token.start !== workspaceMentionStart,
+  );
 
   for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
     const fullMatch = match[0];
@@ -162,6 +166,7 @@ export function collectComposerInlineTokens(
   for (const token of options.preserveTrailingFrom ?? []) {
     if (
       token.end === text.length &&
+      token.start !== workspaceMentionStart &&
       text.slice(token.start, token.end) === token.source &&
       !matches.some(
         (match) =>

@@ -1,15 +1,17 @@
 import "../../../index.css";
 import { createRef } from "react";
 import { expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { ComposerLayout, type ComposerSlots } from "./ComposerLayout";
 import { WorkspaceModeSwitch } from "./WorkspaceModeSwitch";
 import type { ComposerDraftsModel, ComposerQueueModel } from "./composerSheets";
 
+const motion = vi.hoisted(() => ({ reducedMotion: true }));
+
 vi.mock("../../../panelAnimations", () => ({
-  usePanelAnimationSettings: () => ({ reducedMotion: true }),
+  usePanelAnimationSettings: () => motion,
   useSurfaceMotionSettings: () => ({
     active: false,
     reducedMotion: true,
@@ -65,10 +67,12 @@ function renderLayout(
     queue?: ComposerQueueModel;
     onSchedule?: () => void;
     onToggle?: () => void;
+    width?: number;
+    compact?: boolean;
   } = {},
 ) {
   return render(
-    <div style={{ paddingTop: 400, width: 760 }}>
+    <div style={{ paddingTop: 400, width: extra.width ?? 760 }}>
       <ComposerLayout
         slots={slots()}
         drafts={extra.drafts ?? drafts()}
@@ -76,6 +80,7 @@ function renderLayout(
         cardRef={createRef()}
         controlsRef={createRef()}
         isDragOver={false}
+        compact={extra.compact ?? false}
         interactionMode="default"
         onToggleInteractionMode={extra.onToggle ?? (() => {})}
         onAttach={() => {}}
@@ -151,6 +156,70 @@ it("explains why Send later is unavailable before anything is written", async ()
   }
 });
 
+it("keeps the toggle and Send in place when reversing the tray animation in a narrow composer", async () => {
+  await page.viewport(800, 780);
+  motion.reducedMotion = false;
+  const view = await renderLayout({ width: 470 });
+  try {
+    const toggle = page
+      .getByRole("button", { name: "More: attach, send later" })
+      .element() as HTMLButtonElement;
+    const send = page.getByRole("button", { name: "Send", exact: true }).element();
+    const tray = document.getElementById(toggle.getAttribute("aria-controls")!);
+    // Wait for the composer entrance so only the tray's movement is under test.
+    await expect
+      .poll(() => toggle.closest<HTMLElement>(".composer-tools")?.style.transform)
+      .toBe("");
+    const { x, y, width, height } = toggle.getBoundingClientRect();
+    const sendBox = send.getBoundingClientRect();
+
+    await userEvent.click(toggle);
+    const reveal = tray
+      ?.getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition && animation.transitionProperty === "clip-path",
+      );
+    expect(reveal).toBeDefined();
+    reveal!.pause();
+    reveal!.currentTime = 70;
+    expect(toggle.getBoundingClientRect()).toMatchObject({ x, y });
+    expect(send.getBoundingClientRect()).toMatchObject({ x: sendBox.x, y: sendBox.y });
+    expect(toggle.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(tray).toHaveAttribute("inert");
+    await expect.poll(() => tray && getComputedStyle(tray).opacity).toBe("0");
+    expect(toggle.getBoundingClientRect()).toMatchObject({ x, y });
+    expect(send.getBoundingClientRect()).toMatchObject({ x: sendBox.x, y: sendBox.y });
+
+    await userEvent.click(toggle);
+    await expect.poll(() => tray && getComputedStyle(tray).opacity).toBe("1");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    motion.reducedMotion = true;
+    await view.unmount();
+  }
+});
+
+it("tabs into the opened tools and returns focus to the toggle on Escape", async () => {
+  const view = await renderLayout();
+  try {
+    const toggle = page
+      .getByRole("button", { name: "More: attach, send later" })
+      .element() as HTMLButtonElement;
+    toggle.focus();
+    await userEvent.keyboard("{Enter}{Tab}");
+    await expect.element(page.getByRole("button", { name: "Attach files" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    await view.unmount();
+  }
+});
+
 it("opens saved drafts as a sheet and restores one", async () => {
   const onRestore = vi.fn();
   const view = await renderLayout({ drafts: drafts({ onRestore }) });
@@ -167,18 +236,32 @@ it("opens saved drafts as a sheet and restores one", async () => {
 
 it("shows a scheduled message as waiting, with when it sends", async () => {
   const inAnHour = new Date(Date.now() + 61 * 60_000).toISOString();
+  const message = "A long follow-up".repeat(30);
   const view = await renderLayout({
+    compact: true,
+    width: 280,
     queue: {
-      items: [{ id: "q1", text: "hi", scheduledFor: inAnHour, failed: false }],
+      items: [
+        { id: "q1", text: message, scheduledFor: inAnHour, failed: false },
+        { id: "q2", text: "Another follow-up", scheduledFor: null, failed: false },
+      ],
       onOpenAll: () => {},
     },
   });
   try {
     const strip = page.getByRole("button", { name: /Scheduled/ });
-    await expect.element(strip).toHaveTextContent("hi");
+    await expect.element(strip).toHaveTextContent(message);
     await expect.element(strip).toHaveTextContent(/in 1 hr/);
+    const trigger = strip.element() as HTMLElement;
+    expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth);
     await strip.click();
-    await expect.element(page.getByRole("dialog", { name: "Queued messages" })).toBeInTheDocument();
+    const queue = page.getByRole("dialog", { name: "Queued messages" });
+    await expect.element(queue).toBeInTheDocument();
+    await expect.element(strip).toHaveAttribute("aria-expanded", "true");
+    await expect.element(queue.getByRole("button", { name: "Close" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(strip).toHaveFocus();
+    await expect.element(queue).not.toBeInTheDocument();
   } finally {
     await view.unmount();
   }

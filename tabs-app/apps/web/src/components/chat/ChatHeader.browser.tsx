@@ -359,7 +359,10 @@ function LayoutFixture({ width }: { width: number }) {
           overflow: "hidden",
         }}
       >
-        <header style={{ position: "relative", padding: 12 }}>
+        <header
+          className="chat-workspace-header"
+          style={{ position: "relative", padding: 12, display: "flex" }}
+        >
           <ChatHeader
             workspaceActionsContainer={host}
             onWorkspaceActionsOpenChange={setOpen}
@@ -472,6 +475,12 @@ it("keeps separate actions inside the chat pane and restores the selected sectio
       expect(railRect.right).toBeLessThanOrEqual(rootRect.right + 1);
       expect(railRect.left).toBeGreaterThanOrEqual(rootRect.left);
       expect(rail.scrollWidth).toBeLessThanOrEqual(rail.clientWidth + 1);
+      if (width <= 760) {
+        const conversation = view.container.querySelector<HTMLElement>(".chat-workspace-body")!;
+        expect(railRect.width).toBe(300);
+        expect(railRect.right).toBeCloseTo(rootRect.right - 12);
+        expect(railRect.bottom).toBeLessThanOrEqual(conversation.getBoundingClientRect().top);
+      }
       if (width === 1200) {
         const chat = view.container.querySelector<HTMLElement>('[data-testid="chat-column"]')!;
         const before = chat.getBoundingClientRect();

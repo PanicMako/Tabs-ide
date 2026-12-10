@@ -3,6 +3,7 @@ import { openLink } from "../browserLinkTarget";
 import {
   Plus,
   PaperclipIcon,
+  ClipboardListIcon,
   RotateCcwIcon,
   SquareSplitHorizontal,
   SquareSplitVertical,
@@ -14,6 +15,7 @@ import {
   ProviderInstanceId,
   type ThreadId,
   type NativeApi,
+  type TerminalAttachStreamEvent,
   type TerminalSessionSnapshot,
 } from "@tabs/contracts";
 import { Terminal, type ITheme } from "@xterm/xterm";
@@ -230,11 +232,27 @@ export function shouldHandleTerminalSelectionMouseUp(
 
 /**
  * Lets a host rename the selection menu item and skip the review dialog (Dock adds the
- * selection straight to its clip tray). Omitted, the terminal behaves as it always has.
+ * selection straight to its clip tray). A shortcut uses an inline action so the terminal
+ * keeps focus after selecting text.
  */
 export interface TerminalSelectionActionOptions {
   label: string;
   skipReview?: boolean;
+  keyboardShortcut?: string;
+}
+
+function readTerminalSelection(
+  terminal: Terminal,
+  terminalId: string,
+  terminalLabel: string,
+): TerminalContextSelection | null {
+  const position = terminal.getSelectionPosition();
+  if (!position || !terminal.hasSelection()) return null;
+  const text = terminalSelectionReviewText(terminal.getSelection());
+  if (!text) return null;
+  const lineStart = position.start.y + 1;
+  const lineEnd = lineStart + text.split("\n").length - 1;
+  return { terminalId, terminalLabel, lineStart, lineEnd, text };
 }
 
 interface TerminalViewportProps {
@@ -253,6 +271,7 @@ interface TerminalViewportProps {
   selectionAction?: TerminalSelectionActionOptions | undefined;
   focusRequestId: number;
   autoFocus: boolean;
+  visible: boolean;
   resizeEpoch: number;
   drawerHeight: number;
 }
@@ -293,10 +312,13 @@ function ConnectedTerminalViewport({
   selectionAction,
   focusRequestId,
   autoFocus,
+  visible,
   resizeEpoch,
   drawerHeight,
 }: TerminalViewportProps & { api: NativeApi }) {
   const selectionActionOptionsRef = useRef(selectionAction);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   selectionActionOptionsRef.current = selectionAction;
   const launchCommandRef = useRef(launchCommand);
   launchCommandRef.current = launchCommand;
@@ -312,6 +334,7 @@ function ConnectedTerminalViewport({
   const selectionActionRequestIdRef = useRef(0);
   const selectionActionOpenRef = useRef(false);
   const selectionActionTimerRef = useRef<number | null>(null);
+  const [hasClipSelection, setHasClipSelection] = useState(false);
   const [selectionReview, setSelectionReview] = useState<TerminalSelectionReviewRequest | null>(
     null,
   );
@@ -329,6 +352,24 @@ function ConnectedTerminalViewport({
   }, [terminalLabel]);
 
   useEffect(() => {
+    if (visible) return;
+    terminalRef.current?.blur();
+    selectionActionRequestIdRef.current += 1;
+    setSelectionReview(null);
+  }, [visible]);
+
+  const clipSelection = useCallback(() => {
+    const terminal = terminalRef.current;
+    if (!visibleRef.current || !terminal) return false;
+    const selection = readTerminalSelection(terminal, terminalId, terminalLabelRef.current);
+    if (!selection) return false;
+    onAddTerminalContextRef.current(selection);
+    terminal.clearSelection();
+    terminal.focus();
+    return true;
+  }, [terminalId]);
+
+  useEffect(() => {
     const mount = containerRef.current;
     if (!mount) return;
 
@@ -336,6 +377,9 @@ function ConnectedTerminalViewport({
     let snapshotRevision = 0;
     let snapshotInstanceId: string | undefined;
     let displayedInstanceId: string | undefined;
+    let selectionShortcutPressed = false;
+    // The replacement renderer has no selection until xterm reports one.
+    setHasClipSelection(false);
 
     const fitAddon = new FitAddon();
     const terminal = new Terminal({
@@ -387,23 +431,11 @@ function ConnectedTerminalViewport({
     } | null => {
       const activeTerminal = terminalRef.current;
       const mountElement = containerRef.current;
-      if (
-        !displayedInstanceId ||
-        !activeTerminal ||
-        !mountElement ||
-        !activeTerminal.hasSelection()
-      ) {
+      if (!visibleRef.current || !displayedInstanceId || !activeTerminal || !mountElement) {
         return null;
       }
-      const selectionText = activeTerminal.getSelection();
-      const selectionPosition = activeTerminal.getSelectionPosition();
-      const normalizedText = terminalSelectionReviewText(selectionText);
-      if (!selectionPosition || normalizedText.length === 0) {
-        return null;
-      }
-      const lineStart = selectionPosition.start.y + 1;
-      const lineCount = normalizedText.split("\n").length;
-      const lineEnd = Math.max(lineStart, lineStart + lineCount - 1);
+      const selection = readTerminalSelection(activeTerminal, terminalId, terminalLabelRef.current);
+      if (!selection) return null;
       const bounds = mountElement.getBoundingClientRect();
       const selectionRect = getTerminalSelectionRect(mountElement);
       const position = resolveTerminalSelectionActionPosition({
@@ -417,11 +449,7 @@ function ConnectedTerminalViewport({
       return {
         position,
         selection: {
-          terminalId,
-          terminalLabel: terminalLabelRef.current,
-          lineStart,
-          lineEnd,
-          text: normalizedText,
+          ...selection,
           source: {
             environmentId: environmentId ?? null,
             threadId,
@@ -501,6 +529,28 @@ function ConnectedTerminalViewport({
     };
 
     terminal.attachCustomKeyEventHandler((event) => {
+      const shortcut = selectionActionOptionsRef.current?.keyboardShortcut;
+      if (shortcut && event.key.toLowerCase() === shortcut) {
+        if (event.type === "keyup") {
+          selectionShortcutPressed = false;
+        } else if (
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          !event.isComposing &&
+          event.keyCode !== 229
+        ) {
+          if (event.type === "keydown" && !event.repeat) {
+            selectionShortcutPressed = clipSelection();
+          }
+          if (selectionShortcutPressed) {
+            event.preventDefault();
+            event.stopPropagation();
+            return false;
+          }
+        }
+      }
       const navigationData = terminalNavigationShortcutData(event);
       if (navigationData !== null) {
         event.preventDefault();
@@ -587,10 +637,9 @@ function ConnectedTerminalViewport({
     });
 
     const selectionDisposable = terminal.onSelectionChange(() => {
-      if (terminalRef.current?.hasSelection()) {
-        return;
-      }
-      clearSelectionAction();
+      const hasSelection = terminal.hasSelection();
+      if (selectionActionOptionsRef.current?.keyboardShortcut) setHasClipSelection(hasSelection);
+      if (!hasSelection) clearSelectionAction();
     });
 
     const handleMouseUp = (event: MouseEvent) => {
@@ -599,7 +648,10 @@ function ConnectedTerminalViewport({
         event.button,
       );
       selectionGestureActiveRef.current = false;
-      if (!shouldHandle) {
+      if (!shouldHandle) return;
+      if (selectionActionOptionsRef.current?.keyboardShortcut) {
+        // xterm may omit its change event when the same range is selected again.
+        setHasClipSelection(terminal.hasSelection());
         return;
       }
       selectionPointerRef.current = { x: event.clientX, y: event.clientY };
@@ -641,6 +693,7 @@ function ConnectedTerminalViewport({
       attributeFilter: ["class", "style"],
     });
 
+    let stopOutput: (() => void) | undefined;
     const openTerminal = async () => {
       try {
         const activeTerminal = terminalRef.current;
@@ -660,11 +713,20 @@ function ConnectedTerminalViewport({
             : {}),
         });
         if (disposed) return;
-        if (snapshotRevision === revision) displaySnapshot(snapshot);
+        if (snapshotRevision !== revision) return;
+        // The scoped stream starts with the current snapshot and buffers events during attach.
+        // A separate render of the open response would replay output the stream already owns.
+        stopOutput = api.terminal.observe({ threadId, terminalId }, handleOutput, {
+          onError: (error) => {
+            if (disposed) return;
+            invalidateSelectionSource();
+            writeSystemMessage(terminal, error.message);
+          },
+        });
         if (
           snapshot.history.length === 0 &&
           launchCommandRef.current &&
-          snapshot.instanceId === snapshotInstanceId
+          snapshot.status === "running"
         ) {
           // A fresh shell: start the requested program in it. Leaving the
           // shell underneath means quitting the program drops to a prompt in
@@ -684,8 +746,8 @@ function ConnectedTerminalViewport({
       }
     };
 
-    const unsubscribe = api?.terminal.onEvent((event) => {
-      if (event.threadId !== threadId || event.terminalId !== terminalId) return;
+    const handleOutput = (event: TerminalAttachStreamEvent) => {
+      if (disposed) return;
       const activeTerminal = terminalRef.current;
       if (!activeTerminal) return;
 
@@ -698,7 +760,7 @@ function ConnectedTerminalViewport({
         return;
       }
 
-      if (event.type === "started" || event.type === "restarted") {
+      if (event.type === "snapshot" || event.type === "restarted") {
         hasHandledExitRef.current = false;
         displaySnapshot(event.snapshot);
         return;
@@ -739,13 +801,13 @@ function ConnectedTerminalViewport({
         }
         hasHandledExitRef.current = true;
         window.setTimeout(() => {
-          if (!hasHandledExitRef.current) {
+          if (disposed || !hasHandledExitRef.current) {
             return;
           }
           onSessionExitedRef.current();
         }, 0);
       }
-    });
+    };
 
     const fitTimer = window.setTimeout(() => {
       const activeTerminal = terminalRef.current;
@@ -771,7 +833,7 @@ function ConnectedTerminalViewport({
     return () => {
       disposed = true;
       window.clearTimeout(fitTimer);
-      unsubscribe();
+      stopOutput?.();
       inputDisposable.dispose();
       selectionDisposable.dispose();
       terminalLinksDisposable.dispose();
@@ -786,10 +848,19 @@ function ConnectedTerminalViewport({
       fitAddonRef.current = null;
       terminal.dispose();
     };
-  }, [api, cwd, environmentId, runtimeEnv, providerInstanceId, terminalId, threadId]);
+  }, [
+    api,
+    clipSelection,
+    cwd,
+    environmentId,
+    runtimeEnv,
+    providerInstanceId,
+    terminalId,
+    threadId,
+  ]);
 
   useEffect(() => {
-    if (!autoFocus) return;
+    if (!autoFocus || !visible) return;
     const terminal = terminalRef.current;
     if (!terminal) return;
     const frame = window.requestAnimationFrame(() => {
@@ -808,6 +879,7 @@ function ConnectedTerminalViewport({
     runtimeEnv,
     terminalId,
     threadId,
+    visible,
   ]);
 
   useEffect(() => {
@@ -857,7 +929,24 @@ function ConnectedTerminalViewport({
   }, [api, terminalId, threadId]);
   return (
     <>
-      <div ref={containerRef} className="relative h-full w-full overflow-hidden rounded-none" />
+      <div className="relative h-full w-full overflow-hidden rounded-none">
+        <div ref={containerRef} className="relative h-full w-full" />
+        {visible && hasClipSelection && selectionAction?.keyboardShortcut && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="absolute end-3 bottom-3 z-10"
+            aria-keyshortcuts={selectionAction.keyboardShortcut.toUpperCase()}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={clipSelection}
+          >
+            <ClipboardListIcon aria-hidden="true" className="size-3.5" />
+            {selectionAction.label}
+            <kbd aria-hidden="true">{selectionAction.keyboardShortcut.toUpperCase()}</kbd>
+          </Button>
+        )}
+      </div>
       {selectionReview && (
         <TerminalSelectionReview
           request={selectionReview}
@@ -881,7 +970,7 @@ export interface TerminalLaunchProfile {
   readonly command?: string | null | undefined;
 }
 
-interface ThreadTerminalDrawerProps {
+export interface ThreadTerminalDrawerProps {
   threadId: ThreadId;
   cwd: string;
   runtimeEnv?: Record<string, string>;
@@ -895,6 +984,7 @@ interface ThreadTerminalDrawerProps {
   variant?: "drawer" | "embedded";
   showControls?: boolean;
   autoFocus?: boolean;
+  visible?: boolean;
   terminalIds: string[];
   activeTerminalId: string;
   terminalGroups: ReadonlyArray<ThreadTerminalGroup>;
@@ -977,6 +1067,7 @@ export default function ThreadTerminalDrawer({
   variant = "drawer",
   showControls = true,
   autoFocus = true,
+  visible = true,
   terminalIds,
   activeTerminalId,
   terminalGroups,
@@ -1006,6 +1097,9 @@ export default function ThreadTerminalDrawer({
   const keybindings = useKeybindings();
   const { confirmTerminalClose } = useClientSettings();
   const [terminalToCloseId, setTerminalToCloseId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!visible) setTerminalToCloseId(null);
+  }, [visible]);
   const requestCloseTerminal = (id: string) => {
     if (confirmTerminalClose) setTerminalToCloseId(id);
     else onCloseTerminal(id);
@@ -1288,8 +1382,9 @@ export default function ThreadTerminalDrawer({
     [environmentId, resolvedActiveTerminalId, threadId],
   );
   useEffect(
-    () => registerTerminalQuickCommandTarget(quickCommandKey, quickCommandTarget),
-    [quickCommandKey, quickCommandTarget],
+    () =>
+      visible ? registerTerminalQuickCommandTarget(quickCommandKey, quickCommandTarget) : undefined,
+    [quickCommandKey, quickCommandTarget, visible],
   );
 
   const activeAttachment = attachmentFor
@@ -1356,7 +1451,7 @@ export default function ThreadTerminalDrawer({
         />
       ) : null}
 
-      {showControls && !hasTerminalSidebar && (
+      {visible && showControls && !hasTerminalSidebar && (
         <div className="pointer-events-none absolute right-2 top-2 z-20">
           <div className="pointer-events-auto inline-flex items-center rounded-control [&>*:first-child]:rounded-l-control [&>*:last-child]:rounded-r-control border border-border/80 bg-background/70">
             {activeAttachment && onAttachFile && (
@@ -1461,6 +1556,7 @@ export default function ThreadTerminalDrawer({
                         onAddTerminalContext={onAddTerminalContext}
                         selectionAction={selectionAction}
                         focusRequestId={focusRequestId}
+                        visible={visible}
                         autoFocus={autoFocus && terminalId === resolvedActiveTerminalId}
                         resizeEpoch={resizeEpoch}
                         drawerHeight={drawerHeight}
@@ -1496,6 +1592,7 @@ export default function ThreadTerminalDrawer({
                   onAddTerminalContext={onAddTerminalContext}
                   selectionAction={selectionAction}
                   focusRequestId={focusRequestId}
+                  visible={visible}
                   autoFocus={autoFocus}
                   resizeEpoch={resizeEpoch}
                   drawerHeight={drawerHeight}
@@ -1504,7 +1601,7 @@ export default function ThreadTerminalDrawer({
             )}
           </div>
 
-          {showControls && hasTerminalSidebar && (
+          {visible && showControls && hasTerminalSidebar && (
             <aside className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10">
               <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
                 <div className="inline-flex h-full items-stretch">

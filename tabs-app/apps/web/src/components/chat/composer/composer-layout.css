@@ -93,8 +93,7 @@ html .composer-question-option {
   border-color: var(--border);
 }
 
-.composer-question-option:focus-visible,
-.composer-question-reply:focus-within {
+.composer-question-option:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
@@ -113,15 +112,48 @@ html .composer-question-option kbd {
   font-variant-numeric: tabular-nums;
 }
 
+.composer-question-answer {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.composer-question-answer:empty {
+  display: none;
+}
+
+.composer-question-options + .composer-question-answer {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 12px;
+}
+
 .composer-question-reply {
   display: flex;
-  min-width: min(100%, 12rem);
-  flex: 1 1 15rem;
   align-items: flex-start;
   gap: 9px;
   border: 1px solid var(--border);
   border-radius: var(--radius-joined);
-  padding: 9px 10px;
+  padding: 8px 10px;
+}
+
+.composer-question-reply:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.composer-question-reply [data-composer-editable] {
+  min-block-size: 1lh;
+  max-block-size: 8rem;
+}
+
+.composer-question-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
 }
 
 .composer-waiting {
@@ -160,9 +192,11 @@ html .composer-question-option kbd {
 }
 .composer-tools {
   display: flex;
-  margin-left: auto;
-  flex-shrink: 0;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
 }
 .composer-joiner {
@@ -190,8 +224,11 @@ html .composer-question-option kbd {
 /* Speak or send: the mic and send joined. */
 .composer-send {
   display: inline-flex;
-  flex-shrink: 0;
+  max-inline-size: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-control);
@@ -205,20 +242,58 @@ html .composer-question-option kbd {
   display: none;
 }
 
-/* "+": its tools never shrink; the tray clips them while it opens and closes. */
-.composer-fold-tray {
-  width: 0;
-  overflow: hidden;
-}
-.composer-fold-tray-inner {
+/* Reserve the expanded footprint. The toggle and Send stay fixed through both directions. */
+.composer-folded-tools {
+  --composer-fold-duration: 140ms;
+  --composer-fold-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --composer-fold-offset: var(--composer-fold-width, 0px);
+  --composer-fold-clip: inset(-3px 0 -3px 100%);
   display: flex;
-  width: max-content;
+  align-items: center;
+}
+.composer-folded-tools:dir(rtl) {
+  --composer-fold-offset: calc(-1 * var(--composer-fold-width, 0px));
+  --composer-fold-clip: inset(-3px 100% -3px 0);
+}
+.composer-folded-tools[data-reduced-motion="true"] {
+  --composer-fold-duration: 0ms;
+}
+.composer-fold-leading,
+.composer-fold-tray {
+  display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  white-space: nowrap;
 }
-.composer-fold-tray-inner > * {
-  flex-shrink: 0;
+.composer-fold-leading {
+  margin-inline-end: 4px;
+  translate: var(--composer-fold-offset);
+  transition: translate var(--composer-fold-duration) var(--composer-fold-ease);
+}
+.composer-fold-trigger {
+  order: 1;
+}
+.composer-fold-icon {
+  rotate: 0deg;
+  transition: rotate var(--composer-fold-duration) var(--composer-fold-ease);
+}
+.composer-fold-tray {
+  white-space: nowrap;
+  clip-path: var(--composer-fold-clip);
+  opacity: 0;
+  transition:
+    clip-path var(--composer-fold-duration) var(--composer-fold-ease),
+    opacity var(--composer-fold-duration) var(--composer-fold-ease);
+}
+.composer-folded-tools[data-open="true"] .composer-fold-leading {
+  translate: 0;
+}
+.composer-folded-tools[data-open="true"] .composer-fold-icon {
+  rotate: 45deg;
+}
+.composer-folded-tools[data-open="true"] .composer-fold-tray {
+  clip-path: inset(-3px);
+  opacity: 1;
 }
 
 /* Where the agent works. */
@@ -496,6 +571,11 @@ html .composer-question-option kbd {
 .composer-upnext:hover {
   background-color: color-mix(in srgb, var(--accent) 50%, var(--card));
 }
+.composer-upnext-compact {
+  gap: 6px;
+  margin-inline: 4px;
+  padding-inline: 8px;
+}
 [data-agent-wallpaper="active"] .composer-upnext {
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
@@ -693,4 +773,8 @@ html .composer-question-option kbd {
 }
 .composer-card[data-compact="true"] .composer-workspace {
   padding-left: 8px;
+}
+.composer-schedule-icon[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

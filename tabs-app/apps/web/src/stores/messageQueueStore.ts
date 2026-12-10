@@ -456,12 +456,14 @@ if (typeof window !== "undefined") {
 }
 
 /** Helper to query queued messages for a specific thread */
+const EMPTY_QUEUED_MESSAGES: ReadonlyArray<QueuedMessage> = [];
+
 export function getThreadQueuedMessages(
   queueByThread: Readonly<Record<string, ReadonlyArray<QueuedMessage>>>,
   threadId: ThreadId | null | undefined,
 ): ReadonlyArray<QueuedMessage> {
-  if (!threadId) return [];
-  return queueByThread[threadId] ?? [];
+  if (!threadId) return EMPTY_QUEUED_MESSAGES;
+  return queueByThread[threadId] ?? EMPTY_QUEUED_MESSAGES;
 }
 
 const inFlightSyncIds = new Set<string>();

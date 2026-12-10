@@ -51,6 +51,7 @@ describe("inheritedConversationMessages", () => {
           id: "i3",
           type: "assistant_message",
           messageId: "m2",
+          runId: "source-run",
           text: "Here is the plan",
           phase: "final_answer",
           streaming: false,
@@ -60,6 +61,7 @@ describe("inheritedConversationMessages", () => {
             id: "i4",
             type: "assistant_message",
             messageId: "m3",
+            runId: "superseded-run",
             text: "The prototype is ready",
             streaming: false,
           }),
@@ -76,8 +78,10 @@ describe("inheritedConversationMessages", () => {
     ]);
     expect(messages[1]?.completedAt).toBe("2026-11-20T07:00:05.000Z");
     expect(messages[1]?.assistantPhase).toBe("final_answer");
+    expect(messages[1]?.forkSource).toEqual({ threadId: "parent", runId: "source-run" });
     expect(messages[0]?.inputIntent).toBe("steer");
     expect(messages[2]?.supersededReply).toBe(true);
+    expect(messages[2]?.forkSource).toBeUndefined();
   });
 
   it("leaves the fork's own messages to the projection's messages", () => {

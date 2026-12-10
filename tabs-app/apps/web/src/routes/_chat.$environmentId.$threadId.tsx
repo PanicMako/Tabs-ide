@@ -3,8 +3,23 @@ import { readModelStateAtom } from "../state/readModel";
 import { environmentApi } from "../connection/environmentApiRegistry";
 import { applyThreadProjectionToAtoms } from "../state/readModel";
 import { EnvironmentId, ThreadId } from "@tabs/contracts";
-import { createFileRoute, retainSearchParams, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  createFileRoute,
+  retainSearchParams,
+  useLocation,
+  useNavigate,
+} from "@tanstack/react-router";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import * as Schema from "effect/Schema";
 
 import ChatView from "../components/ChatView";
 import { isConversationPopout } from "../lib/utils";
@@ -19,44 +34,68 @@ import {
   parseDiffRouteSearch,
   stripDiffSearchParams,
 } from "../diffRouteSearch";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import { Sheet, SheetPopup } from "../components/ui/sheet";
 import { Sidebar, SidebarProvider, SidebarRail } from "~/components/ui/sidebar";
 import { cn } from "~/lib/utils";
+import { usePanelPresence, useSurfaceMotionSettings } from "~/panelAnimations";
 
 function DetachedConversation({
   environmentId,
   routeThreadId,
   diffOpen,
-  rightPanelOpen,
+  routedRightPanelOpen,
   onOpenDiff,
   onToggleRightPanel,
+  hideCompanionToggle,
 }: AgentsSplitWorkspaceProps) {
   return (
     <ChatView
       environmentId={environmentId}
       threadId={routeThreadId}
       diffOpen={diffOpen}
-      rightPanelOpen={rightPanelOpen}
+      routedRightPanelOpen={routedRightPanelOpen}
       onToggleDiff={onOpenDiff}
       onToggleRightPanel={onToggleRightPanel}
+      hideCompanionToggle={hideCompanionToggle}
     />
   );
 }
-const ConversationWorkspace = isConversationPopout ? DetachedConversation : AgentsSplitWorkspace;
+const ConversationWorkspace = memo(
+  isConversationPopout ? DetachedConversation : AgentsSplitWorkspace,
+);
 
-const DIFF_INLINE_LAYOUT_MEDIA_QUERY = "(max-width: 1180px)";
 const DIFF_INLINE_SIDEBAR_WIDTH_STORAGE_KEY = "chat_diff_sidebar_width";
 const DIFF_INLINE_DEFAULT_WIDTH = "clamp(28rem,48vw,44rem)";
 const DIFF_INLINE_SIDEBAR_MIN_WIDTH = 26 * 16;
-const COMPOSER_COMPACT_MIN_LEFT_CONTROLS_WIDTH_PX = 208;
+const MIN_DOCKED_CONVERSATION_WIDTH = 480;
+const sidebarWidthSchema = Schema.NullOr(Schema.Finite);
+const COMPANION_EXIT_MS = 90;
 
-const DiffPanelSheet = (props: {
-  children: ReactNode;
+function companionToggle(workspace: HTMLElement | null) {
+  const triggers = workspace?.querySelectorAll<HTMLButtonElement>(
+    'button[aria-label="Toggle companion side panel"]',
+  );
+  return triggers && Array.from(triggers).find((button) => button.getClientRects().length > 0);
+}
+
+export const DiffPanelSheet = (props: {
+  boundary: HTMLDivElement | null;
+  children: ReactNode | ((present: boolean) => ReactNode);
   diffOpen: boolean;
   onCloseDiff: () => void;
+  returnFocusTo?: () => HTMLElement | true;
+  scopeKey?: string | undefined;
 }) => {
   const maximized = useRightPanelStore((state) => state.maximized);
+  const { active: motion } = useSurfaceMotionSettings();
+  const exit = usePanelPresence(
+    props.diffOpen,
+    maximized,
+    motion,
+    props.scopeKey ?? null,
+    COMPANION_EXIT_MS,
+  );
   return (
     <Sheet
       open={props.diffOpen}
@@ -72,11 +111,20 @@ const DiffPanelSheet = (props: {
     >
       <SheetPopup
         side="right"
+        boundary={props.boundary}
+        aria-label="Agents side panel"
+        motion="css"
         showCloseButton={false}
         keepMounted
-        className={maximized ? "w-screen max-w-none p-0" : "w-[min(88vw,820px)] max-w-[820px] p-0"}
+        finalFocus={props.returnFocusTo}
+        style={{ transitionDuration: motion ? `${COMPANION_EXIT_MS}ms` : "0ms" }}
+        className={cn(
+          "p-0",
+          motion ? "data-ending-style:translate-x-3" : "transition-none",
+          exit.value ? "w-full max-w-none" : "w-[min(88%,820px)] max-w-[820px]",
+        )}
       >
-        {props.children}
+        {typeof props.children === "function" ? props.children(exit.present) : props.children}
       </SheetPopup>
     </Sheet>
   );
@@ -91,7 +139,7 @@ import {
   type PullRequestLinkTarget,
 } from "../lib/openPullRequestLink";
 
-const DiffPanelInlineSidebar = (props: {
+export const DiffPanelInlineSidebar = (props: {
   panelOpen: boolean;
   onClose: () => void;
   onOpen: () => void;
@@ -100,9 +148,21 @@ const DiffPanelInlineSidebar = (props: {
   environmentId?: EnvironmentId;
   linkedPullRequest: PullRequestLinkTarget | null;
   onClearLinkedPullRequest: () => void;
+  width?: number | null;
+  onResize?: (width: number) => void;
 }) => {
   const maximized = useRightPanelStore((state) => state.maximized);
   const { panelOpen, onClose, onOpen, renderPanelContent, threadId, environmentId } = props;
+  const { active: motion } = useSurfaceMotionSettings();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const exit = usePanelPresence(
+    panelOpen,
+    maximized,
+    motion,
+    `${environmentId}:${threadId}`,
+    COMPANION_EXIT_MS,
+    panelRef,
+  );
   const onOpenChange = useCallback(
     (open: boolean) => {
       if (open) {
@@ -130,51 +190,14 @@ const DiffPanelInlineSidebar = (props: {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [panelOpen, onClose]);
 
-  const shouldAcceptInlineSidebarWidth = useCallback(
-    ({ nextWidth, wrapper }: { nextWidth: number; wrapper: HTMLElement }) => {
-      const composerForm = document.querySelector<HTMLElement>("[data-chat-composer-form='true']");
-      if (!composerForm) return true;
-      const composerViewport = composerForm.parentElement;
-      if (!composerViewport) return true;
-      const previousSidebarWidth = wrapper.style.getPropertyValue("--sidebar-width");
-      wrapper.style.setProperty("--sidebar-width", `${nextWidth}px`);
-
-      const viewportStyle = window.getComputedStyle(composerViewport);
-      const viewportPaddingLeft = Number.parseFloat(viewportStyle.paddingLeft) || 0;
-      const viewportPaddingRight = Number.parseFloat(viewportStyle.paddingRight) || 0;
-      const viewportContentWidth = Math.max(
-        0,
-        composerViewport.clientWidth - viewportPaddingLeft - viewportPaddingRight,
-      );
-      const formRect = composerForm.getBoundingClientRect();
-      const composerFooter = composerForm.querySelector<HTMLElement>(
-        "[data-chat-composer-footer='true']",
-      );
-      const composerRightActions = composerForm.querySelector<HTMLElement>(
-        "[data-chat-composer-actions='right']",
-      );
-      const composerRightActionsWidth = composerRightActions?.getBoundingClientRect().width ?? 0;
-      const composerFooterGap = composerFooter
-        ? Number.parseFloat(window.getComputedStyle(composerFooter).columnGap) ||
-          Number.parseFloat(window.getComputedStyle(composerFooter).gap) ||
-          0
-        : 0;
-      const _minimumComposerWidth =
-        COMPOSER_COMPACT_MIN_LEFT_CONTROLS_WIDTH_PX + composerRightActionsWidth + composerFooterGap;
-      const availableLeftControlsWidth =
-        formRect.width - composerRightActionsWidth - composerFooterGap;
-      const willFit =
-        viewportContentWidth >= 280 &&
-        availableLeftControlsWidth >= COMPOSER_COMPACT_MIN_LEFT_CONTROLS_WIDTH_PX;
-
-      if (!willFit) {
-        wrapper.style.setProperty("--sidebar-width", previousSidebarWidth);
-        return false;
-      }
-
-      return true;
-    },
-    [],
+  const resizable = useMemo(
+    () => ({
+      minWidth: DIFF_INLINE_SIDEBAR_MIN_WIDTH,
+      ...(props.onResize ? { onResize: props.onResize } : {}),
+      shouldAcceptWidth: ({ nextWidth, wrapper }: { nextWidth: number; wrapper: HTMLElement }) =>
+        (wrapper.parentElement?.clientWidth ?? 0) - nextWidth >= MIN_DOCKED_CONVERSATION_WIDTH,
+    }),
+    [props.onResize],
   );
 
   return (
@@ -182,33 +205,35 @@ const DiffPanelInlineSidebar = (props: {
       defaultOpen={true}
       open={panelOpen}
       onOpenChange={onOpenChange}
-      className={
-        maximized
-          ? "companion-expanded relative min-h-0 min-w-0 flex-1 bg-transparent"
-          : "w-auto min-h-0 flex-none bg-transparent"
+      className={cn(
+        "agents-inline-companion min-h-0 min-w-0 bg-transparent",
+        exit.value
+          ? cn("companion-expanded flex-1", panelOpen ? "relative" : "absolute inset-0")
+          : "relative w-auto flex-none",
+      )}
+      data-companion-motion={motion ? "on" : "off"}
+      style={
+        {
+          "--sidebar-width": props.width == null ? DIFF_INLINE_DEFAULT_WIDTH : `${props.width}px`,
+          "--companion-exit-duration": `${COMPANION_EXIT_MS}ms`,
+        } as React.CSSProperties
       }
-      style={{ "--sidebar-width": DIFF_INLINE_DEFAULT_WIDTH } as React.CSSProperties}
     >
       <Sidebar
+        ref={panelRef}
         side="right"
         collapsible="offcanvas"
+        inert={!panelOpen}
         className={cn(
-          "border-l border-border bg-card text-foreground z-30 shadow-2xl",
-          !maximized && "rounded-l-2xl border-y border-border overflow-hidden",
+          "absolute h-full border-l border-border bg-card text-foreground z-30 shadow-2xl",
+          !exit.value && "rounded-l-2xl border-y border-border overflow-hidden",
         )}
-        resizable={
-          maximized
-            ? false
-            : {
-                minWidth: DIFF_INLINE_SIDEBAR_MIN_WIDTH,
-                shouldAcceptWidth: shouldAcceptInlineSidebarWidth,
-                storageKey: DIFF_INLINE_SIDEBAR_WIDTH_STORAGE_KEY,
-              }
-        }
+        resizable={!maximized && resizable}
       >
         {renderPanelContent ? (
           <RightPanelTabs
             visible={panelOpen}
+            present={exit.present}
             mode="sidebar"
             threadId={threadId}
             environmentId={environmentId}
@@ -232,7 +257,11 @@ function ChatThreadRouteView() {
   const environmentId = Route.useParams({
     select: (params) => EnvironmentId.makeUnsafe(params.environmentId),
   });
-  const search = Route.useSearch();
+  const routeDiffOpen = Route.useSearch({ select: (search) => search.diff === "1" });
+  const locationKey = useLocation({
+    select: (location) => location.state.__TSR_key ?? location.href,
+  });
+  const [dismissedDiffLocation, setDismissedDiffLocation] = useState<string | null>(null);
   const threadExists = useAtomValue(threadsAtom, (threads) =>
     threads.some((thread) => thread.id === threadId && thread.environmentId === environmentId),
   );
@@ -245,8 +274,35 @@ function ChatThreadRouteView() {
       ) || Object.hasOwn(state.draftThreadsByThreadId, threadId),
   );
   const routeThreadExists = threadExists || draftThreadExists;
-  const diffOpen = search.diff === "1";
+  const diffOpen = routeDiffOpen && locationKey !== dismissedDiffLocation;
   const maximized = useRightPanelStore((state) => state.maximized);
+  const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null);
+  const [shouldUseDiffSheet, setShouldUseDiffSheet] = useState(true);
+  const [savedPanelWidth, setSavedPanelWidth] = useLocalStorage(
+    DIFF_INLINE_SIDEBAR_WIDTH_STORAGE_KEY,
+    null,
+    sidebarWidthSchema,
+  );
+  const preferredPanelWidth =
+    savedPanelWidth === null ? null : Math.max(DIFF_INLINE_SIDEBAR_MIN_WIDTH, savedPanelWidth);
+  useLayoutEffect(() => {
+    if (!workspace) return;
+    const updateLayout = () => {
+      // The conversation workspace already excludes the docked thread list.
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const panelWidth =
+        preferredPanelWidth ?? Math.max(28 * rem, Math.min(window.innerWidth * 0.48, 44 * rem));
+      setShouldUseDiffSheet(workspace.clientWidth - panelWidth < MIN_DOCKED_CONVERSATION_WIDTH);
+    };
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(workspace);
+    window.addEventListener("resize", updateLayout);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateLayout);
+    };
+  }, [workspace, preferredPanelWidth]);
   const previousPanelScope = useRef<string | null>(null);
   useEffect(() => {
     const scope = JSON.stringify([environmentId, threadId]);
@@ -258,7 +314,6 @@ function ChatThreadRouteView() {
   }, [environmentId, threadId]);
   const rightPanelStoreIsOpen = useRightPanelStore((s) => s.isOpen);
   const isRightPanelOpen = diffOpen || rightPanelStoreIsOpen;
-  const shouldUseDiffSheet = useMediaQuery(DIFF_INLINE_LAYOUT_MEDIA_QUERY);
   // TanStack Router keeps active route components mounted across param-only navigations
   // unless remountDeps are configured, so this stays warm across thread switches.
   const [hasOpenedPanel, setHasOpenedPanel] = useState(isRightPanelOpen);
@@ -290,20 +345,30 @@ function ChatThreadRouteView() {
     });
   }, [companionScope, routeThreadExists]);
 
-  const closeDiff = useCallback(() => {
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId, threadId },
-      search: { diff: undefined },
-    });
-  }, [environmentId, navigate, threadId]);
-
   const closePanel = useCallback(() => {
-    if (diffOpen) {
-      closeDiff();
-    }
+    const focusedInPanel = document.activeElement?.closest(".agents-inline-companion");
+    if (diffOpen) setDismissedDiffLocation(locationKey);
     useRightPanelStore.getState().closePanel();
-  }, [closeDiff, diffOpen]);
+    if (workspace?.contains(focusedInPanel ?? null)) {
+      requestAnimationFrame(() => {
+        if (
+          document.activeElement !== document.body &&
+          !focusedInPanel?.contains(document.activeElement)
+        )
+          return;
+        companionToggle(workspace)?.focus({ preventScroll: true });
+      });
+    }
+    if (diffOpen) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId },
+        replace: true,
+        search: (previous) => ({ ...stripDiffSearchParams(previous), diff: undefined }),
+      });
+    }
+  }, [diffOpen, environmentId, locationKey, navigate, threadId, workspace]);
+  const returnSheetFocus = useCallback(() => companionToggle(workspace) ?? true, [workspace]);
 
   const openDiff = useCallback(() => {
     useRightPanelStore.getState().setActiveTab("diff");
@@ -319,12 +384,25 @@ function ChatThreadRouteView() {
   }, [environmentId, navigate, threadId]);
 
   const toggleRightPanel = useCallback(() => {
-    if (isRightPanelOpen) {
+    if (diffOpen || useRightPanelStore.getState().isOpen) {
       closePanel();
     } else {
+      const moveFocus =
+        !shouldUseDiffSheet &&
+        document.activeElement?.matches('button[aria-label="Toggle companion side panel"]');
       useRightPanelStore.getState().openPanel();
+      if (moveFocus) {
+        requestAnimationFrame(() => {
+          if (document.activeElement !== document.body) return;
+          workspace
+            ?.querySelector<HTMLElement>(
+              '.agents-inline-companion [data-state="expanded"] .cd-grouped-bar :is([aria-selected="true"], [aria-label="All surfaces"])',
+            )
+            ?.focus({ preventScroll: true });
+        });
+      }
     }
-  }, [closePanel, isRightPanelOpen]);
+  }, [closePanel, diffOpen, shouldUseDiffSheet, workspace]);
 
   useEffect(() => {
     if (isRightPanelOpen) {
@@ -395,21 +473,51 @@ function ChatThreadRouteView() {
 
   const shouldRenderPanelContent = isRightPanelOpen || hasOpenedPanel;
 
-  if (!shouldUseDiffSheet) {
-    return (
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-        <div className={maximized && isRightPanelOpen ? "hidden" : "flex min-h-0 min-w-0 flex-1"}>
-          <ConversationWorkspace
-            environmentId={environmentId}
-            routeThreadId={threadId}
-            diffOpen={diffOpen}
-            rightPanelOpen={isRightPanelOpen}
-            onOpenDiff={openDiff}
-            onCloseDiff={closePanel}
-            onToggleRightPanel={toggleRightPanel}
-            onDiffThreadChange={setDiffTargetThreadId}
-          />
-        </div>
+  return (
+    <div ref={setWorkspace} className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        className={
+          !shouldUseDiffSheet && maximized && isRightPanelOpen
+            ? "hidden"
+            : "flex min-h-0 min-w-0 flex-1"
+        }
+      >
+        <ConversationWorkspace
+          environmentId={environmentId}
+          routeThreadId={threadId}
+          diffOpen={diffOpen}
+          routedRightPanelOpen={diffOpen}
+          onOpenDiff={openDiff}
+          onCloseDiff={closePanel}
+          onToggleRightPanel={toggleRightPanel}
+          hideCompanionToggle={!shouldUseDiffSheet && isRightPanelOpen}
+          onDiffThreadChange={setDiffTargetThreadId}
+        />
+      </div>
+      {shouldUseDiffSheet ? (
+        <DiffPanelSheet
+          boundary={workspace?.closest<HTMLDivElement>("[data-agents-workspace]") ?? workspace}
+          scopeKey={companionScope}
+          diffOpen={isRightPanelOpen}
+          onCloseDiff={closePanel}
+          returnFocusTo={returnSheetFocus}
+        >
+          {(present) =>
+            shouldRenderPanelContent ? (
+              <RightPanelTabs
+                visible={isRightPanelOpen}
+                present={present}
+                mode="sheet"
+                threadId={activeDiffThreadId}
+                environmentId={environmentId}
+                linkedPullRequest={currentLinkedPullRequest}
+                onClearLinkedPullRequest={clearLinkedPullRequest}
+                onClose={closePanel}
+              />
+            ) : null
+          }
+        </DiffPanelSheet>
+      ) : (
         <DiffPanelInlineSidebar
           panelOpen={isRightPanelOpen}
           onClose={closePanel}
@@ -419,37 +527,11 @@ function ChatThreadRouteView() {
           environmentId={environmentId}
           linkedPullRequest={currentLinkedPullRequest}
           onClearLinkedPullRequest={clearLinkedPullRequest}
+          width={preferredPanelWidth}
+          onResize={setSavedPanelWidth}
         />
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <ConversationWorkspace
-        environmentId={environmentId}
-        routeThreadId={threadId}
-        diffOpen={diffOpen}
-        rightPanelOpen={isRightPanelOpen}
-        onOpenDiff={openDiff}
-        onCloseDiff={closePanel}
-        onToggleRightPanel={toggleRightPanel}
-        onDiffThreadChange={setDiffTargetThreadId}
-      />
-      <DiffPanelSheet diffOpen={isRightPanelOpen} onCloseDiff={closePanel}>
-        {shouldRenderPanelContent ? (
-          <RightPanelTabs
-            visible={isRightPanelOpen}
-            mode="sheet"
-            threadId={activeDiffThreadId}
-            environmentId={environmentId}
-            linkedPullRequest={currentLinkedPullRequest}
-            onClearLinkedPullRequest={clearLinkedPullRequest}
-            onClose={closePanel}
-          />
-        ) : null}
-      </DiffPanelSheet>
-    </>
+      )}
+    </div>
   );
 }
 

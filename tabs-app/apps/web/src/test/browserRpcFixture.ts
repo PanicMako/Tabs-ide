@@ -4,6 +4,7 @@ import {
   ServerConfig,
   EnvironmentId,
   type OrchestrationReadModel,
+  type OrchestrationV2AppThreadLineage,
   OrchestrationV2RuntimeRequestJson,
   OrchestrationV2TurnItemJson,
   type RunId,
@@ -75,13 +76,22 @@ export function withBrowserEnvironment(config: ServerConfig) {
   });
 }
 
-function threadShell(thread: OrchestrationReadModel["threads"][number] & { activeRunId?: RunId }) {
+function threadShell(
+  thread: OrchestrationReadModel["threads"][number] & {
+    activeRunId?: RunId;
+    lineage?: OrchestrationV2AppThreadLineage;
+  },
+) {
   return {
     ...thread,
     createdBy: "user",
     creationSource: "web",
     providerInstanceId: thread.modelSelection.instanceId,
-    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: thread.id },
+    lineage: thread.lineage ?? {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: thread.id,
+    },
     forkedFrom: null,
     activeProviderThreadId: null,
     latestRunId: thread.activeRunId ?? null,
@@ -108,6 +118,7 @@ function shellSnapshot(snapshot: OrchestrationReadModel) {
 }
 
 type FixturePendingRequests = {
+  activeProviderThreadId?: string;
   runtimeRequests: readonly (typeof OrchestrationV2RuntimeRequestJson.Encoded)[];
   turnItems: readonly (typeof OrchestrationV2TurnItemJson.Encoded)[];
 };
@@ -124,7 +135,7 @@ function projection({ snapshot, pendingRequests }: BrowserFixture, threadId: unk
   const userMessage = thread.messages.findLast((message) => message.role === "user");
   const pending = pendingRequests?.threadId === threadId ? pendingRequests?.records : undefined;
   return {
-    thread: shell,
+    thread: { ...shell, activeProviderThreadId: pending?.activeProviderThreadId ?? null },
     runs:
       shell.activeRunId && userMessage
         ? [
@@ -251,6 +262,23 @@ export function attachBrowserRpcFixture(
     );
   });
   return {
+    streamLatestMessage(threadId: string, source: BrowserFixture, sequence: number) {
+      const id = threadSubscriptions.get(threadId);
+      if (!id) throw new Error(`Thread stream is not subscribed: ${threadId}`);
+      const message = projection(source, threadId).messages.at(-1);
+      if (!message) throw new Error(`Thread has no message to stream: ${threadId}`);
+      chunk(id, {
+        kind: "event",
+        sequence,
+        event: {
+          id: `fixture-message-update-${sequence}`,
+          type: "message.updated",
+          threadId,
+          occurredAt: message.updatedAt,
+          payload: message,
+        },
+      });
+    },
     updateThread(threadId: string) {
       const id = threadSubscriptions.get(threadId);
       if (!id) throw new Error(`Thread stream is not subscribed: ${threadId}`);

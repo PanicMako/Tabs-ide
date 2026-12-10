@@ -133,14 +133,34 @@ export function useComposerDraft(
   threadId: ThreadId,
   environmentId?: EnvironmentId | null,
 ): ComposerThreadDraftState {
-  return useAtomValue(
-    composerDraftsAtom,
-    (state) =>
-      (environmentId
-        ? state.draftsByThreadId[scopedComposerThreadId(environmentId, threadId)]
-        : undefined) ??
-      state.draftsByThreadId[threadId] ??
-      emptyDraft,
+  return useComposerDraftSelection(threadId, environmentId, (draft) => draft);
+}
+
+function selectComposerDraft(
+  state: ComposerDraftsState,
+  threadId: ThreadId,
+  environmentId: EnvironmentId | null | undefined,
+) {
+  return (
+    (environmentId
+      ? state.draftsByThreadId[scopedComposerThreadId(environmentId, threadId)]
+      : undefined) ??
+    state.draftsByThreadId[threadId] ??
+    emptyDraft
+  );
+}
+
+export function readComposerDraft(threadId: ThreadId, environmentId?: EnvironmentId | null) {
+  return selectComposerDraft(appAtomRegistry.get(composerDraftsAtom), threadId, environmentId);
+}
+
+export function useComposerDraftSelection<T>(
+  threadId: ThreadId,
+  environmentId: EnvironmentId | null | undefined,
+  select: (draft: ComposerThreadDraftState) => T,
+): T {
+  return useAtomValue(composerDraftsAtom, (state) =>
+    select(selectComposerDraft(state, threadId, environmentId)),
   );
 }
 

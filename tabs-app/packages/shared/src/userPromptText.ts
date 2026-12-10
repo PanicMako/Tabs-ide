@@ -1,5 +1,6 @@
 import { splitClaudeUltrathinkPrefix } from "./model.ts";
 import { parseOvermindStartMessage } from "./overmind.ts";
+import { stripWorkspaceAgentGuidance } from "./workspaceAgentAction.ts";
 
 export interface ExtractedTerminalContexts {
   promptText: string;
@@ -52,6 +53,7 @@ export function extractTrailingTerminalContexts(prompt: string): ExtractedTermin
 }
 
 export function deriveDisplayedUserMessageState(prompt: string): DisplayedUserMessageState {
+  prompt = stripWorkspaceAgentGuidance(prompt);
   const extractedContexts = extractTrailingTerminalContexts(prompt);
   // The lead's Overmind instructions stay behind the scenes; people see their goal.
   const overmindGoal = parseOvermindStartMessage(extractedContexts.promptText);
@@ -66,6 +68,12 @@ export function deriveDisplayedUserMessageState(prompt: string): DisplayedUserMe
     previewTitle: extractedContexts.previewTitle,
     contexts: extractedContexts.contexts,
   };
+}
+
+/** A text preview for a user prompt without generated workspace guidance. */
+export function visibleUserPromptText(prompt: string): string {
+  const text = stripWorkspaceAgentGuidance(prompt);
+  return parseOvermindStartMessage(text) ?? text;
 }
 
 function parseTerminalContextEntries(block: string): ParsedTerminalContextEntry[] {

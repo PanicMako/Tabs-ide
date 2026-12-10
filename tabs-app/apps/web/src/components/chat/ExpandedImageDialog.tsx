@@ -20,9 +20,11 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
@@ -48,6 +50,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   onClose,
   disablePortal = false,
 }: ExpandedImageDialogProps) {
+  const { style: caption } = useWindowControlsInset(0);
   const [imageOffset, setImageOffset] = useState(0);
   const [zoom, setZoom] = useState(1.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -322,7 +325,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       >
         {/* Top Floating Control Bar */}
         <div
-          className="absolute top-4 inset-x-0 mx-auto z-20 flex w-fit items-center gap-1 rounded-xl border border-border/60 bg-background/85 p-1 shadow-xl backdrop-blur-md"
+          className="absolute inset-x-4 top-4 z-20 mx-auto flex w-fit max-w-[calc(100%-2rem)] flex-wrap items-center justify-center gap-1 rounded-xl border border-border/60 bg-background/85 p-1 shadow-xl backdrop-blur-md max-[640px]:top-[calc(1rem+var(--preview-caption-height))]"
+          style={{ "--preview-caption-height": `${caption.minHeight ?? 0}px` } as CSSProperties}
           role="toolbar"
           aria-label="Image actions"
           onClick={(e) => e.stopPropagation()}

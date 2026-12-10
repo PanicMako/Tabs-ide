@@ -28,6 +28,7 @@ import {
   DiffIcon,
   Maximize2Icon,
   Minimize2Icon,
+  ExternalLinkIcon,
   PanelRightIcon,
   PanelBottomIcon,
   XIcon,
@@ -139,10 +140,11 @@ interface ChatHeaderProps {
   gitCwd: string | null;
   environmentId?: string | undefined;
   diffOpen: boolean;
-  rightPanelOpen?: boolean | undefined;
+  routedRightPanelOpen?: boolean | undefined;
   onToggleTerminal: () => void;
   onToggleDiff: () => void;
   onToggleRightPanel?: (() => void) | undefined;
+  hideCompanionToggle?: boolean | undefined;
   rightPanelShortcutLabel?: string | null | undefined;
   isSplitActive?: boolean | undefined;
   isActivePane?: boolean | undefined;
@@ -870,10 +872,11 @@ export const ChatHeader = memo(function ChatHeader({
   gitCwd,
   environmentId,
   diffOpen,
-  rightPanelOpen,
+  routedRightPanelOpen,
   onToggleTerminal,
   onToggleDiff,
   onToggleRightPanel,
+  hideCompanionToggle,
   rightPanelShortcutLabel,
   isSplitActive = false,
   isActivePane = true,
@@ -918,10 +921,12 @@ export const ChatHeader = memo(function ChatHeader({
   const savedOpen = useWorkspaceActionsState(
     (state) => state.entries[workspaceKey]?.open ?? state.entries[legacyWorkspaceKey]?.open,
   );
+  const storeIsOpen = useRightPanelStore((s) => s.isOpen);
+  const effectiveRightPanelOpen = Boolean(routedRightPanelOpen || storeIsOpen);
   const workspaceOpen =
     !isT3 &&
     (savedOpen ??
-      (!rightPanelOpen &&
+      (!effectiveRightPanelOpen &&
         !isSplitActive &&
         typeof window !== "undefined" &&
         window.innerWidth >= 1440));
@@ -1052,9 +1057,7 @@ export const ChatHeader = memo(function ChatHeader({
     environmentId,
   );
   const checkoutPr = pullRequest.data?.pullRequest ?? vcs.status?.pr;
-  const storeIsOpen = useRightPanelStore((s) => s.isOpen);
   const storeToggle = useRightPanelStore((s) => s.toggleOpen);
-  const effectiveRightPanelOpen = rightPanelOpen ?? storeIsOpen;
   const handleToggleRightPanel = onToggleRightPanel ?? (() => storeToggle());
 
   const handleOpenGitDivergence = useCallback(() => {
@@ -1534,7 +1537,7 @@ export const ChatHeader = memo(function ChatHeader({
                   )
                 }
               >
-                <Maximize2Icon aria-hidden="true" className="size-4" />
+                <ExternalLinkIcon aria-hidden="true" className="size-4" />
               </button>
             )}
 
@@ -1616,12 +1619,12 @@ export const ChatHeader = memo(function ChatHeader({
             </Tooltip>
           )}
 
-          {!isT3 && (
+          {!isT3 && !hideCompanionToggle && (
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Toggle
-                    className="size-9 rounded-lg border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-colors shrink-0 p-0 shadow-2xs data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border cursor-pointer"
+                    className="size-9 rounded-lg border border-border/80 bg-background hover:bg-accent/40 hover:border-border text-foreground transition-none shrink-0 p-0 shadow-2xs active:bg-accent data-pressed:bg-accent data-pressed:text-accent-foreground data-pressed:border-border cursor-pointer"
                     pressed={effectiveRightPanelOpen}
                     onPressedChange={handleToggleRightPanel}
                     aria-label="Toggle companion side panel"

@@ -19,6 +19,7 @@ import {
   DeviceComparisonReport,
   DeviceComparisonRequestRef,
   DeviceComparisonResultRef,
+  DockPresetProposalResult,
   FigmaCanvasResultRef,
   PartnerCenterStatusRef,
   TerminalAgentInputRef,
@@ -59,6 +60,7 @@ const isDeviceComparisonRequest = Schema.is(DeviceComparisonRequestRef);
 const isDeviceComparisonReport = Schema.is(DeviceComparisonReport);
 const isDeviceAppRequest = Schema.is(DeviceAppRequestRef);
 const isDeviceDifference = Schema.is(DeviceComparisonResultRef);
+const isDockPresetProposalResult = Schema.is(DockPresetProposalResult);
 const isFigmaCanvasResult = Schema.is(FigmaCanvasResultRef);
 const isTerminalAgentInputRef = Schema.is(TerminalAgentInputRef);
 
@@ -71,7 +73,8 @@ type TabsMcpResultKind =
   | "browserWorkflow"
   | "figmaCanvas"
   | "partnerCenterStatus"
-  | "terminalAgentInput";
+  | "terminalAgentInput"
+  | "dockPresetProposal";
 
 function tabsMcpResultKind(item: DynamicToolItem): TabsMcpResultKind | undefined {
   const { toolName, toolSource, nativeItemRef, threadId } = item;
@@ -86,6 +89,7 @@ function tabsMcpResultKind(item: DynamicToolItem): TabsMcpResultKind | undefined
     if (tool === "preview_figma_frame") return "figmaCanvas";
     if (tool === "preview_partner_center_status") return "partnerCenterStatus";
     if (tool === "terminal_input") return "terminalAgentInput";
+    if (tool === "propose_dock_presets") return "dockPresetProposal";
     if (tool === "device_open") return "deviceApp";
     return DEVICE_COMPARISON_TOOLS.has(tool) ? "deviceComparison" : undefined;
   };
@@ -238,7 +242,8 @@ function projectDynamicToolOutput(item: DynamicToolItem, kind: TabsMcpResultKind
       kind !== "browserWorkflow" &&
       kind !== "figmaCanvas" &&
       kind !== "partnerCenterStatus" &&
-      kind !== "terminalAgentInput"
+      kind !== "terminalAgentInput" &&
+      kind !== "dockPresetProposal"
     )
       return output;
     return output?.isError ? { isError: true } : undefined;
@@ -397,6 +402,9 @@ function projectDynamicToolOutput(item: DynamicToolItem, kind: TabsMcpResultKind
     return isTerminalAgentInputRef(ref)
       ? { terminalAgentInput: { requestId: ref.requestId } }
       : undefined;
+  }
+  if (kind === "dockPresetProposal") {
+    return isDockPresetProposalResult(result) ? result : undefined;
   }
   const run = result?.run;
   const request =

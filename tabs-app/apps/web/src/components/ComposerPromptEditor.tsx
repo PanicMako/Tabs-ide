@@ -47,6 +47,7 @@ import {
   HISTORY_MERGE_TAG,
   KEY_BACKSPACE_COMMAND,
   PASTE_COMMAND,
+  SKIP_DOM_SELECTION_TAG,
   SKIP_SCROLL_INTO_VIEW_TAG,
   SKIP_SELECTION_FOCUS_TAG,
   $getRoot,
@@ -1606,6 +1607,8 @@ function ComposerPromptEditorInner({
         citationToOpen = $consumeComposerCitationCommentRequest(citationCommentRequestRef);
       },
       {
+        // A controlled draft update can arrive while the user is on another control.
+        ...(!isFocused ? { tag: SKIP_DOM_SELECTION_TAG } : {}),
         onUpdate: () => {
           if (citationToOpen) setOpenCitationComment(citationToOpen);
         },

@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useStaggerIn } from "../agents/companion/designs/motion";
-import { overmindVisibleMessageText } from "@tabs/shared/overmind";
+import { visibleUserPromptText } from "@tabs/shared/userPromptText";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -21,7 +21,7 @@ import { RowThumbs } from "./StashLayouts";
 import { MessageEditor } from "./MessageEditor";
 
 function textOf(item: UnifiedQueueItem) {
-  const visible = overmindVisibleMessageText(item.text);
+  const visible = visibleUserPromptText(item.text);
   const flat = visible.trim().replace(/\s+/g, " ");
   return { visible, snippet: flat || "Attached follow-up" };
 }

@@ -16,6 +16,7 @@ import {
   nextMatchIndex,
   paintFindHighlights,
 } from "~/lib/chatFind";
+import type { ThreadFindTarget } from "~/lib/threadFindNavigation";
 import ChatMarkdown from "./ChatMarkdown";
 import { UserMessageBody } from "./chat/MessagesTimeline";
 
@@ -92,20 +93,22 @@ function rebaseHistoryIndex(
   previous: HistorySearchState | null,
   query: string,
   result: OrchestrationV2SearchThreadResult,
+  target?: ThreadFindTarget,
 ) {
   const selected =
     previous?.status === "ready" && previous.query === query
       ? findHistoryMatch(previous)
       : undefined;
-  if (!selected) return 0;
   let index = 0;
   for (const match of result.matches) {
     const count = match.occurrenceCount ?? 1;
     if (
-      match.sourceThreadId === selected.match.sourceThreadId &&
-      match.sourceItemId === selected.match.sourceItemId
+      selected
+        ? match.sourceThreadId === selected.match.sourceThreadId &&
+          match.sourceItemId === selected.match.sourceItemId
+        : match.role !== "plan" && match.messageId === target?.messageId
     ) {
-      return index + Math.min(selected.occurrence, count - 1);
+      return index + Math.min(selected?.occurrence ?? 0, count - 1);
     }
     index += count;
   }
@@ -270,6 +273,7 @@ export function ChatFindBar({
   skills,
   onUseArtifactTemplate,
   workspaceRoot,
+  initialTarget,
 }: {
   root: RefObject<HTMLElement | null>;
   /** Changes each time the shortcut is pressed again, to put the cursor back in the box. */
@@ -282,9 +286,11 @@ export function ChatFindBar({
   skills?: readonly ServerProviderSkill[] | undefined;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   workspaceRoot?: string | undefined;
+  initialTarget?: (ThreadFindTarget & { threadId: HistoryMatch["sourceThreadId"] }) | undefined;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialTarget?.query ?? "");
+  const targetRef = useRef(initialTarget);
   const [localResults, setLocalResults] = useState<{ query: string; ranges: Range[] }>();
   const [index, setIndex] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -343,14 +349,37 @@ export function ChatFindBar({
     const update = (result: OrchestrationV2SearchThreadResult, counting: boolean) => {
       if (controller.signal.aborted) return;
       setHistoryState((previous) => {
-        if (counting && previous?.query === submittedQuery && previous.status === "ready")
+        const target = targetRef.current;
+        if (
+          counting &&
+          (target?.messageId || (previous?.query === submittedQuery && previous.status === "ready"))
+        )
           return previous;
+        const foundTarget = result.matches.some(
+          (match) => match.role !== "plan" && match.messageId === target?.messageId,
+        );
+        const selectionResult =
+          !foundTarget && target?.messageId && target.sourceItemId
+            ? {
+                ...result,
+                matches: [
+                  {
+                    sourceThreadId: target.threadId,
+                    sourceItemId: target.sourceItemId,
+                    messageId: target.messageId,
+                    role: target.role,
+                    snippet: target.snippet,
+                  },
+                  ...result.matches,
+                ],
+              }
+            : result;
         return {
           query: submittedQuery,
           status: "ready",
-          result,
+          result: selectionResult,
           counting,
-          index: rebaseHistoryIndex(previous, submittedQuery, result),
+          index: rebaseHistoryIndex(previous, submittedQuery, selectionResult, target),
         };
       });
     };
@@ -471,6 +500,7 @@ export function ChatFindBar({
           onChange={(event) => {
             const value = event.target.value;
             if (value.trim() !== submittedQuery) {
+              targetRef.current = undefined;
               setIndex(0);
               setHistoryState(null);
               setHistoricalContext(null);

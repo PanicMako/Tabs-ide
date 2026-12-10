@@ -14,6 +14,11 @@ import {
 } from "@tabs/shared/usageLimits";
 import type { UsageLimitsReport } from "@tabs/contracts";
 import { deriveDisplayedUserMessageState } from "@tabs/shared/userPromptText";
+import {
+  appendWorkspaceAgentGuidance,
+  WORKSPACE_AGENT_ACTIONS,
+  workspaceAgentAction,
+} from "@tabs/shared/workspaceAgentAction";
 import { CheckpointRewindDialog } from "./chat/CheckpointRewindDialog";
 import { IssueTaskContext } from "./chat/IssueTaskContext";
 import { readIssueIntakePrompt } from "./chat/issueIntake";
@@ -34,6 +39,7 @@ import { ComposerUsageReport } from "./chat/ComposerUsageReport";
 import { usePromptSuggestion } from "./chat/usePromptSuggestion";
 import { Kbd } from "./ui/kbd";
 import { visibleChatTimeline } from "./chat/visibleChatTimeline";
+import { withoutDisabledMcpSignIns } from "../state/turnItemActivities";
 import { WorkspaceAgents, type WorkspaceAgentContext } from "./chat/WorkspaceAgents";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { MotionEnter } from "./ui/motion-enter";
@@ -75,6 +81,7 @@ import {
   type MessageId,
   type ModelSelection,
   type ProjectScript,
+  type ProjectId,
   type ModelSlug,
   type ProviderKind,
   type ProviderDriverKind,
@@ -96,6 +103,7 @@ import {
   RuntimeMode,
   DEFAULT_MODEL,
   type ServerProviderModel,
+  ProviderInstanceId,
   type ServerProviderSlashCommand,
   type ProviderOptionSelection,
   type ServerProviderSkill,
@@ -134,6 +142,7 @@ import {
   isClaudeUltrathinkPrompt,
   normalizeModelSlug,
   getProviderOptionDescriptors,
+  splitClaudeUltrathinkPrefix,
 } from "@tabs/shared/model";
 import { resolveThreadCurrentPullRequest } from "@tabs/shared/threadPullRequests";
 import { currentPullRequestNumber } from "~/lib/pullRequestNumber";
@@ -163,6 +172,7 @@ import { useWorkspaceShellStore } from "../workspaceShellStore";
 import { stepEffort } from "~/lib/effortStep";
 import { ChatFindBar, type ChatFindHistory } from "./ChatFindBar";
 import { useAtomValue } from "@effect/atom-react";
+import { useShallow } from "zustand/react/shallow";
 import {
   useCallback,
   useEffect,
@@ -192,7 +202,6 @@ import { serverConfigQueryOptions, serverQueryKeys } from "~/lib/serverReactQuer
 import { isElectron } from "../env";
 import { parseDiffRouteSearch, stripDiffSearchParams } from "../diffRouteSearch";
 import {
-  clampCollapsedComposerCursor,
   type ComposerTrigger,
   collapseExpandedComposerCursor,
   detectComposerTrigger as detectBaseComposerTrigger,
@@ -207,7 +216,6 @@ import {
   derivePendingApprovals,
   derivePendingUserInputs,
   derivePhase,
-  deriveTimelineEntries,
   deriveActiveWorkStartedAt,
   deriveActivePlanState,
   deriveActiveTaskNodes,
@@ -215,6 +223,7 @@ import {
   deriveLatestTaskDescription,
   findSidebarProposedPlan,
   findLatestProposedPlan,
+  deriveTimelineEntries,
   deriveWorkLogEntries,
   hasActionableProposedPlan,
   hasToolActivityForTurn,
@@ -237,6 +246,7 @@ import {
   filesForQuestion,
   loadQuestionAttachments,
   reconcileQuestionAttachments,
+  replaceQuestionAttachment,
   retainRecoveredQuestionAttachments,
   trackQuestionScreenshotTarget,
   updateQuestionAttachments,
@@ -275,7 +285,9 @@ import {
   cancelComposerDictation,
   finishComposerDictationForSend,
   useComposerDictationSession,
+  type DictationCommitOptions,
 } from "../speech/composerDictationSession";
+import { resolveEffectiveReducedMotion } from "../panelAnimations";
 import { isCommandPaletteOpen } from "../commandPaletteContext";
 import type { Project } from "../types";
 import { workspaceShellActions } from "../state/workspaceShell";
@@ -283,7 +295,7 @@ import BranchToolbar from "./BranchToolbar";
 import { isEditableTarget } from "../lib/editContextMenu";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import PlanSidebar from "./PlanSidebar";
-import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
+import { RetainedThreadTerminalDrawer } from "./chat/RetainedThreadTerminalDrawer";
 import {
   ArchiveIcon,
   BookmarkIcon,
@@ -336,7 +348,7 @@ import { cn, randomUUID } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { toastManager } from "./ui/toast";
 import { useChatRunStop } from "./chat/useChatRunStop";
-import { parseSideChatCommand } from "@tabs/shared/composerTrigger";
+import { parseSideChatCommand, serializeComposerFileLink } from "@tabs/shared/composerTrigger";
 import { ownsFocusedShortcut } from "~/lib/sideChatPane";
 import { registerSideChatSettings, sideChatScope, startSideChat } from "./chat/useSideChat";
 import { isSettled } from "../state/threadLifecycle";
@@ -352,6 +364,7 @@ import {
 import { SidebarTrigger } from "./ui/sidebar";
 import { newCommandId, newMessageId, newThreadId } from "~/lib/utils";
 import {
+  connectedEnvironmentApi,
   environmentApi,
   environmentKind,
   isPrimaryEnvironment,
@@ -389,8 +402,9 @@ import {
   composerDraftActions,
   createScopedComposerDraftActions,
   composerDraftsAtom,
+  readComposerDraft,
   scopedComposerThreadId,
-  useComposerDraft,
+  useComposerDraftSelection,
   useDraftThread,
 } from "../state/composerDrafts";
 import {
@@ -420,10 +434,12 @@ import {
 } from "../lib/contextWindow";
 import { shouldUseCompactComposerFooter } from "./composerFooterLayout";
 import { terminalActions, useThreadTerminalState } from "../state/terminal";
-import { projectsAtom, threadsAtom } from "../state/threads";
-import { applyThreadProjectionToAtoms } from "~/state/readModel";
-import { applyOrchestrationV2ProjectionEvent } from "@tabs/client-runtime/state/orchestrationV2Projection";
-import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./ComposerPromptEditor";
+import { projectsAtom, threadsAtom, waitForThread } from "../state/threads";
+import { applyThreadProjectionToAtoms, readModelStateAtom } from "~/state/readModel";
+import { applyThreadProjection } from "~/state/readModelTransitions";
+import { subscribeThreadProjection } from "../connection/threadProjectionSubscriptions";
+import { type ComposerPromptEditorHandle } from "./ComposerPromptEditor";
+import { ThreadComposerEditor } from "./chat/ThreadComposerEditor";
 import { ComposerPromptLengthValidation } from "./chat/ComposerPromptLengthValidation";
 import { isRelayMessage, parseRelayCommand } from "@tabs/shared/relayCommand";
 import { outgoingRelayText, runRelayQuickIntent } from "~/relay/relayCommands";
@@ -447,6 +463,12 @@ import {
 } from "../lib/previewAnnotation";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import { MessagesTimeline } from "./chat/MessagesTimeline";
+import { useIncrementalTimelineEntries } from "./chat/useIncrementalTimelineEntries";
+import { CHAT_TIMELINE_ANCHOR_OFFSET } from "./chat/timelineScrollAnchoring";
+import {
+  createStreamingAssistantText,
+  streamingAssistantTextChange,
+} from "./chat/streamingAssistantText";
 import { browserWorkflowResultSupersedes } from "./chat/MessagesTimeline.logic";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { assistantCitationFromLocation } from "~/lib/assistantCitationNavigation";
@@ -478,6 +500,7 @@ import { UltrathinkComposerBanner } from "./chat/UltrathinkComposerBanner";
 import { ComposerPendingApprovalActions } from "./chat/ComposerPendingApprovalActions";
 import { ComposerPendingApprovalPanel } from "./chat/ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./chat/ComposerPendingUserInputPanel";
+import { QuestionAttachmentItem } from "./chat/QuestionAttachmentItem";
 import { ComposerPlanFollowUpBanner } from "./chat/ComposerPlanFollowUpBanner";
 import { TaskListPanel } from "./chat/TaskListPanel";
 import { getComposerProviderState } from "./chat/composerProviderRegistry";
@@ -545,6 +568,7 @@ import {
   LastInvokedScriptByProjectSchema,
   peekHeldThreadTimeline,
   peekRememberedThreadScrollTop,
+  peekTimelineReadingPosition,
   peekRememberedThreadTimeline,
   PullRequestDialogState,
   readFileAsDataUrl,
@@ -568,9 +592,49 @@ import {
 
 const noop = () => {};
 
-/** `@stu` that starts a machine name opens the machine picker, not the file menu. */
-const detectComposerTrigger = (text: string, cursor: number) =>
-  detectBaseComposerTrigger(text, cursor, { ignoreMention: claimsMachineMention });
+function atWorkspaceActionStart(text: string, start: number): boolean {
+  return splitClaudeUltrathinkPrefix(text.slice(0, start)).body.trim() === "";
+}
+
+function workspaceActionItems(prefix: "@" | "/", query: string) {
+  const search = query.trim().toLowerCase();
+  return WORKSPACE_AGENT_ACTIONS.flatMap(({ name, description }) => {
+    const alias = name === "devices" && search && "simulators".startsWith(search);
+    const label = `${prefix}${alias ? "simulators" : name}`;
+    if (prefix === "@" && !label.slice(1).startsWith(search)) return [];
+    return [
+      {
+        id: `workspace-action:${label}`,
+        type: "workspace-action",
+        name,
+        label,
+        description,
+      } satisfies ComposerCommandItem,
+    ];
+  });
+}
+
+function detectComposerTrigger(text: string, cursor: number) {
+  const trigger = detectBaseComposerTrigger(text, cursor);
+  if (trigger?.kind !== "path" || !trigger.query || !claimsMachineMention(trigger.query)) {
+    return trigger;
+  }
+  return atWorkspaceActionStart(text, trigger.rangeStart) &&
+    workspaceActionItems("@", trigger.query).length > 0
+    ? trigger
+    : null;
+}
+
+function workspaceActionPrompt(text: string, projectId: ProjectId | "", providerDriver?: string) {
+  const presetLabels =
+    projectId && workspaceAgentAction(text) === "dock"
+      ? (
+          useWorkspaceShellStore.getState().projectSettingsByProjectId[projectId]?.serverPresets ??
+          []
+        ).map((preset) => preset.label)
+      : undefined;
+  return appendWorkspaceAgentGuidance(text, presetLabels, providerDriver);
+}
 
 const ATTACHMENT_PREVIEW_HANDOFF_TTL_MS = 5000;
 const IMAGE_SIZE_LIMIT_LABEL = `${Math.round(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / (1024 * 1024))}MB`;
@@ -656,8 +720,9 @@ interface ChatViewProps {
   onActivatePane?: (() => void) | undefined;
   onToggleDiff?: (() => void) | undefined;
   diffOpen?: boolean | undefined;
-  rightPanelOpen?: boolean | undefined;
+  routedRightPanelOpen?: boolean | undefined;
   onToggleRightPanel?: (() => void) | undefined;
+  hideCompanionToggle?: boolean | undefined;
   isSplitActive?: boolean | undefined;
   isMaximized?: boolean | undefined;
   onToggleMaximize?: (() => void) | undefined;
@@ -674,8 +739,9 @@ export default function ChatView({
   onActivatePane,
   onToggleDiff: propOnToggleDiff,
   diffOpen: propDiffOpen,
-  rightPanelOpen: propRightPanelOpen,
+  routedRightPanelOpen,
   onToggleRightPanel: propOnToggleRightPanel,
+  hideCompanionToggle,
   isSplitActive = false,
   isMaximized = false,
   onToggleMaximize,
@@ -685,11 +751,11 @@ export default function ChatView({
   const isT3Worker = useEnvironmentKind(environmentId) === "t3";
   const overmindProviders = isT3Worker ? undefined : serverConfig?.providers;
   const [threadApi, setThreadApi] = useState<Awaited<ReturnType<typeof environmentApi>> | null>(
-    null,
+    () => (environmentId ? connectedEnvironmentApi(environmentId) : null),
   );
   useEffect(() => {
     let active = true;
-    setThreadApi(null);
+    setThreadApi(environmentId ? connectedEnvironmentApi(environmentId) : null);
     void environmentApi(environmentId)
       .then((api) => {
         if (active) {
@@ -749,9 +815,27 @@ export default function ChatView({
   });
   const { resolvedTheme } = useTheme();
   const queryClient = useQueryClient();
-  const composerDraft = useComposerDraft(threadId, environmentId);
-  const prompt = composerDraft.prompt;
-  const overmindComposerActive = !isT3Worker && isOvermindComposerPrompt(prompt);
+  // The editor owns the live text subscription. The conversation reacts to attachment/model
+  // changes and prompt-derived controls, which ordinarily stay stable across keystrokes.
+  const composerDraft = useComposerDraftSelection(
+    threadId,
+    environmentId,
+    useShallow(({ prompt, ...metadata }) => ({
+      ...metadata,
+      hasPrompt: prompt.length > 0,
+      hasTrimmedPrompt: prompt.trim().length > 0,
+      canSendPrompt: deriveComposerSendState({ prompt, imageCount: 0, terminalContexts: [] })
+        .hasSendableContent,
+      isOvermind: isOvermindComposerPrompt(prompt),
+      isUltrathink: isClaudeUltrathinkPrompt(prompt),
+      relayPrompt: isRelayMessage(prompt) ? prompt : "",
+      lengthWarning: getComposerPromptLengthValidationMessage(
+        prompt.includes("tabs-review://") ? projectInlineReviewComments(prompt) : prompt,
+      ),
+    })),
+  );
+  const prompt = readComposerDraft(threadId, environmentId).prompt;
+  const overmindComposerActive = !isT3Worker && composerDraft.isOvermind;
   const composerImages = composerDraft.images;
   const composerFiles = composerDraft.files;
   const composerTerminalContexts = composerDraft.terminalContexts;
@@ -925,9 +1009,13 @@ export default function ChatView({
   const [attachmentPreviewHandoffByMessageId, setAttachmentPreviewHandoffByMessageId] = useState<
     Record<string, string[]>
   >({});
-  const [composerCursor, setComposerCursor] = useState(() =>
-    collapseExpandedComposerCursor(prompt, prompt.length),
-  );
+  const composerCursorRef = useRef(collapseExpandedComposerCursor(prompt, prompt.length));
+  const [, setComposerCursorRevision] = useState(0);
+  const setComposerCursor = useCallback((cursor: number) => {
+    if (composerCursorRef.current === cursor) return;
+    composerCursorRef.current = cursor;
+    setComposerCursorRevision((revision) => revision + 1);
+  }, []);
   const [composerTrigger, setComposerTrigger] = useState<ComposerTrigger | null>(() =>
     detectComposerTrigger(prompt, prompt.length),
   );
@@ -955,7 +1043,10 @@ export default function ChatView({
   const composerCardRef = useRef<HTMLDivElement>(null);
   const composerFooterRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const attachmentPickerTarget = useRef<string | null>(null);
+  const attachmentPickerTarget = useRef<{
+    target: string;
+    replaceId: string | undefined;
+  } | null>(null);
   const questionResponsesInFlight = useRef(new Set<string>());
   const composerFormHeightRef = useRef(0);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -982,7 +1073,12 @@ export default function ChatView({
 
   const terminalState = useThreadTerminalState(threadId)!;
   const terminalInCompanion = useRightPanelStore(
-    (state) => state.isOpen && !state.choosingSurface && state.activeTab === "terminal",
+    (state) =>
+      terminalState.terminalOpen &&
+      propOnToggleRightPanel !== undefined &&
+      state.isOpen &&
+      !state.choosingSurface &&
+      state.activeTab === "terminal",
   );
   const storeSetTerminalOpen = terminalActions.setOpen;
   const storeSetTerminalHeight = terminalActions.setHeight;
@@ -1072,6 +1168,7 @@ export default function ChatView({
     const scopeForStash = composerScopeRef.current;
     const draftKey = environmentId ? scopedComposerThreadId(environmentId, threadId) : threadId;
     const draftForStash = useComposerDraftStore.getState().draftsByThreadId[draftKey];
+    const prompt = readComposerDraft(threadId, environmentId).prompt;
     const trimmed = prompt.trim();
     if (
       !trimmed &&
@@ -1210,7 +1307,6 @@ export default function ChatView({
     composerFiles,
     composerImages,
     environmentId,
-    prompt,
     promptStashEntries,
     pulseStashBadge,
     stashPrompt,
@@ -1232,7 +1328,11 @@ export default function ChatView({
         });
       }
 
-      if (prompt.trim() || composerImages.length > 0 || composerFiles.length > 0) {
+      if (
+        readComposerDraft(threadId, environmentId).prompt.trim() ||
+        composerImages.length > 0 ||
+        composerFiles.length > 0
+      ) {
         const stashed = await stashCurrentPrompt();
         if (!stashed) return;
       }
@@ -1272,7 +1372,6 @@ export default function ChatView({
       composerFiles.length,
       composerImages.length,
       environmentId,
-      prompt,
       promptStashEntries,
       setPrompt,
       stashCurrentPrompt,
@@ -1341,6 +1440,31 @@ export default function ChatView({
       });
 
       if (!hasSendableContent || ["/clear", "/compact"].includes(trimmed.toLowerCase())) return;
+      const providerForQueue = modelForQueue?.instanceId;
+      const queueProviderDriver = providerForQueue
+        ? (getProviderSnapshot(
+            queryClient.getQueryData(serverConfigQueryOptions(environmentId).queryKey)?.providers ??
+              EMPTY_PROVIDERS,
+            providerForQueue,
+          )?.driver ?? providerForQueue)
+        : undefined;
+      const queuedText = workspaceActionPrompt(
+        appendReviewCommentsToPrompt(
+          previewAnnotationsForQueue.reduce(
+            (text, annotation) => appendPreviewAnnotationPrompt(text, annotation),
+            appendTerminalContextsToPrompt(trimmed, sendableTerminalContexts),
+          ),
+          reviewCommentsForQueue,
+        ),
+        activeProjectId,
+        queueProviderDriver,
+      );
+      const validation = getComposerPromptLengthValidationMessage(queuedText);
+      if (validation) {
+        setSubmissionValidationMessage(validation);
+        return;
+      }
+      setSubmissionValidationMessage(null);
 
       let attachments, files;
       persistingDraftRef.current = true;
@@ -1391,13 +1515,7 @@ export default function ChatView({
         id: `queue-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         threadId,
         environmentId,
-        text: appendReviewCommentsToPrompt(
-          previewAnnotationsForQueue.reduce(
-            (text, annotation) => appendPreviewAnnotationPrompt(text, annotation),
-            appendTerminalContextsToPrompt(trimmed, sendableTerminalContexts),
-          ),
-          reviewCommentsForQueue,
-        ),
+        text: queuedText,
         terminalContextIds: sendableTerminalContexts.map((c) => c.id),
         createdAt: new Date().toISOString(),
         scheduledFor: scheduledFor ?? undefined,
@@ -1481,6 +1599,7 @@ export default function ChatView({
       });
     },
     [
+      activeProjectId,
       clearComposerDraftContent,
       composerFiles,
       composerImages,
@@ -1492,6 +1611,7 @@ export default function ChatView({
       environmentId,
       freshSessionKey,
       isT3Worker,
+      queryClient,
       rewindKey,
       setPrompt,
       threadId,
@@ -1644,6 +1764,11 @@ export default function ChatView({
     null,
   );
   const projectionKey = JSON.stringify([environmentId, activeThreadId]);
+  const streamingAssistantText = useMemo(createStreamingAssistantText, [projectionKey]);
+  const [cachedHistory, setCachedHistory] = useState<{
+    key: string;
+    entries: Readonly<ReturnType<typeof deriveTimelineEntries>>;
+  } | null>(null);
   const [loadedProjectionKey, setLoadedProjectionKey] = useState<string | null>(null);
   const [rewindTargets, setRewindTargets] = useState(() => checkpointRewindTargets(null));
   const [runtimeRequests, setRuntimeRequests] = useState<
@@ -1659,74 +1784,107 @@ export default function ChatView({
       setWorkspaceAgentContext(null);
       return;
     }
-    let disposed = false;
-    const unsubscribe = threadApi.orchestration.subscribeThread(
-      { threadId: activeThreadId, acceptBoundedSnapshot: true },
-      (item) => {
-        if (disposed) return;
-        if ("kind" in item && item.kind === "snapshot") {
-          projectionRef.current = item.projection;
-          setRewindTargets(checkpointRewindTargets(item.projection));
-          setProjectionContextWindow(deriveProjectionContextWindowSnapshot(item.projection));
-          setWorkspaceAgentContext({
-            thread: item.projection.thread,
-            runs: item.projection.runs,
-            subagents: item.projection.subagents,
-            contextTransfers: item.projection.contextTransfers,
-          });
-          setLoadedProjectionKey(projectionKey);
-          setRuntimeRequests(item.projection.runtimeRequests);
-          applyThreadProjectionToAtoms(item.projection, environmentId);
-        } else if ("kind" in item && item.kind === "event") {
-          const current = projectionRef.current;
-          if (current) {
-            const next = applyOrchestrationV2ProjectionEvent(current, item.event);
-            projectionRef.current = next;
-            if (next) {
-              if (
-                next.checkpoints !== current.checkpoints ||
-                next.checkpointScopes !== current.checkpointScopes ||
-                next.runs !== current.runs ||
-                next.providerTurns !== current.providerTurns ||
-                next.providerThreads !== current.providerThreads ||
-                next.providerSessions !== current.providerSessions ||
-                next.attempts !== current.attempts ||
-                next.thread !== current.thread
-              )
-                setRewindTargets(checkpointRewindTargets(next));
-              if (next.runtimeRequests !== current.runtimeRequests) {
-                setRuntimeRequests(next.runtimeRequests);
-              }
-              if (
-                next.providerTurns !== current.providerTurns ||
-                next.providerThreads !== current.providerThreads ||
-                next.thread !== current.thread
-              )
-                setProjectionContextWindow(deriveProjectionContextWindowSnapshot(next));
-              if (
-                next.subagents !== current.subagents ||
-                next.runs !== current.runs ||
-                next.thread !== current.thread ||
-                next.contextTransfers !== current.contextTransfers
-              )
-                setWorkspaceAgentContext({
-                  thread: next.thread,
-                  runs: next.runs,
-                  subagents: next.subagents,
-                  contextTransfers: next.contextTransfers,
-                });
-              applyThreadProjectionToAtoms(next, environmentId);
-            }
+    let pendingProjection: OrchestrationV2ThreadProjection | null = null;
+    let publishTimer: ReturnType<typeof setTimeout> | undefined;
+    const publish = (projection: OrchestrationV2ThreadProjection) => {
+      clearTimeout(publishTimer);
+      pendingProjection = null;
+      applyThreadProjectionToAtoms(projection, environmentId);
+      streamingAssistantText.finish(projection);
+    };
+    const unsubscribe = subscribeThreadProjection(
+      threadApi,
+      activeThreadId,
+      (next, previous) => {
+        projectionRef.current = next;
+        const streamingChange = streamingAssistantTextChange(previous, next);
+        if (streamingChange !== null) {
+          if (streamingChange !== "turn-item") {
+            streamingAssistantText.write(streamingChange.id, streamingChange.text);
           }
+          pendingProjection = next;
+          clearTimeout(publishTimer);
+          publishTimer = setTimeout(() => publish(next), 300);
+          return;
         }
+        if (
+          !previous ||
+          next.checkpoints !== previous.checkpoints ||
+          next.checkpointScopes !== previous.checkpointScopes ||
+          next.runs !== previous.runs ||
+          next.providerTurns !== previous.providerTurns ||
+          next.providerThreads !== previous.providerThreads ||
+          next.providerSessions !== previous.providerSessions ||
+          next.attempts !== previous.attempts ||
+          next.thread !== previous.thread
+        ) {
+          setRewindTargets(checkpointRewindTargets(next));
+        }
+        if (!previous || next.runtimeRequests !== previous.runtimeRequests) {
+          setRuntimeRequests(next.runtimeRequests);
+        }
+        if (
+          !previous ||
+          next.providerTurns !== previous.providerTurns ||
+          next.providerThreads !== previous.providerThreads ||
+          next.thread !== previous.thread
+        ) {
+          setProjectionContextWindow(deriveProjectionContextWindowSnapshot(next));
+        }
+        if (
+          !previous ||
+          next.subagents !== previous.subagents ||
+          next.runs !== previous.runs ||
+          next.thread !== previous.thread ||
+          next.contextTransfers !== previous.contextTransfers
+        ) {
+          setWorkspaceAgentContext({
+            thread: next.thread,
+            runs: next.runs,
+            subagents: next.subagents,
+            contextTransfers: next.contextTransfers,
+          });
+        }
+        if (!previous) {
+          setLoadedProjectionKey(projectionKey);
+          setCachedHistory(null);
+        }
+        publish(next);
+      },
+      false,
+      {
+        environmentId,
+        onCachedProjection: (projection) => {
+          const current = appAtomRegistry.get(readModelStateAtom);
+          const mapped = applyThreadProjection(current, projection, environmentId);
+          const thread = mapped.threads.find(
+            (candidate) =>
+              candidate.id === activeThreadId && candidate.environmentId === environmentId,
+          );
+          if (thread?.messages.length) {
+            // Keep cached history out of the live model and leave controls bound to the server.
+            setCachedHistory({
+              key: projectionKey,
+              entries: deriveTimelineEntries(thread.messages, [], [], []),
+            });
+          }
+        },
       },
     );
     return () => {
-      disposed = true;
       unsubscribe();
+      clearTimeout(publishTimer);
+      if (pendingProjection) publish(pendingProjection);
       projectionRef.current = null;
     };
-  }, [activeThreadId, environmentId, threadApi, isServerThread, projectionKey]);
+  }, [
+    activeThreadId,
+    environmentId,
+    threadApi,
+    isServerThread,
+    projectionKey,
+    streamingAssistantText,
+  ]);
   const activeLatestTurn = activeThread?.latestTurn ?? null;
   const loadedActiveProjection = loadedProjectionKey === projectionKey;
   const isRevertingCheckpoint =
@@ -1753,6 +1911,7 @@ export default function ChatView({
   const citationLocation = useLocation({
     select: (location) => ({
       href: location.href,
+      threadFindRequest: location.state.threadFindRequest,
       key:
         (location.state as unknown as Record<string, unknown> | undefined)
           ?.assistantCitationActivation ??
@@ -1761,6 +1920,15 @@ export default function ChatView({
   });
   const resolvedEnvironmentId =
     environmentId ?? activeThread?.environmentId ?? EnvironmentId.make("local");
+  const requestedFind = citationLocation.threadFindRequest;
+  const threadFindRequest =
+    requestedFind?.environmentId === resolvedEnvironmentId &&
+    requestedFind.threadId === activeThreadId
+      ? requestedFind
+      : undefined;
+  useEffect(() => {
+    if (threadFindRequest) setFindOpen(true);
+  }, [threadFindRequest]);
   const citationRequest = useMemo<AssistantCitationRequest | null>(() => {
     const citation = assistantCitationFromLocation(citationLocation.href);
     return citation &&
@@ -2079,7 +2247,28 @@ export default function ChatView({
     activeThread?.session ?? null,
     sendStartedAt,
   );
-  const threadActivities = activeThread?.activities ?? EMPTY_ACTIVITIES;
+  const rawThreadActivities = activeThread?.activities ?? EMPTY_ACTIVITIES;
+  const providerInstanceConfig =
+    environmentSettings?.providerInstances[ProviderInstanceId.make(selectedProvider)];
+  const codexInstanceConfig =
+    providerInstanceConfig?.driver === "codex" ? providerInstanceConfig.config : undefined;
+  const codexLaunchArgs =
+    providerInstanceConfig === undefined && selectedProvider === "codex"
+      ? environmentSettings?.providers.codex.launchArgs
+      : codexInstanceConfig &&
+          typeof codexInstanceConfig === "object" &&
+          "launchArgs" in codexInstanceConfig &&
+          typeof codexInstanceConfig.launchArgs === "string"
+        ? codexInstanceConfig.launchArgs
+        : undefined;
+  const activeNoticeProviderThreadId = loadedActiveProjection
+    ? (workspaceAgentContext?.thread.activeProviderThreadId ?? null)
+    : null;
+  const threadActivities = useMemo(
+    () =>
+      withoutDisabledMcpSignIns(rawThreadActivities, codexLaunchArgs, activeNoticeProviderThreadId),
+    [rawThreadActivities, codexLaunchArgs, activeNoticeProviderThreadId],
+  );
   const workLogEntries = useMemo(
     () => deriveWorkLogEntries(threadActivities, undefined),
     [threadActivities],
@@ -2437,7 +2626,7 @@ export default function ChatView({
     isComposerApprovalState ||
     pendingUserInputs.length > 0 ||
     (showPlanFollowUpPrompt && activeProposedPlan !== null);
-  const composerFooterHasWideActions = showPlanFollowUpPrompt;
+  const composerFooterHasWideActions = showPlanFollowUpPrompt || phase === "running";
   const lastSyncedPendingInputRef = useRef<{
     requestId: string | null;
     questionId: string | null;
@@ -2800,16 +2989,12 @@ export default function ChatView({
     [activeEnvironmentId, activeProject?.id, activeThreadId, activeThreadKey],
   );
 
-  const timelineEntries = useMemo(
-    () =>
-      deriveTimelineEntries(
-        timelineMessages,
-        activeThread?.proposedPlans ?? [],
-        workLogEntries,
-        taskGroups,
-      ),
-    [activeThread?.proposedPlans, taskGroups, timelineMessages, workLogEntries],
-  );
+  const timelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
+    messages: timelineMessages,
+    plans: activeThread?.proposedPlans,
+    work: workLogEntries,
+    tasks: taskGroups,
+  });
 
   const threadDetailLoading =
     loadedProjectionKey !== projectionKey &&
@@ -2819,18 +3004,22 @@ export default function ChatView({
     timelineEntries.length === 0 &&
     Boolean(activeThreadId);
 
+  const cachedEntries =
+    threadDetailLoading && cachedHistory?.key === projectionKey ? cachedHistory.entries : null;
   const displayedTimeline = resolveThreadSwitchTimeline({
     loading: threadDetailLoading,
     activeThreadKey,
     nextEntries: timelineEntries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof timelineEntries>(activeThreadKey),
+    rememberedForActive:
+      cachedEntries ?? peekRememberedThreadTimeline<typeof timelineEntries>(activeThreadKey),
   });
   const displayedTimelineKey = displayedTimeline.displayThreadKey ?? activeThreadKey;
-  const paintOnlyDisplayedTimeline = isPaintOnlyThreadTimeline(
+  const holdingPreviousThread = isPaintOnlyThreadTimeline(
     displayedTimeline.displayThreadKey,
     activeThreadKey,
   );
-  const heldPaintContext = paintOnlyDisplayedTimeline
+  const paintOnlyDisplayedTimeline = holdingPreviousThread || cachedEntries !== null;
+  const heldPaintContext = holdingPreviousThread
     ? peekHeldThreadTimeline<typeof timelineEntries>()
     : null;
   const zenResponseRunning = phase === "running" || phase === "connecting";
@@ -3242,15 +3431,7 @@ export default function ChatView({
           };
         }
       });
-  }, [
-    activeProviderStatus,
-    gitCwd,
-    prompt,
-    queryClient,
-    serverConfigQuery.data,
-    threadApi,
-    environmentId,
-  ]);
+  }, [activeProviderStatus, gitCwd, queryClient, serverConfigQuery.data, threadApi, environmentId]);
   const workspaceEntriesQuery = useQuery(
     projectSearchEntriesQueryOptions({
       environmentId: activeProject?.environmentId,
@@ -3270,7 +3451,9 @@ export default function ChatView({
   const referenceEnvironmentId = environmentId ?? activeProject?.environmentId;
   const composerMenuItems = useMemo<ComposerCommandItem[]>(() => {
     if (!composerTrigger) return [];
+    const atActionStart = !isT3Worker && atWorkspaceActionStart(prompt, composerTrigger.rangeStart);
     if (composerTrigger.kind === "path") {
+      const actionItems = atActionStart ? workspaceActionItems("@", composerTrigger.query) : [];
       const relayItems: ComposerCommandItem[] = "relay".startsWith(
         composerTrigger.query.trim().toLowerCase(),
       )
@@ -3331,7 +3514,13 @@ export default function ChatView({
         }),
       );
       if (!referenceEnvironmentId) {
-        return [...relayItems, ...files.slice(0, 5), ...modelMentions, ...files.slice(5)];
+        return [
+          ...actionItems,
+          ...relayItems,
+          ...files.slice(0, 5),
+          ...modelMentions,
+          ...files.slice(5),
+        ];
       }
       const query = composerTrigger.query.trim().toLowerCase();
       const conversations = threads
@@ -3363,6 +3552,7 @@ export default function ChatView({
           }),
         );
       return [
+        ...actionItems,
         ...relayItems,
         ...files.slice(0, 5),
         ...conversations,
@@ -3487,10 +3677,13 @@ export default function ChatView({
         description: skill.shortDescription ?? skill.description ?? "Run provider skill",
       }));
       return searchSlashCommandItems(
-        slashCommandItemsForPromptPosition(
-          [...slashCommandItems, ...providerCommands, ...skillItems],
-          composerTrigger.rangeStart === 0,
-        ),
+        [
+          ...(atActionStart ? workspaceActionItems("/", composerTrigger.query) : []),
+          ...slashCommandItemsForPromptPosition(
+            [...slashCommandItems, ...providerCommands, ...skillItems],
+            composerTrigger.rangeStart === 0,
+          ),
+        ],
         composerTrigger.query,
       );
     }
@@ -3532,6 +3725,7 @@ export default function ChatView({
     isT3Worker,
     mentionableModelOptions,
     offersUsageLimits,
+    prompt,
     referenceEnvironmentId,
     settings.showSkillsInSlashMenu,
     searchableModelOptions,
@@ -3675,8 +3869,8 @@ export default function ChatView({
       }
       const snapshot = composerEditorRef.current?.readSnapshot() ?? {
         value: promptRef.current,
-        cursor: composerCursor,
-        expandedCursor: expandCollapsedComposerCursor(promptRef.current, composerCursor),
+        cursor: composerCursorRef.current,
+        expandedCursor: expandCollapsedComposerCursor(promptRef.current, composerCursorRef.current),
         terminalContextIds: composerTerminalContexts.map((context) => context.id),
       };
       const insertion = insertInlineTerminalContextPlaceholder(
@@ -3708,27 +3902,63 @@ export default function ChatView({
         composerEditorRef.current?.focusAt(nextCollapsedCursor);
       });
     },
-    [activeThread, composerCursor, composerTerminalContexts, insertComposerDraftTerminalContext],
+    [activeThread, composerTerminalContexts, insertComposerDraftTerminalContext, setComposerCursor],
   );
   const readDictationDraft = useCallback(() => {
     const snapshot = composerEditorRef.current?.readSnapshot();
     const text = snapshot?.value ?? promptRef.current;
     const cursor =
-      snapshot?.expandedCursor ?? expandCollapsedComposerCursor(promptRef.current, composerCursor);
+      snapshot?.expandedCursor ??
+      expandCollapsedComposerCursor(promptRef.current, composerCursorRef.current);
     const selection = composerEditorRef.current?.readSelectionRange();
     return { text, selection: selection ?? { start: cursor, end: cursor } };
-  }, [composerCursor]);
+  }, []);
+  const finishDictatedEdit = useCallback(
+    (text: string, cursor: number, pendingOwner: string | null) => {
+      const editor = composerEditorRef.current;
+      if (!editor) return;
+      window.requestAnimationFrame(() => {
+        if (
+          composerEditorRef.current !== editor ||
+          pendingDictationScope.current !== pendingOwner ||
+          editor.readSnapshot().value !== text
+        ) {
+          return;
+        }
+        editor.focusAt(cursor);
+        if (
+          resolveEffectiveReducedMotion(
+            settings.reducedMotion,
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          )
+        ) {
+          return;
+        }
+        const field = composerFormRef.current?.querySelector("[data-composer-editable]");
+        field?.animate(
+          [
+            { opacity: 0.58, translate: "0 3px" },
+            { opacity: 1, translate: "0 0" },
+          ],
+          {
+            id: "composer-dictation-arrival",
+            duration: 180,
+            easing: "cubic-bezier(0.2, 0.75, 0.25, 1)",
+          },
+        );
+      });
+    },
+    [settings.reducedMotion],
+  );
   const commitDictationDraft = useCallback(
-    (text: string, selection: { readonly start: number; readonly end: number }) => {
+    (text: string, selection: { readonly end: number }, options: DictationCommitOptions) => {
       const nextCollapsedCursor = collapseExpandedComposerCursor(text, selection.end);
       promptRef.current = text;
       setPrompt(text);
       setComposerCursor(nextCollapsedCursor);
-      window.requestAnimationFrame(() => {
-        composerEditorRef.current?.focusAt(nextCollapsedCursor);
-      });
+      if (!options.sendRequested) finishDictatedEdit(text, nextCollapsedCursor, null);
     },
-    [setPrompt],
+    [finishDictatedEdit, setPrompt],
   );
   const persistentDictationDraft = useMemo(() => {
     if (compact || !environmentId) return undefined;
@@ -4186,7 +4416,31 @@ export default function ChatView({
     setShowScrollToBottom(!shouldAutoScrollRef.current);
     lastKnownScrollTopRef.current = currentScrollTop;
     if (activeThreadKey && !paintOnlyDisplayedTimeline) {
-      rememberThreadScrollTop(activeThreadKey, currentScrollTop);
+      const viewport = scrollContainer.getBoundingClientRect();
+      const firstVisible = isNearBottom
+        ? undefined
+        : Array.from(scrollContainer.querySelectorAll<HTMLElement>("[data-timeline-row-id]")).find(
+            (row) => {
+              const bounds = row.getBoundingClientRect();
+              return (
+                bounds.bottom > viewport.top + CHAT_TIMELINE_ANCHOR_OFFSET &&
+                bounds.top < viewport.bottom
+              );
+            },
+          );
+      const rowId = firstVisible?.dataset.timelineRowId;
+      // A scroll event can arrive before the virtual window catches up to that viewport.
+      if (!isNearBottom && !rowId) return;
+      rememberThreadScrollTop(
+        activeThreadKey,
+        currentScrollTop,
+        rowId && firstVisible
+          ? {
+              rowId,
+              offsetWithinRow: viewport.top - firstVisible.getBoundingClientRect().top,
+            }
+          : undefined,
+      );
     }
   }, [activeThreadKey, cancelPendingStickToBottom, paintOnlyDisplayedTimeline]);
 
@@ -4197,7 +4451,9 @@ export default function ChatView({
     if (savedScrollTop !== null) {
       scrollContainer.scrollTop = savedScrollTop;
       lastKnownScrollTopRef.current = scrollContainer.scrollTop;
-      const isNearBottom = isScrollContainerNearBottom(scrollContainer);
+      const isNearBottom =
+        !peekTimelineReadingPosition(displayedTimelineKey) &&
+        isScrollContainerNearBottom(scrollContainer);
       shouldAutoScrollRef.current = isNearBottom;
       setShowScrollToBottom(!isNearBottom);
     }
@@ -4206,12 +4462,15 @@ export default function ChatView({
     const scrollContainer = messagesScrollRef.current;
     if (!scrollContainer || scrollContainer.clientHeight === 0) return;
     // A cached timeline can be replaced by shorter content without a scroll event.
-    if (scrollContainer.scrollHeight <= scrollContainer.clientHeight) {
+    if (
+      !peekTimelineReadingPosition(displayedTimelineKey) &&
+      scrollContainer.scrollHeight <= scrollContainer.clientHeight
+    ) {
       shouldAutoScrollRef.current = true;
       pendingUserScrollUpIntentRef.current = false;
       setShowScrollToBottom(false);
     }
-  }, [displayedTimeline.entries, messagesScrollElement]);
+  }, [displayedTimeline.entries, displayedTimelineKey, messagesScrollElement]);
   const onMessagesWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
       const scrollContainer = messagesScrollRef.current;
@@ -4280,6 +4539,11 @@ export default function ChatView({
   }, [cancelPendingInteractionAnchorAdjustment, cancelPendingStickToBottom]);
   useLayoutEffect(() => {
     if (!activeThread?.id) return;
+    if (peekTimelineReadingPosition(activeThreadKey)) {
+      shouldAutoScrollRef.current = false;
+      cancelPendingStickToBottom();
+      return;
+    }
     shouldAutoScrollRef.current = true;
     scheduleStickToBottom();
     const timeout = window.setTimeout(() => {
@@ -4291,7 +4555,7 @@ export default function ChatView({
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [activeThread?.id, scheduleStickToBottom]);
+  }, [activeThread?.id, activeThreadKey, cancelPendingStickToBottom, scheduleStickToBottom]);
   useLayoutEffect(() => {
     const composerForm = composerFormRef.current;
     if (!composerForm) return;
@@ -4429,11 +4693,6 @@ export default function ChatView({
       window.clearTimeout(timer);
     };
   }, [activeThread?.id, activeThread?.messages, handoffAttachmentPreviews, optimisticUserMessages]);
-
-  useEffect(() => {
-    promptRef.current = prompt;
-    setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
-  }, [prompt]);
 
   useEffect(() => {
     setOptimisticUserMessages((existing) => {
@@ -5084,7 +5343,15 @@ export default function ChatView({
     agentCliEnabled,
   ]);
 
-  const addComposerImages = (files: File[]) => {
+  const openComposerAttachmentPicker = (replaceId?: string) => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    attachmentPickerTarget.current = { target: currentAttachmentTarget, replaceId };
+    input.multiple = replaceId === undefined;
+    input.click();
+  };
+
+  const addComposerImages = (files: File[], replaceId?: string) => {
     if (!activeThreadId || files.length === 0) return;
 
     if (pendingUserInputs.length > 0) {
@@ -5093,14 +5360,19 @@ export default function ChatView({
         return;
       }
       const requestId = activePendingUserInput.requestId;
+      if (questionResponsesInFlight.current.has(JSON.stringify([projectionKey, requestId]))) return;
       const existing =
         useQuestionAttachmentDrafts.getState()[projectionKey]?.requests[requestId] ??
         emptyQuestionAttachmentDraft;
-      const next = addQuestionAttachments(existing, activePendingQuestion.id, files);
+      const next =
+        replaceId === undefined
+          ? addQuestionAttachments(existing, activePendingQuestion.id, files)
+          : replaceQuestionAttachment(existing, activePendingQuestion.id, replaceId, files[0]!);
       updateQuestionAttachments(projectionKey, requestId, () => next.draft);
       setThreadError(activeThreadId, next.error);
       return;
     }
+    if (replaceId !== undefined) return;
 
     const nextImages: ComposerImageAttachment[] = [];
     const nextFiles: ComposerFileAttachment[] = [];
@@ -5609,8 +5881,13 @@ export default function ChatView({
     }
     const promptBeforeRouting = queued?.text ?? dictatedDraft?.prompt ?? promptRef.current;
     // A message that ends in `@machine` or `@auto` is routed there and sent without that word.
+    const actionWithoutArguments =
+      workspaceAgentAction(promptBeforeRouting) !== null &&
+      /^[@/]\S+$/.test(splitClaudeUltrathinkPrefix(promptBeforeRouting).body.trim());
     const mentionRoute =
-      queued || dictatedDraft || isT3Worker ? null : resolveMentionAtSend(promptBeforeRouting);
+      queued || dictatedDraft || isT3Worker || actionWithoutArguments
+        ? null
+        : resolveMentionAtSend(promptBeforeRouting);
     if (mentionRoute) {
       promptRef.current = mentionRoute.text;
       setPrompt(mentionRoute.text);
@@ -5642,6 +5919,13 @@ export default function ChatView({
       }
       const text = promptForSend.trim();
       if (!text) return false;
+      if (workspaceAgentAction(text)) {
+        setThreadError(
+          threadId,
+          "Dock, Browser, and Devices actions are available on Tabs machines.",
+        );
+        return false;
+      }
       const validationMessage = getComposerPromptLengthValidationMessage(text);
       if (validationMessage) {
         setSubmissionValidationMessage(validationMessage);
@@ -5716,6 +6000,7 @@ export default function ChatView({
       contextCount: composerPreviewAnnotations.length + composerReviewComments.length,
       terminalContexts: composerTerminalContexts,
     });
+    const actionProviderDriver = activeProviderStatus?.driver ?? selectedProvider;
     if (
       !queued &&
       isUsageLimitsCommand(trimmed) &&
@@ -5750,7 +6035,12 @@ export default function ChatView({
         draftText: trimmed,
         planMarkdown: activeProposedPlan.planMarkdown,
       });
-      const validationMessage = getComposerPromptLengthValidationMessage(followUp.text);
+      const followUpText = workspaceActionPrompt(
+        followUp.text,
+        activeProjectId,
+        actionProviderDriver,
+      );
+      const validationMessage = getComposerPromptLengthValidationMessage(followUpText);
       if (validationMessage) {
         setSubmissionValidationMessage(validationMessage);
         return;
@@ -5762,7 +6052,7 @@ export default function ChatView({
       setComposerCursor(0);
       setComposerTrigger(null);
       await onSubmitPlanFollowUp({
-        text: followUp.text,
+        text: followUpText,
         interactionMode: followUp.interactionMode,
       });
       return;
@@ -5887,8 +6177,11 @@ export default function ChatView({
       models: selectedProviderModels,
       effort: selectedPromptEffort,
       text:
-        appendReviewCommentsToPrompt(providerInputWithContexts, composerReviewComments) ||
-        IMAGE_ONLY_BOOTSTRAP_PROMPT,
+        workspaceActionPrompt(
+          appendReviewCommentsToPrompt(providerInputWithContexts, composerReviewComments),
+          activeProjectId,
+          actionProviderDriver,
+        ) || IMAGE_ONLY_BOOTSTRAP_PROMPT,
     });
     const validationMessage = getComposerPromptLengthValidationMessage(providerInputForValidation);
     if (validationMessage) {
@@ -5997,7 +6290,9 @@ export default function ChatView({
       model: selectedModel,
       models: selectedProviderModels,
       effort: selectedPromptEffort,
-      text: messageTextForSend || IMAGE_ONLY_BOOTSTRAP_PROMPT,
+      text:
+        workspaceActionPrompt(messageTextForSend, activeProjectId, actionProviderDriver) ||
+        IMAGE_ONLY_BOOTSTRAP_PROMPT,
     });
     const turnAttachmentsPromise = Promise.all([
       ...composerImagesSnapshot.map(async (image) => ({
@@ -6600,7 +6895,11 @@ export default function ChatView({
     });
   }, [pendingDictationOwner]);
 
-  const commitPendingAnswerDictation = (text: string, selection: { readonly end: number }) => {
+  const commitPendingAnswerDictation = (
+    text: string,
+    selection: { readonly end: number },
+    options: DictationCommitOptions,
+  ) => {
     if (
       !activePendingQuestion ||
       !pendingDictationOwner ||
@@ -6615,11 +6914,7 @@ export default function ChatView({
       selection.end,
       false,
     );
-    window.requestAnimationFrame(() => {
-      if (pendingDictationScope.current === pendingDictationOwner) {
-        composerEditorRef.current?.focusAt(cursor);
-      }
-    });
+    if (!options.sendRequested) finishDictatedEdit(text, cursor, pendingDictationOwner);
   };
 
   const onPreviousActivePendingUserInputQuestion = useCallback(() => {
@@ -7267,11 +7562,11 @@ export default function ChatView({
     }
     return {
       value: promptRef.current,
-      cursor: composerCursor,
-      expandedCursor: expandCollapsedComposerCursor(promptRef.current, composerCursor),
+      cursor: composerCursorRef.current,
+      expandedCursor: expandCollapsedComposerCursor(promptRef.current, composerCursorRef.current),
       terminalContextIds: composerTerminalContexts.map((context) => context.id),
     };
-  }, [composerCursor, composerTerminalContexts]);
+  }, [composerTerminalContexts]);
 
   const insertWorkspaceContext = useCallback(
     (text: string) => {
@@ -7422,6 +7717,26 @@ export default function ChatView({
       });
       const { snapshot, trigger } = resolveActiveComposerTrigger();
       if (!trigger || (trigger.kind === "pull-request" && item.type !== "pull-request")) return;
+      if (item.type === "workspace-action") {
+        if (
+          (trigger.kind !== "path" && trigger.kind !== "slash-command") ||
+          !atWorkspaceActionStart(snapshot.value, trigger.rangeStart)
+        )
+          return;
+        const replacement = `${item.label} `;
+        const rangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        if (
+          applyPromptReplacement(trigger.rangeStart, rangeEnd, replacement, {
+            expectedText: snapshot.value.slice(trigger.rangeStart, rangeEnd),
+          })
+        )
+          setComposerHighlightedItemId(null);
+        return;
+      }
       if (item.type === "pull-request") {
         if (trigger.kind !== "pull-request" || trigger.query !== item.query) return;
         const next = snapshot.value[trigger.rangeEnd] ?? "";
@@ -7442,7 +7757,13 @@ export default function ChatView({
         return;
       }
       if (item.type === "path" || item.type === "relay") {
-        const replacement = item.type === "relay" ? "@relay " : `@${item.path} `;
+        const mention = item.type === "relay" ? "@relay" : `@${item.path}`;
+        const replacement =
+          item.type === "path" &&
+          atWorkspaceActionStart(snapshot.value, trigger.rangeStart) &&
+          workspaceAgentAction(mention)
+            ? `${serializeComposerFileLink(item.path)} `
+            : `${mention} `;
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,
@@ -7661,6 +7982,7 @@ export default function ChatView({
         return;
       }
       promptRef.current = nextPrompt;
+      composerCursorRef.current = nextCursor;
       setPrompt(nextPrompt);
       if (!terminalContextIdListsEqual(composerTerminalContexts, terminalContextIds)) {
         setComposerDraftTerminalContexts(
@@ -7668,9 +7990,16 @@ export default function ChatView({
           syncTerminalContextsByIds(composerTerminalContexts, terminalContextIds),
         );
       }
-      setComposerCursor(nextCursor);
-      setComposerTrigger(
-        cursorAdjacentToMention ? null : detectComposerTrigger(nextPrompt, expandedCursor),
+      const trigger = cursorAdjacentToMention
+        ? null
+        : detectComposerTrigger(nextPrompt, expandedCursor);
+      setComposerTrigger((previous) =>
+        previous?.kind === trigger?.kind &&
+        previous?.query === trigger?.query &&
+        previous?.rangeStart === trigger?.rangeStart &&
+        previous?.rangeEnd === trigger?.rangeEnd
+          ? previous
+          : trigger,
       );
     },
     [
@@ -7695,7 +8024,7 @@ export default function ChatView({
     runs: loadedProjectionKey === projectionKey ? workspaceAgentContext?.runs : undefined,
   });
   const offeredPromptSuggestion =
-    prompt.length === 0 &&
+    !composerDraft.hasPrompt &&
     phase !== "running" &&
     !isConnecting &&
     !isSendBusy &&
@@ -7872,6 +8201,70 @@ export default function ChatView({
     },
     [compact, environmentId, navigate, threadId],
   );
+  const canForkFromResponse =
+    loadedActiveProjection &&
+    !isT3Worker &&
+    !isRevertingCheckpoint &&
+    (!compact || onRequestThread !== undefined) &&
+    workspaceAgentContext !== null &&
+    !isProviderNativeSubagentThread(workspaceAgentContext.thread);
+  const [pendingResponseFork, setPendingResponseFork] = useState<{
+    scope: string;
+    messageId: MessageId;
+  } | null>(null);
+  const responseForkRequest = useRef<typeof pendingResponseFork>(null);
+  useLayoutEffect(() => {
+    setPendingResponseFork(null);
+    return () => {
+      responseForkRequest.current = null;
+    };
+  }, [projectionKey]);
+  const onForkFromResponse = useCallback(
+    async (source: NonNullable<ChatMessage["forkSource"]>, messageId: MessageId) => {
+      if (!canForkFromResponse || !threadApi || responseForkRequest.current) return;
+      const request = { scope: projectionKey, messageId };
+      responseForkRequest.current = request;
+      setPendingResponseFork(request);
+      const targetThreadId = newThreadId();
+      try {
+        await threadApi.orchestration.dispatchCommand({
+          type: "thread.fork",
+          commandId: newCommandId(),
+          sourceThreadId: source.threadId,
+          targetThreadId,
+          sourcePoint: { type: "run", runId: source.runId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        if (responseForkRequest.current !== request) return;
+        const ready = await waitForThread(activeEnvironmentId, targetThreadId);
+        if (responseForkRequest.current !== request) return;
+        if (!ready) {
+          toastManager.add({
+            type: "warning",
+            title: "The fork was created",
+            description: "Open it from the sidebar when it appears.",
+          });
+          return;
+        }
+        await routeToThread(targetThreadId);
+      } catch (error) {
+        if (responseForkRequest.current === request) {
+          toastManager.add({
+            type: "error",
+            title: "Could not open the fork",
+            description: error instanceof Error ? error.message : String(error),
+          });
+        }
+      } finally {
+        if (responseForkRequest.current === request) {
+          responseForkRequest.current = null;
+          setPendingResponseFork(null);
+        }
+      }
+    },
+    [activeEnvironmentId, canForkFromResponse, projectionKey, routeToThread, threadApi],
+  );
   const onRevertUserMessage = (messageId: MessageId) => {
     const projection = projectionRef.current;
     const target = rewindTargets.get(messageId);
@@ -7932,8 +8325,7 @@ export default function ChatView({
         activeThread?.latestTurn == null,
     });
   const composerPromptLengthValidationMessage =
-    submissionValidationMessage ??
-    getComposerPromptLengthValidationMessage(projectInlineReviewComments(prompt));
+    submissionValidationMessage ?? composerDraft.lengthWarning;
   const composerBannerSlot = overmindComposerActive ? (
     <OvermindComposerChip
       providers={overmindProviders}
@@ -8064,43 +8456,31 @@ export default function ChatView({
         activePendingUserInput &&
         activePendingQuestion &&
         activeQuestionAttachments.length > 0 && (
-          <ul className="mb-2.5 flex flex-wrap gap-2" aria-label="Attachments for this question">
+          <ul className="flex min-w-0 flex-wrap gap-2" aria-label="Attachments for this question">
             {activeQuestionAttachments.map((attachment) => (
-              <li
+              <QuestionAttachmentItem
                 key={attachment.id}
-                data-shape="control"
-                className="flex max-w-64 items-center gap-2 border border-border/80 bg-background px-2.5 py-2 text-xs"
-              >
-                <FileTextIcon
-                  className="size-4 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0 flex-1 truncate" title={attachment.name}>
-                  {attachment.name}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={activePendingIsResponding}
-                  aria-label={`Remove ${attachment.name}`}
-                  onClick={() =>
-                    updateQuestionAttachments(
-                      projectionKey,
-                      activePendingUserInput.requestId,
-                      (draft) => ({
-                        ...draft,
-                        [activePendingQuestion.id]: filesForQuestion(
-                          draft,
-                          activePendingQuestion.id,
-                        ).filter((file) => file.id !== attachment.id),
-                      }),
+                attachment={attachment}
+                isResponding={activePendingIsResponding}
+                onReplace={() => openComposerAttachmentPicker(attachment.id)}
+                onRemove={() => {
+                  const requestId = activePendingUserInput.requestId;
+                  if (
+                    questionResponsesInFlight.current.has(
+                      JSON.stringify([projectionKey, requestId]),
                     )
+                  ) {
+                    return;
                   }
-                >
-                  <XIcon aria-hidden="true" />
-                </Button>
-              </li>
+                  updateQuestionAttachments(projectionKey, requestId, (draft) => ({
+                    ...draft,
+                    [activePendingQuestion.id]: filesForQuestion(
+                      draft,
+                      activePendingQuestion.id,
+                    ).filter((file) => file.id !== attachment.id),
+                  }));
+                }}
+              />
             ))}
           </ul>
         )}
@@ -8238,14 +8618,15 @@ export default function ChatView({
           ? "A suggested prompt is available. Press Tab to use it or Escape to dismiss it."
           : ""}
       </span>
-      <ComposerPromptEditor
+      <ThreadComposerEditor
         ref={composerEditorRef}
+        threadId={threadId}
+        environmentId={environmentId}
+        promptRef={promptRef}
+        cursorRef={composerCursorRef}
         pageScrollTarget={paintOnlyDisplayedTimeline ? null : messagesScrollElement}
         ariaLabel={
           activePendingProgress && !isComposerApprovalState ? "Reply to question" : undefined
-        }
-        className={
-          activePendingProgress && !isComposerApprovalState ? "min-h-8 max-h-32" : undefined
         }
         suggestions={
           composerMenuOpen && !isComposerApprovalState
@@ -8257,14 +8638,13 @@ export default function ChatView({
               }
             : undefined
         }
-        value={
+        overrideValue={
           isComposerApprovalState
             ? ""
             : activePendingProgress
               ? activePendingProgress.customAnswer
-              : prompt
+              : undefined
         }
-        cursor={composerCursor}
         terminalContexts={
           !isComposerApprovalState && pendingUserInputs.length === 0 ? composerTerminalContexts : []
         }
@@ -8368,10 +8748,7 @@ export default function ChatView({
                   size="icon-sm"
                   aria-label="Attach files to this answer"
                   title="Attach files to this answer"
-                  onClick={() => {
-                    attachmentPickerTarget.current = currentAttachmentTarget;
-                    fileInputRef.current?.click();
-                  }}
+                  onClick={() => openComposerAttachmentPicker()}
                 >
                   <PaperclipIcon aria-hidden="true" />
                 </Button>
@@ -8395,9 +8772,9 @@ export default function ChatView({
   ) : isPreparingWorktree ? (
     <span className="text-muted-foreground/70 text-xs">Preparing worktree...</span>
   ) : phase === "running" ? (
-    <div className="flex flex-col items-end gap-1.5">
+    <div className="flex min-w-0 flex-col items-end gap-1.5">
       {!isT3Worker && runStop.waiting && activeThread && threadApi && stopRunId && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300 dark:border-amber-400/20 dark:bg-amber-400/10">
+        <div className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300 dark:border-amber-400/20 dark:bg-amber-400/10">
           <span role="status">Agent may be stuck.</span>
           {runStop.canEscalate && (
             <button
@@ -8440,30 +8817,32 @@ export default function ChatView({
           </button>
         </div>
       )}
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
         {isT3Worker && (
           <span role="status" className="text-xs text-muted-foreground">
             {T3_ACTIVE_RUN_MESSAGE}
           </span>
         )}
         {!isT3Worker && (composerSendState.hasSendableContent || dictationActive) && (
-          <div data-slot="joined-control" className="flex items-center">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => onQueueMessage()}
-              className="h-8 gap-1.5 rounded-lg border border-border/80 bg-secondary/90 px-2.5 text-xs font-medium text-foreground hover:bg-secondary transition cursor-pointer shadow-2xs"
-              title="Queue message for when agent finishes (Enter)"
-            >
-              <ListOrderedIcon className="size-3.5 text-foreground" />
-              <span>Queue</span>
-            </Button>
-          </div>
+          <Button
+            type="button"
+            size={isComposerFooterCompact ? "icon" : "sm"}
+            variant="secondary"
+            onClick={() => onQueueMessage()}
+            className={cn(
+              "h-8 gap-1.5 border-border/80 bg-secondary/90 text-xs text-foreground hover:bg-secondary",
+              isComposerFooterCompact ? "w-8" : "px-2.5",
+            )}
+            aria-label="Queue"
+            title="Queue message for when agent finishes"
+          >
+            <ListOrderedIcon className="size-3.5" aria-hidden="true" />
+            {!isComposerFooterCompact && <span>Queue</span>}
+          </Button>
         )}
         <button
           type="button"
-          className="flex size-8 cursor-pointer items-center justify-center rounded-lg bg-rose-500/90 text-white transition duration-150 hover:bg-rose-500 hover:scale-105 sm:h-8 sm:w-8"
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-rose-500/90 text-white transition duration-150 hover:bg-rose-500 hover:scale-105 sm:h-8 sm:w-8"
           onClick={() => void onInterrupt()}
           disabled={runStop.forcing}
           aria-label={
@@ -8483,7 +8862,7 @@ export default function ChatView({
     </div>
   ) : pendingUserInputs.length === 0 ? (
     showPlanFollowUpPrompt && !isT3Worker ? (
-      prompt.trim().length > 0 || dictationActive ? (
+      composerDraft.hasTrimmedPrompt || dictationActive ? (
         <Button
           type="submit"
           size="sm"
@@ -8671,13 +9050,13 @@ export default function ChatView({
           multiple
           className="hidden"
           onChange={(event) => {
-            if (event.target.files && event.target.files.length > 0) {
-              if (attachmentPickerTarget.current === currentAttachmentTarget) {
-                addComposerImages(Array.from(event.target.files));
-              }
-              event.target.value = "";
-            }
+            const picker = attachmentPickerTarget.current;
             attachmentPickerTarget.current = null;
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            if (picker?.target === currentAttachmentTarget) {
+              addComposerImages(files, picker.replaceId);
+            }
           }}
         />
         {isT3Worker && isLocalDraftThread && t3ProjectStatus.data?.isRepo === false && (
@@ -8840,7 +9219,9 @@ export default function ChatView({
                 attachmentCount: entry.attachments.length + (entry.files?.length ?? 0),
               })),
               canSave:
-                prompt.trim().length > 0 || composerImages.length > 0 || composerFiles.length > 0,
+                composerDraft.hasTrimmedPrompt ||
+                composerImages.length > 0 ||
+                composerFiles.length > 0,
               saveShortcut:
                 typeof navigator === "undefined"
                   ? null
@@ -8882,10 +9263,7 @@ export default function ChatView({
             }
             onAttach={
               !isT3Worker && (pendingUserInputs.length === 0 || canAttachToQuestion)
-                ? () => {
-                    attachmentPickerTarget.current = currentAttachmentTarget;
-                    fileInputRef.current?.click();
-                  }
+                ? () => openComposerAttachmentPicker()
                 : undefined
             }
             onSchedule={
@@ -8916,7 +9294,7 @@ export default function ChatView({
                 composerQuestionSlot && phase !== "running" ? null : composerPrimaryActionSlot,
               lengthValidation: (
                 <>
-                  <RelayComposerHint prompt={prompt} />
+                  <RelayComposerHint prompt={composerDraft.relayPrompt} />
                   <ComposerPromptLengthValidation message={composerPromptLengthValidationMessage} />
                 </>
               ),
@@ -9043,10 +9421,11 @@ export default function ChatView({
             gitCwd={gitCwd}
             environmentId={activeProject?.environmentId}
             diffOpen={diffOpen}
-            rightPanelOpen={propRightPanelOpen}
+            routedRightPanelOpen={routedRightPanelOpen}
             onToggleTerminal={toggleTerminalVisibility}
             onToggleDiff={onToggleDiff}
             onToggleRightPanel={propOnToggleRightPanel}
+            hideCompanionToggle={hideCompanionToggle}
             isSplitActive={isSplitActive}
             isActivePane={isActivePane}
             isMaximized={isMaximized}
@@ -9104,11 +9483,7 @@ export default function ChatView({
                 activities={threadActivities}
                 threadId={activeThread.id}
                 api={threadApi.providerMcpSignIn}
-                activeProviderThreadId={
-                  loadedActiveProjection
-                    ? (workspaceAgentContext?.thread.activeProviderThreadId ?? null)
-                    : null
-                }
+                activeProviderThreadId={activeNoticeProviderThreadId}
               />
             )}
             {issueIntake ? (
@@ -9141,7 +9516,7 @@ export default function ChatView({
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 {findOpen && !paintOnlyDisplayedTimeline ? (
                   <ChatFindBar
-                    key={projectionKey}
+                    key={threadFindRequest?.key ?? projectionKey}
                     root={messagesScrollRef}
                     focusTick={findFocusTick}
                     history={findHistory}
@@ -9151,6 +9526,12 @@ export default function ChatView({
                     environmentId={environmentId ?? undefined}
                     cwd={gitCwd ?? undefined}
                     workspaceRoot={activeProject?.cwd}
+                    initialTarget={
+                      threadFindRequest && {
+                        ...threadFindRequest.target,
+                        threadId: threadFindRequest.threadId,
+                      }
+                    }
                     onClose={() => {
                       setFindOpen(false);
                       scheduleComposerFocus();
@@ -9187,6 +9568,13 @@ export default function ChatView({
                   )}
                   <MessagesTimeline
                     projectId={activeProject?.id}
+                    dockPresetProject={
+                      !paintOnlyDisplayedTimeline &&
+                      !isT3Worker &&
+                      activeThread.projectId === activeProject?.id
+                        ? activeProject
+                        : undefined
+                    }
                     key={displayedTimelineKey ?? activeThread.id}
                     hasMessages={hasTimelineEntries}
                     showEmptyPrompt={!shouldCenterEmptyThreadComposer}
@@ -9198,6 +9586,11 @@ export default function ChatView({
                     scrollContainer={messagesScrollElement}
                     findActive={findOpen && !paintOnlyDisplayedTimeline}
                     timelineEntries={visibleTimeline}
+                    routeThreadKey={displayedTimelineKey ?? undefined}
+                    streamingAssistantText={
+                      paintOnlyDisplayedTimeline ? undefined : streamingAssistantText
+                    }
+                    onTimelineResize={scheduleStickToBottom}
                     htmlPreviewWidth={settings.htmlPreviewWidth}
                     completionDividerBeforeEntryId={
                       paintOnlyDisplayedTimeline ? null : completionDividerBeforeEntryId
@@ -9258,6 +9651,16 @@ export default function ChatView({
                         : revertTurnCountByUserMessageId
                     }
                     onRevertUserMessage={paintOnlyDisplayedTimeline ? noop : onRevertUserMessage}
+                    onForkFromResponse={
+                      !paintOnlyDisplayedTimeline && canForkFromResponse
+                        ? onForkFromResponse
+                        : undefined
+                    }
+                    forkingResponseId={
+                      pendingResponseFork?.scope === projectionKey
+                        ? pendingResponseFork.messageId
+                        : undefined
+                    }
                     isRevertingCheckpoint={!paintOnlyDisplayedTimeline && isRevertingCheckpoint}
                     onImageExpand={onExpandTimelineImage}
                     markdownCwd={
@@ -9427,11 +9830,7 @@ export default function ChatView({
       {/* end horizontal flex container */}
 
       {(() => {
-        if (
-          !terminalState.terminalOpen ||
-          !activeProject ||
-          (propRightPanelOpen && terminalInCompanion)
-        ) {
+        if (!activeProject) {
           return null;
         }
         const terminalLocation = {
@@ -9440,8 +9839,10 @@ export default function ChatView({
           threadId: activeThread.id,
         };
         return (
-          <ThreadTerminalDrawer
+          <RetainedThreadTerminalDrawer
             key={activeThread.id}
+            open={terminalState.terminalOpen && !terminalInCompanion}
+            onActivate={onActivatePane}
             threadId={activeThread.id}
             environmentId={terminalLocation.environmentId}
             attachmentFor={(id) => terminalSurfaceAttachmentFile(terminalLocation, id)}

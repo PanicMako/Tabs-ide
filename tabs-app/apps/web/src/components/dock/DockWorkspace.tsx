@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import gsap from "gsap";
 import type { ReactNode } from "react";
 import type { ProjectWorkspaceSettings } from "@tabs/contracts/settings";
+import { DockAgentCommands, type DockCommandProject } from "../chat/AgentCommands";
 import type { ScriptSuggestion } from "./scriptSuggestions";
 import type { DockTelemetryApi } from "./useDockResources";
 import { useDockModel } from "./useDockModel";
@@ -44,6 +45,8 @@ import {
   type DividerRect,
   type DropZone,
   type LayoutNode,
+  type Rect,
+  type PaneRect,
   type SplitEdge,
 } from "./dockLayout";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -57,6 +60,7 @@ import "./dock-clips.css";
 
 export type DockPreset = NonNullable<ProjectWorkspaceSettings["serverPresets"]>[number];
 export interface DockWorkspaceProps {
+  project?: DockCommandProject | undefined;
   scope: string;
   projectName: string;
   cwd: string;
@@ -81,6 +85,7 @@ export interface DockWorkspaceProps {
   onInspectPreview: (preset: DockPreset) => void;
   canInspectPreview: boolean;
   onAddToAgent: (text: string) => Promise<void>;
+  onAskAgentForPresets?: (() => void) | undefined;
   /** Run a command once in a fresh Dock terminal. */
   onRunCommand: (command: string) => void;
   /** Append a new preset. */
@@ -121,18 +126,20 @@ function resolveLayout(
   return { tree, focus: focus! };
 }
 
-/** Which part of a pane a pointer is over: the four edges split it, the middle swaps. */
-function dropZoneAt(rect: DOMRect, x: number, y: number): DropZone {
-  const fx = (x - rect.left) / rect.width;
-  const fy = (y - rect.top) / rect.height;
-  const near: [DropZone, number][] = [
-    ["left", fx],
-    ["right", 1 - fx],
-    ["top", fy],
-    ["bottom", 1 - fy],
+/** Edge targets keep a usable size, even when the pane is very wide or narrow. */
+function dropZoneAt(width: number, height: number, x: number, y: number, previous?: DropZone) {
+  const edgeSize = (size: number) => Math.min(size * 0.32, Math.max(24, size * 0.24), 88);
+  const horizontal = edgeSize(width);
+  const vertical = edgeSize(height);
+  const band = (edge: SplitEdge, size: number) => size + (previous === edge ? 8 : 0);
+  const near: [SplitEdge, number][] = [
+    ["left", x / band("left", horizontal)],
+    ["right", (width - x) / band("right", horizontal)],
+    ["top", y / band("top", vertical)],
+    ["bottom", (height - y) / band("bottom", vertical)],
   ];
   const [zone, distance] = near.reduce((best, entry) => (entry[1] < best[1] ? entry : best));
-  return distance < 0.26 ? zone : "center";
+  return distance < 1 ? zone : "center";
 }
 
 const ZONE_LABEL: Record<DropZone, string> = {
@@ -144,10 +151,25 @@ const ZONE_LABEL: Record<DropZone, string> = {
 };
 
 interface DragPreview {
-  id: string;
   paneId: string;
   zone: DropZone;
-  box: { left: number; top: number; width: number; height: number };
+  swap: boolean;
+  rect: Rect;
+}
+
+function dropPreviewRect({ rect, zone }: DragPreview): Rect {
+  switch (zone) {
+    case "left":
+      return { ...rect, w: rect.w / 2 };
+    case "right":
+      return { ...rect, x: rect.x + rect.w / 2, w: rect.w / 2 };
+    case "top":
+      return { ...rect, h: rect.h / 2 };
+    case "bottom":
+      return { ...rect, y: rect.y + rect.h / 2, h: rect.h / 2 };
+    case "center":
+      return rect;
+  }
 }
 
 function ClipsDesign(props: DockWorkspaceProps) {
@@ -478,14 +500,27 @@ function ClipsDesign(props: DockWorkspaceProps) {
   const gridRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const justDragged = useRef(false);
-  const [dragging, setDragging] = useState<{ id: string; label: string } | null>(null);
+  const endDrag = useRef<(() => void) | null>(null);
+  const [dragging, setDragging] = useState<{ label: string; x: number; y: number } | null>(null);
   const [preview, setPreview] = useState<DragPreview | null>(null);
-  const treeRef = useRef(resolved.tree);
-  treeRef.current = resolved.tree;
+  const treeRef = useRef<{ tree: LayoutNode; panes: PaneRect[] }>({ tree, panes: geometry.panes });
+  treeRef.current = { tree, panes: geometry.panes };
+  useEffect(() => () => endDrag.current?.(), []);
+  const placeTerminal = useCallback(
+    (id: string, paneId: string, zone: DropZone) => {
+      const current = treeRef.current.tree;
+      const next = dropTerminal(current, paneId, zone, id);
+      if (next.tree === current) return;
+      commit(next.tree, next.paneId);
+      model.select(id);
+    },
+    [commit, model.select],
+  );
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>, id: string) => {
-      if (event.button !== 0 || maxId) return;
+      if (event.button !== 0 || maxId || draft || endDrag.current) return;
+      const pointerId = event.pointerId;
       const startX = event.clientX;
       const startY = event.clientY;
       let started = false;
@@ -494,42 +529,50 @@ function ClipsDesign(props: DockWorkspaceProps) {
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", cancel);
+        window.removeEventListener("blur", finish);
         window.removeEventListener("keydown", key, true);
+        endDrag.current = null;
       };
       const locate = (x: number, y: number): DragPreview | null => {
         const grid = gridRef.current;
         if (!grid) return null;
         const box = grid.getBoundingClientRect();
-        for (const el of grid.querySelectorAll<HTMLElement>("[data-pane-id]")) {
-          const rect = el.getBoundingClientRect();
-          if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
-          const paneId = el.dataset.paneId!;
-          const pane = findPane(treeRef.current, paneId);
-          if (!pane || pane.terminalId === id) return null;
-          const zone = pane.terminalId ? dropZoneAt(rect, x, y) : "center";
-          const left = rect.left - box.left;
-          const top = rect.top - box.top;
-          const half = { w: rect.width / 2, h: rect.height / 2 };
-          const area =
-            zone === "left"
-              ? { left, top, width: half.w, height: rect.height }
-              : zone === "right"
-                ? { left: left + half.w, top, width: half.w, height: rect.height }
-                : zone === "top"
-                  ? { left, top, width: rect.width, height: half.h }
-                  : zone === "bottom"
-                    ? { left, top: top + half.h, width: rect.width, height: half.h }
-                    : { left, top, width: rect.width, height: rect.height };
-          return { id, paneId, zone, box: area };
-        }
-        return null;
+        if (!box.width || !box.height) return null;
+        const fx = (x - box.left) / box.width;
+        const fy = (y - box.top) / box.height;
+        const { panes } = treeRef.current;
+        // Use the layout cells, including the divider gutters and each pane's padding.
+        const hit = panes.find(
+          ({ rect }) =>
+            fx >= rect.x && fx <= rect.x + rect.w && fy >= rect.y && fy <= rect.y + rect.h,
+        );
+        if (!hit || hit.pane.terminalId === id) return null;
+        const { pane, rect } = hit;
+        const shown = panes.some((entry) => entry.pane.terminalId === id);
+        const zone =
+          !pane.terminalId || (panes.length === 2 && shown)
+            ? "center"
+            : dropZoneAt(
+                rect.w * box.width,
+                rect.h * box.height,
+                (fx - rect.x) * box.width,
+                (fy - rect.y) * box.height,
+                current?.paneId === pane.id ? current.zone : undefined,
+              );
+        return {
+          paneId: pane.id,
+          zone,
+          swap: zone === "center" && shown && !!pane.terminalId,
+          rect,
+        };
       };
       const move = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
         if (!started) {
           if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) return;
           started = true;
           const label = model.get(id)?.label ?? "Terminal";
-          setDragging({ id, label });
+          setDragging({ label, x: moveEvent.clientX, y: moveEvent.clientY });
         }
         const ghost = ghostRef.current;
         if (ghost)
@@ -538,7 +581,8 @@ function ClipsDesign(props: DockWorkspaceProps) {
         if (
           next?.paneId !== current?.paneId ||
           next?.zone !== current?.zone ||
-          (!next && current)
+          next?.swap !== current?.swap ||
+          next?.rect !== current?.rect
         ) {
           current = next;
           setPreview(next);
@@ -549,8 +593,9 @@ function ClipsDesign(props: DockWorkspaceProps) {
         setDragging(null);
         setPreview(null);
       };
-      const up = () => {
-        const drop = current;
+      const up = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return;
+        const drop = started ? locate(upEvent.clientX, upEvent.clientY) : null;
         const wasDragging = started;
         finish();
         if (!wasDragging) return;
@@ -558,24 +603,26 @@ function ClipsDesign(props: DockWorkspaceProps) {
         setTimeout(() => {
           justDragged.current = false;
         }, 0);
-        if (!drop) return;
-        const next = dropTerminal(treeRef.current, drop.paneId, drop.zone, id);
-        commit(next.tree, next.paneId);
-        model.select(id);
+        if (drop) placeTerminal(id, drop.paneId, drop.zone);
       };
-      const cancel = () => finish();
+      const cancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId === pointerId) finish();
+      };
       const key = (keyEvent: KeyboardEvent) => {
         if (keyEvent.key !== "Escape") return;
+        keyEvent.preventDefault();
         keyEvent.stopPropagation();
         finish();
       };
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", cancel);
+      window.addEventListener("blur", finish);
       window.addEventListener("keydown", key, true);
+      endDrag.current = cleanup;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [maxId, commit, model.get, model.select],
+    [maxId, draft, model.get, placeTerminal],
   );
   const onHeaderDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>, id: string) => beginDrag(event, id),
@@ -666,6 +713,7 @@ function ClipsDesign(props: DockWorkspaceProps) {
   const freeItems = model.items.filter((item) => !visibleIds.includes(item.id));
   const sidebarItems = sidebarItemsFromModel(model);
   const focusedTerminalId = findPane(resolved.tree, focusId)?.terminalId ?? null;
+  const previewRect = preview ? dropPreviewRect(preview) : null;
 
   return (
     <>
@@ -695,6 +743,7 @@ function ClipsDesign(props: DockWorkspaceProps) {
             onEdit={model.managePresets}
             onDelete={model.deletePreset}
             onAdd={model.addPreset}
+            onAskAgentForPresets={props.onAskAgentForPresets}
             onNewTerminal={model.newTerminal}
             onRunCommand={() => setRunOpen(true)}
             suggestions={
@@ -715,8 +764,10 @@ function ClipsDesign(props: DockWorkspaceProps) {
               focusedPaneId={focusId}
               onChoose={choose}
               onOpenSide={openSide}
+              onSwap={(id, destinationId) => placeTerminal(id, destinationId, "center")}
               onDragStart={beginDrag}
               justDragged={justDragged}
+              agentCommands={props.project && <DockAgentCommands project={props.project} />}
               arrange={
                 <ClipsArrangeMenu
                   tree={tree}
@@ -814,14 +865,19 @@ function ClipsDesign(props: DockWorkspaceProps) {
                     />
                   );
                 })}
-              {preview && (
+              {preview && previewRect && (
                 <div
                   className="dock-clips-drop"
                   aria-hidden="true"
                   data-zone={preview.zone}
-                  style={preview.box}
+                  style={{
+                    left: `${previewRect.x * 100}%`,
+                    top: `${previewRect.y * 100}%`,
+                    width: `${previewRect.w * 100}%`,
+                    height: `${previewRect.h * 100}%`,
+                  }}
                 >
-                  <span>{ZONE_LABEL[preview.zone]}</span>
+                  <span>{preview.swap ? "Swap terminals" : ZONE_LABEL[preview.zone]}</span>
                 </div>
               )}
             </div>
@@ -854,7 +910,7 @@ function ClipsDesign(props: DockWorkspaceProps) {
             className="dock-clips-ghost"
             ref={ghostRef}
             aria-hidden="true"
-            style={{ transform: "translate(-300px, -300px)" }}
+            style={{ transform: `translate(${dragging.x + 12}px, ${dragging.y + 14}px)` }}
           >
             {dragging.label}
           </div>,

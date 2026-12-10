@@ -53,17 +53,19 @@ export function useActiveProjectTarget(
   const { activeThread, routeThreadId } = useHandleNewThread();
   const draftThread = useDraftThread(requestedThreadId ?? routeThreadId, requestedEnvironmentId);
   const projects = useAtomValue(projectsAtom);
-  const threads = useAtomValue(threadsAtom);
   const activeProjectId = useWorkspaceActiveProjectId();
 
   const matchesEnvironment = (environmentId: EnvironmentId | undefined) =>
     requestedEnvironmentId === undefined || (environmentId ?? null) === requestedEnvironmentId;
-  const thread = requestedThreadId
-    ? (threads.find(
-        (candidate) =>
-          candidate.id === requestedThreadId && matchesEnvironment(candidate.environmentId),
-      ) ?? draftThread)
-    : (activeThread ?? draftThread);
+  const requestedThread = useAtomValue(threadsAtom, (threads) =>
+    requestedThreadId
+      ? threads.find(
+          (candidate) =>
+            candidate.id === requestedThreadId && matchesEnvironment(candidate.environmentId),
+        )
+      : undefined,
+  );
+  const thread = (requestedThreadId ? requestedThread : activeThread) ?? draftThread;
   const threadId = requestedThreadId ?? activeThread?.id ?? (draftThread ? routeThreadId : null);
   if (requestedThreadId && !thread) {
     // The thread is open but not in the list right now: keep using where it last lived, or the

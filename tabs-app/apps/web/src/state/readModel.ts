@@ -47,7 +47,7 @@ export function applyShellStreamItemToAtoms(
 ) {
   const previous = appAtomRegistry.get(readModelStateAtom);
   const next = applyShellStreamItem(previous, item, environmentId);
-  persistAppState(next);
+  if (next.projects !== previous.projects) persistAppState(next);
   if (next !== previous && item.kind === "thread.removed" && item.location === "active") {
     const store = useWorkspaceShellStore.getState();
     for (const project of previous.projects) {
@@ -71,16 +71,9 @@ export function applyThreadProjectionToAtoms(
   projection: OrchestrationV2ThreadProjection,
   environmentId?: EnvironmentId,
 ) {
-  appAtomRegistry.update(readModelStateAtom, (state) => {
-    const next = applyThreadProjection(
-      state,
-      projection,
-      environmentId,
-      environmentKind(environmentId),
-    );
-    persistAppState(next);
-    return next;
-  });
+  appAtomRegistry.update(readModelStateAtom, (state) =>
+    applyThreadProjection(state, projection, environmentId, environmentKind(environmentId)),
+  );
 }
 
 export function syncServerReadModelToAtoms(

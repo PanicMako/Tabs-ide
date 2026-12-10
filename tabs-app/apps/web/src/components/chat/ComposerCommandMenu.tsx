@@ -19,9 +19,12 @@ import {
   BotIcon,
   FolderIcon,
   GitPullRequestIcon,
+  GlobeIcon,
   MessageSquareIcon,
   PackageIcon,
   SettingsIcon,
+  SmartphoneIcon,
+  TerminalIcon,
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -58,6 +61,13 @@ export type ComposerCommandItem =
       type: "pull-request";
       replacement: string;
       query: string;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "workspace-action";
+      name: "dock" | "browser" | "devices";
       label: string;
       description: string;
     }
@@ -170,7 +180,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ? "Searching skills..."
                   : "Searching workspace files..."
                 : props.triggerKind === "path"
-                  ? "No matching files, folders, conversations, or models."
+                  ? "No matching files, folders, conversations, models, or workspace actions."
                   : props.triggerKind === "skill"
                     ? "No matching skills."
                     : "No matching command."}
@@ -187,7 +197,14 @@ const HEADING_BY_GROUP: Record<string, string> = {
   "pull-request": "Pull requests",
   model: "Models",
   command: "Commands",
+  "workspace-action": "Workspace actions",
   skill: "Skills",
+};
+
+const WORKSPACE_ACTION_ICONS = {
+  dock: TerminalIcon,
+  browser: GlobeIcon,
+  devices: SmartphoneIcon,
 };
 
 function headingGroup(item: ComposerCommandItem): string {
@@ -242,6 +259,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
   const isSlashSkill =
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
+  const WorkspaceActionIcon =
+    props.item.type === "workspace-action" ? WORKSPACE_ACTION_ICONS[props.item.name] : null;
 
   return (
     <CommandItem
@@ -276,6 +295,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "slash-command" ? (
         <BotIcon className="size-4 text-muted-foreground/80" />
+      ) : null}
+      {WorkspaceActionIcon ? (
+        <WorkspaceActionIcon aria-hidden="true" className="size-4 text-muted-foreground" />
       ) : null}
       {props.item.type === "provider-slash-command" ? (
         <BotIcon className="size-4 text-muted-foreground/80" />

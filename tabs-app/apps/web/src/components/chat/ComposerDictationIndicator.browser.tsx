@@ -1,3 +1,4 @@
+import "../../index.css";
 import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -17,6 +18,8 @@ const { stop, skip, cancel } = vi.hoisted(() => ({
   skip: vi.fn(),
   cancel: vi.fn(),
 }));
+
+vi.mock("../../env", () => ({ isElectron: true }));
 
 vi.mock("~/speech/composerDictationSession", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/speech/composerDictationSession")>()),
@@ -61,5 +64,43 @@ it("localizes offscreen dictation actions and updates the status as the draft is
     useComposerDictationSession.setState(initialSession);
     appAtomRegistry.set(clientSettingsAtom, settings);
     resetI18nForTesting();
+  }
+});
+
+it("keeps dictation actions clear of the native caption buttons at narrow widths", async () => {
+  await page.viewport(424, 360);
+  const initialSession = useComposerDictationSession.getState();
+  const originalOverlay = Object.getOwnPropertyDescriptor(navigator, "windowControlsOverlay");
+  Object.defineProperty(navigator, "windowControlsOverlay", {
+    configurable: true,
+    value: Object.assign(new EventTarget(), {
+      visible: true,
+      getTitlebarAreaRect: () => ({ x: 0, y: 0, width: window.innerWidth - 110, height: 46 }),
+    }),
+  });
+  vi.stubGlobal("desktopBridge", { getClientPlatform: () => "win32" });
+  useComposerDictationSession.setState({
+    ownerKey: "dictation-thread",
+    label: "A long conversation name that should fit without covering window buttons",
+    open: vi.fn(),
+    presented: false,
+    state: { phase: "recording", error: null, errorAction: null },
+  });
+  const view = await render(<ComposerDictationIndicator />);
+  try {
+    const finish = page.getByRole("button", { name: "Finish dictation" });
+    const abort = page.getByRole("button", { name: "Cancel dictation" });
+    for (const control of [finish, abort]) {
+      const bounds = control.element().getBoundingClientRect();
+      expect(bounds.top >= 46 || bounds.right <= window.innerWidth - 110).toBe(true);
+    }
+    await finish.click();
+    expect(stop).toHaveBeenCalledWith("dictation-thread");
+  } finally {
+    await view.unmount();
+    useComposerDictationSession.setState(initialSession);
+    if (originalOverlay) Object.defineProperty(navigator, "windowControlsOverlay", originalOverlay);
+    else Reflect.deleteProperty(navigator, "windowControlsOverlay");
+    vi.unstubAllGlobals();
   }
 });

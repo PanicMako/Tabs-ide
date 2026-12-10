@@ -1,5 +1,7 @@
 import { mcpAppFromToolOutput } from "@tabs/shared/mcpApp";
+import { tokenizeCliArgs } from "@tabs/shared/cliArgs";
 import { htmlRenderFromToolItem } from "@tabs/shared/toolOutput";
+import { resolveT3McpToolId } from "@tabs/shared/t3McpToolPresentation";
 /**
  * Turns the work items of a V2 thread projection into activities the timeline can render.
  *
@@ -16,6 +18,7 @@ import {
   DeviceAccessRequestRef,
   DeviceComparisonRequestRef,
   DeviceComparisonResultRef,
+  DockPresetProposalResult,
   FigmaCanvasResultRef,
   TerminalAgentInputRef,
   type OrchestrationThreadActivity,
@@ -23,6 +26,38 @@ import {
 import * as Schema from "effect/Schema";
 
 export const TURN_ITEM_ACTIVITY_ID_PREFIX = "v2-item:";
+
+/** Saved notices outlive the app-server that emitted them. Respect explicit connector overrides. */
+export function withoutDisabledMcpSignIns(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+  launchArgs: string | undefined,
+  providerThreadId: string | null,
+): ReadonlyArray<OrchestrationThreadActivity> {
+  if (!launchArgs || providerThreadId === null) return activities;
+  const args = tokenizeCliArgs(launchArgs);
+  const disabled = new Set<string>();
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    const override =
+      arg === "-c" || arg === "--config" ? args[++index] : /^(?:-c|--config)=(.*)$/.exec(arg)?.[1];
+    const match = /^mcp_servers\.([\w-]+)\.enabled\s*=\s*(true|false)$/.exec(override ?? "");
+    const server = match?.[1];
+    if (!server) continue;
+    if (match[2] === "false") disabled.add(server);
+    else disabled.delete(server);
+  }
+  if (disabled.size === 0) return activities;
+
+  return activities.filter((activity) => {
+    if (activity.kind !== "provider.mcp.sign-in") return true;
+    const notice = activity.payload as ItemRecord | null | undefined;
+    return (
+      notice?.providerThreadId !== providerThreadId ||
+      typeof notice.server !== "string" ||
+      !disabled.has(notice.server)
+    );
+  });
+}
 
 type ItemRecord = Readonly<Record<string, unknown>>;
 const isComparisonResult = Schema.is(DeviceComparisonResultRef);
@@ -36,6 +71,7 @@ const isBrowserQuickActionRequest = Schema.is(BrowserQuickActionRequestRef);
 const isBrowserQuickActionFileResult = Schema.is(BrowserQuickActionFileResultRef);
 const isFigmaResult = Schema.is(FigmaCanvasResultRef);
 const isTerminalInput = Schema.is(TerminalAgentInputRef);
+const isDockPresetProposalResult = Schema.is(DockPresetProposalResult);
 
 function text(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -231,6 +267,13 @@ export function activityFromTurnItem(
     }
     case "dynamic_tool": {
       const toolName = text(item.toolName);
+      const dockPresetProposal =
+        item.status === "completed" &&
+        item.outputOmitted === true &&
+        resolveT3McpToolId(toolName) === "propose_dock_presets" &&
+        isDockPresetProposalResult(item.output)
+          ? item.output.dockPresetProposal
+          : undefined;
       const references =
         item.status === "completed" &&
         item.outputOmitted === true &&
@@ -292,7 +335,10 @@ export function activityFromTurnItem(
         item.status === "completed"
           ? htmlRenderFromToolItem({ toolName, output: item.output })
           : undefined;
-      const output = mcpApp || htmlRender || referenceOnly ? undefined : outputText(item.output);
+      const output =
+        mcpApp || htmlRender || dockPresetProposal || referenceOnly
+          ? undefined
+          : outputText(item.output);
       const input = item.input && typeof item.input === "object" ? item.input : undefined;
       return toActivity(item, {
         tone: failed ? "error" : "tool",
@@ -304,6 +350,7 @@ export function activityFromTurnItem(
             ? { mcpApp, mcpAppThreadId: item.threadId }
             : {}),
           ...(htmlRender ? { htmlRender } : {}),
+          ...(dockPresetProposal ? { dockPresetProposal } : {}),
           ...(title ? { title } : {}),
           ...(toolName ? { toolName } : {}),
           ...(output ? { detail: output } : {}),

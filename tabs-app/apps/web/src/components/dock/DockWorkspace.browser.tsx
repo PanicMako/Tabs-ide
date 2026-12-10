@@ -647,7 +647,7 @@ describe("Dock: arranging terminals", () => {
       const dropBox = drop.getBoundingClientRect();
       expect(Math.abs(dropBox.left - (apiBox.left + apiBox.width / 2))).toBeLessThan(3);
       expect(getComputedStyle(drop).boxShadow).toBe("none");
-      fire(window, "pointerup", dropBox.left + 20, dropBox.top + 20);
+      fire(window, "pointerup", ...zonePoint(apiBox, "right"));
       await expect.poll(() => paneEls().length).toBe(2);
       expect(document.querySelector(".dock-clips-drop")).toBeNull();
       await sleep(250);
@@ -659,6 +659,74 @@ describe("Dock: arranging terminals", () => {
       await expect
         .element(page.getByRole("tab", { name: "Unit tests", exact: true }))
         .toHaveAttribute("aria-selected", "true");
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it("uses the full destination pane to swap two visible terminals and keeps their sizes", async () => {
+    const view = await mountClips();
+    try {
+      await dragTab("tests", "api", "right");
+      await expect.poll(() => paneEls().length).toBe(2);
+      await expect.element(page.getByRole("separator")).toHaveAttribute("aria-valuenow", "50");
+      const divider = page.getByRole("separator").element() as HTMLElement;
+      divider.focus();
+      await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+      const leftPane = paneEl("api");
+      const [edgeX, edgeY] = await dragTab("tests", "api", "right", true);
+      const drop = () => document.querySelector<HTMLElement>(".dock-clips-drop");
+      expect(drop()?.textContent).toBe("Swap terminals");
+      expect(drop()!.getBoundingClientRect().width).toBeCloseTo(leftPane.width, 0);
+      const [centerX, centerY] = zonePoint(leftPane, "center");
+      fire(window, "pointermove", centerX, centerY);
+      await frame();
+      expect(drop()?.textContent).toBe("Swap terminals");
+      fire(window, "pointerup", edgeX, edgeY);
+
+      await expect.poll(() => paneEl("tests").left).toBeCloseTo(leftPane.left, 0);
+      expect(paneEl("tests").width).toBeCloseTo(leftPane.width, 0);
+      await expect
+        .element(page.getByRole("tab", { name: "Unit tests", exact: true }))
+        .toHaveAttribute("aria-selected", "true");
+      const tab = page.getByRole("tab", { name: "Unit tests", exact: true });
+      (tab.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+      await page.getByRole("menuitem", { name: "Swap terminals" }).click();
+      await expect.poll(() => paneEl("api").left).toBeCloseTo(leftPane.left, 0);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it("uses the release point after a preview and ignores releases from another pointer", async () => {
+    const view = await mountClips();
+    try {
+      await dragTab("tests", "api", "right", true);
+      const destination = paneEl("api");
+      const center = zonePoint(destination, "center");
+      fire(window, "pointerup", ...center, { pointerId: 8 });
+      await frame();
+      expect(document.querySelector(".dock-clips-drop")?.textContent).toBe("Split to the right");
+      fire(window, "pointerup", ...center);
+      await expect.element(pane("Unit tests")).toBeVisible();
+      expect(paneEls().length).toBe(1);
+      expect(document.querySelector(".dock-clips-drop")).toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it("drags an already visible preset from the sidebar without starting a native drag", async () => {
+    const view = await mountClips();
+    try {
+      await dragTab("tests", "api", "right");
+      const row = page.getByRole("button", { name: "Select Unit tests preset" });
+      await expect.element(pane("Unit tests")).toBeVisible();
+      const api = document.querySelector<HTMLElement>('[data-terminal-id="api"]')!;
+      await userEvent.dragAndDrop(row, page.elementLocator(api));
+      await expect.poll(() => paneEl("tests").left < paneEl("api").left).toBe(true);
+      expect(paneEls().length).toBe(2);
     } finally {
       await view.unmount();
     }

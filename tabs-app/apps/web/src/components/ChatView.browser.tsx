@@ -11,7 +11,7 @@ import { useWorkspaceActionsState } from "./chat/workspaceActionsState";
 // Production CSS is part of the behavior under test because row height depends on it.
 import "../index.css";
 import { scopedThreadKey, scopeThreadRef } from "@tabs/client-runtime/environment";
-import { rememberThreadScrollTop } from "./ChatView.logic";
+import { peekTimelineReadingPosition, rememberThreadScrollTop } from "./ChatView.logic";
 import { buildFileReviewComment } from "../reviewCommentContext";
 
 import {
@@ -52,7 +52,13 @@ import { makeAppModelSelection, typedOptionsToSelections } from "../modelSelecti
 import { initializeComposerDraftsState } from "../state/composerDrafts";
 import { initializeWorkspaceShellState } from "../state/workspaceShell";
 import { useRightPanelStore } from "../stores/rightPanelStore";
+import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 import { useCompanionSurfaceStore } from "../stores/companionSurfaceStore";
+import {
+  loadCachedThreadProjection,
+  removeCachedThreadProjection,
+  threadProjectionCacheKey,
+} from "../connection/threadProjectionCache";
 import { useWorkspaceShellStore } from "../workspaceShellStore";
 import {
   BROWSER_SELECTION_DROP_EVENT,
@@ -85,6 +91,7 @@ import {
 } from "../state/settings";
 import { scopedComposerThreadId } from "../state/composerDrafts";
 import { terminalActions } from "../state/terminal";
+import { commitsSoFar, startCounting, stopCounting } from "../test/renderCounter";
 
 vi.mock("../speech/browserVoiceInput", { spy: true });
 
@@ -490,6 +497,7 @@ const ANSWER_REQUEST_ID = "dictation-question-request";
 function pendingQuestions(
   allowCustomAnswer = true,
   twoQuestions = false,
+  requestId = ANSWER_REQUEST_ID,
 ): NonNullable<TestFixture["pendingRequests"]> {
   const questions = [
     {
@@ -516,7 +524,7 @@ function pendingQuestions(
     records: {
       runtimeRequests: [
         {
-          id: ANSWER_REQUEST_ID,
+          id: requestId,
           nodeId: "question-node",
           providerTurnId: null,
           nativeRequestRef: null,
@@ -544,7 +552,7 @@ function pendingQuestions(
           startedAt: NOW_ISO,
           completedAt: null,
           updatedAt: NOW_ISO,
-          requestId: ANSWER_REQUEST_ID,
+          requestId,
           questions,
         },
       ],
@@ -630,11 +638,15 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
     return { outcome: "shared", sharedWithThreadIds: ["another-thread"] };
   }
   if (
+    tag === ORCHESTRATION_V2_WS_METHODS.searchThreads ||
     tag === ORCHESTRATION_V2_WS_METHODS.searchThread ||
     tag === ORCHESTRATION_V2_WS_METHODS.getThreadFindContext
   )
     return fixture.threadFind?.(body);
   if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && body.freshContext === true) {
+    return { sequence: fixture.snapshot.snapshotSequence + 1 };
+  }
+  if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand && body.type === "thread.fork") {
     return { sequence: fixture.snapshot.snapshotSequence + 1 };
   }
   if (tag === ORCHESTRATION_WS_METHODS.getSnapshot) {
@@ -1462,7 +1474,7 @@ describe("ChatView browser behavior (full app)", () => {
     const previousBridge = window.desktopBridge;
     const previousWorkspaces = useCompanionSurfaceStore.getState().workspaces;
     const mounted = await mountChatView({
-      viewport: { name: "wide desktop", width: 1440, height: 1100 },
+      viewport: { name: "wide desktop", width: 1600, height: 1100 },
       snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
     });
     try {
@@ -1489,8 +1501,13 @@ describe("ChatView browser behavior (full app)", () => {
       const runBrowserAutomation = vi.fn(async (_input: DesktopBrowserAutomationInput) => ({
         text,
       }));
-      const setBrowserBounds = vi.fn(async () => {});
+      const setBrowserBounds = vi.fn<NonNullable<Window["desktopBridge"]>["setBrowserBounds"]>(
+        async () => {},
+      );
       window.desktopBridge = {
+        onMenuAction: () => () => {},
+        setTheme: async () => {},
+        setIconTheme: async () => {},
         onBrowserSessionState: () => () => {},
         getBrowserHostState: async () => ({ available: true }),
         ensureBrowserSession: async () => {},
@@ -1501,11 +1518,20 @@ describe("ChatView browser behavior (full app)", () => {
         setBrowserBounds,
       } as unknown as NonNullable<Window["desktopBridge"]>;
       useRightPanelStore.getState().openPanel("browser");
-      await vi.waitFor(() =>
-        expect(setBrowserBounds).toHaveBeenCalledWith(
-          expect.objectContaining({ sessionId, visible: true }),
-        ),
-      );
+      const expectBrowserVisible = () =>
+        expect
+          .poll(() => setBrowserBounds.mock.lastCall?.[0])
+          .toMatchObject({ sessionId, visible: true });
+      await expectBrowserVisible();
+      setBrowserBounds.mockClear();
+      await page.viewport(1280, 1100);
+      const sheet = page.getByRole("dialog", { name: "Agents side panel" });
+      await expect.element(sheet).toBeVisible();
+      await expectBrowserVisible();
+      setBrowserBounds.mockClear();
+      await page.viewport(1600, 1100);
+      await expect.element(sheet).not.toBeInTheDocument();
+      await expectBrowserVisible();
       const editor = await waitForComposerEditor();
       expect(editor.closest('[data-chat-composer-form="true"]')).not.toBeNull();
 
@@ -1614,6 +1640,93 @@ describe("ChatView browser behavior (full app)", () => {
       });
   });
 
+  it.each([
+    ["@bro", "@browser", "preview_resize"],
+    ["/sim", "/simulators", "device_open"],
+    ["@do", "@dock", "propose_dock_presets"],
+  ])("selects %s and uses the workspace tools when sent", async (typed, label, tool) => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard(typed);
+    await expect
+      .poll(() => mounted.host.querySelector(`[data-composer-item-id="workspace-action:${label}"]`))
+      .not.toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => editor.textContent?.trim()).toBe(label);
+    expect(wsRequests.some((request) => request.type === "message.dispatch")).toBe(false);
+
+    await userEvent.keyboard("check the project");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({ threadId: THREAD_ID, text: expect.stringContaining(tool) });
+    expect(mounted.host.textContent).not.toContain("Tabs workspace action instructions");
+  });
+
+  it.each(["never", "always"] as const)(
+    "hands off dictation to the draft with reduced motion set to %s",
+    async (reducedMotion) => {
+      const recording = mockDictationTranscription();
+      updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true, reducedMotion }));
+      await using mounted = await mountChatView({
+        viewport: { name: "narrow", width: 500, height: 900 },
+        snapshot: createEmptyThreadSnapshot(),
+      });
+      const editor = await waitForComposerEditor();
+      const animate = vi.spyOn(editor, "animate");
+      try {
+        await userEvent.click(editor);
+        await userEvent.keyboard("Existing text");
+        const mic = page.getByRole("button", { name: /^Dictate/ });
+        await expect.element(mic).toBeVisible();
+        const idleHeight = (mic.element() as HTMLElement).offsetHeight;
+        await mic.click();
+        const controls = page.getByRole("group", { name: "Dictation controls" });
+        const status = controls.getByRole("status");
+        await expect.element(status).toHaveTextContent("Recording");
+        const waveform = controls.element().querySelector(".composer-dictation-waveform")!;
+        const bar = waveform.children[2] as HTMLElement;
+        const quiet = bar.style.scale;
+        useComposerDictationSession.setState({ level: 0.9 });
+        if (reducedMotion === "always") expect(bar.style.scale).toBe(quiet);
+        else await expect.poll(() => bar.style.scale).not.toBe(quiet);
+        const send = page.getByRole("button", { name: "Send message", exact: true });
+        const sendHeight = (send.element() as HTMLElement).offsetHeight;
+        expect((controls.element() as HTMLElement).offsetHeight).toBe(sendHeight);
+        expect(sendHeight).toBeGreaterThan(idleHeight);
+        expect(controls.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+          send.element().getBoundingClientRect().left,
+        );
+
+        await controls.getByRole("button", { name: "Stop dictation" }).click();
+        await expect.element(status).toHaveTextContent("Transcribing");
+        expect((controls.element() as HTMLElement).offsetHeight).toBe(sendHeight);
+        expect(waveform).toHaveAttribute("data-mode", "processing");
+        await expect.poll(() => recording.transcribe.mock.calls.length).toBe(1);
+        recording.finish("lands here");
+        await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+        expect((mic.element() as HTMLElement).offsetHeight).toBe(idleHeight);
+        expect(editor.textContent).toBe("Existing text lands here");
+        if (reducedMotion === "always") {
+          expect(animate).not.toHaveBeenCalled();
+        } else {
+          expect(animate).toHaveBeenCalledExactlyOnceWith(
+            expect.any(Array),
+            expect.objectContaining({ id: "composer-dictation-arrival" }),
+          );
+        }
+        expect(wsRequests.filter((request) => request.type === "message.dispatch")).toHaveLength(0);
+        expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+      } finally {
+        animate.mockRestore();
+      }
+    },
+  );
+
   it("finishes dictation before sending the transcript and sends only once", async () => {
     const recording = mockDictationTranscription();
     updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
@@ -1705,12 +1818,11 @@ describe("ChatView browser behavior (full app)", () => {
         fixture.pendingRequests = pendingQuestions();
       },
     });
-    const editor = await waitForComposerEditor();
     await expect.element(page.getByText("Which settings should I use?")).toBeVisible();
-    await expect.element(page.getByRole("textbox", { name: "Reply to question" })).toBeVisible();
-    await userEvent.click(editor);
+    const editor = page.getByRole("textbox", { name: "Reply to question" });
+    await editor.click();
     await userEvent.keyboard("Run the old suite");
-    const text = editor.querySelector('[data-lexical-text="true"]')?.firstChild;
+    const text = editor.element().querySelector('[data-lexical-text="true"]')?.firstChild;
     if (!text) throw new Error("Unable to select the custom answer.");
     window.getSelection()?.setBaseAndExtent(text, 8, text, 11);
     await page.getByRole("button", { name: /^Dictate/ }).click();
@@ -1735,6 +1847,126 @@ describe("ChatView browser behavior (full app)", () => {
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
   });
 
+  it.each([960, 440])("grows the custom answer only as needed at %ipx", async (width) => {
+    const requestId = `growing-question-${width}`;
+    await using mounted = await mountChatView({
+      viewport: { ...DEFAULT_VIEWPORT, width },
+      snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
+      configureFixture: (fixture) => {
+        fixture.pendingRequests = pendingQuestions(true, false, requestId);
+      },
+    });
+    const question = page.getByRole("region", { name: "Which settings should I use?" });
+    const editor = question.getByRole("textbox", { name: "Reply to question" });
+    await expect.element(editor).toBeVisible();
+    const input = editor.element() as HTMLElement;
+    const reply = input.closest<HTMLElement>(".composer-question-reply")!;
+    const suggested = question.getByRole("button", { name: /Default settings/ });
+    const submit = question.getByRole("button", { name: "Submit answers" });
+    const compact = reply.getBoundingClientRect();
+    const compactHeight = reply.offsetHeight;
+    const replyWidth = reply.offsetWidth;
+    expect(input.textContent).toBe("");
+    expect(compactHeight).toBeLessThan(48);
+    expect(compact.top).toBeGreaterThan(suggested.element().getBoundingClientRect().bottom);
+    expect(submit.element().getBoundingClientRect().top).toBeGreaterThan(compact.bottom);
+
+    (suggested.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(editor).toHaveFocus();
+    expect(reply.offsetHeight).toBe(compactHeight);
+    await userEvent.keyboard("1");
+    expect(input.textContent).toBe("1");
+    await expect.element(suggested).toHaveAttribute("aria-pressed", "false");
+    expect(reply.offsetHeight).toBe(compactHeight);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}Use defaults");
+    expect(reply.offsetHeight).toBeGreaterThan(compactHeight + 12);
+    expect(reply.offsetWidth).toBe(replyWidth);
+
+    await submit.click();
+    await expect
+      .poll(() => wsRequests.filter((request) => request.type === "runtime-request.respond"))
+      .toMatchObject([{ requestId, answers: { first: "1\nUse defaults" } }]);
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("previews, replaces and removes screenshots dropped into a question reply", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
+      configureFixture(nextFixture) {
+        nextFixture.pendingRequests = pendingQuestions(true, true, "question-attachment-preview");
+        nextFixture.serverConfig = {
+          ...nextFixture.serverConfig,
+          environment: {
+            environmentId: BROWSER_ENVIRONMENT_ID,
+            label: "Browser test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "2.0.0",
+            orchestrationProtocolVersion: 2,
+            capabilities: {
+              repositoryIdentity: false,
+              questionAttachments: true,
+              attachmentUploads: true,
+            },
+          },
+        };
+      },
+    });
+    const question = page.getByRole("region", { name: "Which settings should I use?" });
+    await expect
+      .element(question.getByRole("button", { name: "Attach files to this answer" }))
+      .toBeVisible();
+    const editor = question.getByRole("textbox", { name: "Reply to question" }).element();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 2;
+    const png = Uint8Array.from(atob(canvas.toDataURL().split(",")[1]!), (byte) =>
+      byte.charCodeAt(0),
+    );
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([png], "screenshot.png", { type: "image/png" }));
+    editor.dispatchEvent(
+      new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
+    );
+
+    const preview = question.getByRole("button", { name: "Preview screenshot.png" });
+    await preview.click();
+    const dialog = page.getByRole("dialog", { name: "Expanded preview of screenshot.png" });
+    await expect.element(dialog.getByRole("img", { name: "screenshot.png" })).toBeVisible();
+    await userEvent.keyboard("1{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(question).toBeVisible();
+
+    const fileInput = mounted.host.querySelector<HTMLInputElement>(
+      'form[data-chat-composer-form] input[type="file"]',
+    )!;
+    const pickReplacement = async (file: File) => {
+      await question.getByRole("button", { name: "Replace screenshot.png" }).click();
+      expect(fileInput.multiple).toBe(false);
+      const files = new DataTransfer();
+      files.items.add(file);
+      fileInput.files = files.files;
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    await pickReplacement(new File([], "empty.png", { type: "image/png" }));
+    await expect.element(preview).toBeVisible();
+    await pickReplacement(new File([png], "replacement.png", { type: "image/png" }));
+    const replacement = question.getByRole("button", { name: "Preview replacement.png" });
+    await expect.element(replacement).toBeVisible();
+    await expect.element(preview).not.toBeInTheDocument();
+
+    await question.getByRole("button", { name: /Default settings/ }).click();
+    const nextQuestion = page.getByRole("region", { name: "Which tests should I run?" });
+    await expect.element(nextQuestion).toBeVisible();
+    await expect
+      .element(nextQuestion.getByRole("list", { name: "Attachments for this question" }))
+      .not.toBeInTheDocument();
+    await nextQuestion.getByRole("button", { name: "Previous question" }).click();
+    await expect.element(replacement).toBeVisible();
+    await question.getByRole("button", { name: "Remove replacement.png" }).click();
+    await expect.element(replacement).not.toBeInTheDocument();
+  });
+
   it("submits a final suggested answer with one click", async () => {
     await using mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -1757,15 +1989,18 @@ describe("ChatView browser behavior (full app)", () => {
   });
 
   it("cancels a late custom-answer transcript when a fixed choice advances the question", async () => {
+    const requestId = "dictation-suggested-answer";
     const recording = mockDictationTranscription();
     updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));
     await using mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: createEmptyThreadSnapshot(),
       configureFixture: (fixture) => {
-        fixture.pendingRequests = pendingQuestions(true, true);
+        fixture.pendingRequests = pendingQuestions(true, true, requestId);
       },
     });
+    await page.getByRole("textbox", { name: "Reply to question" }).click();
+    await userEvent.keyboard("A custom draft");
     await page.getByRole("button", { name: /^Dictate/ }).click();
     await expect.poll(() => useComposerDictationSession.getState().state.phase).toBe("recording");
     await page.getByRole("button", { name: "Next question", exact: true }).click();
@@ -1803,7 +2038,7 @@ describe("ChatView browser behavior (full app)", () => {
     await expect
       .poll(() => wsRequests.find((request) => request.type === "runtime-request.respond"))
       .toMatchObject({
-        requestId: ANSWER_REQUEST_ID,
+        requestId,
         answers: { first: "default", second: "Run smoke tests" },
       });
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
@@ -1881,6 +2116,86 @@ describe("ChatView browser behavior (full app)", () => {
     expect(inSidebar("Empty thread,")).toBe(false);
     await waitForComposerEditor();
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+  });
+
+  it("counts only top-level Active tasks when child threads follow a Wrapped parent", async () => {
+    const childId = "wrapped-parent-child" as ThreadId;
+    const helperId = "wrapped-parent-helper" as ThreadId;
+    const snapshot = addThreadToSnapshot(
+      addThreadToSnapshot(createEmptyThreadSnapshot(), childId),
+      helperId,
+    );
+    await using _mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID
+            ? { ...thread, settledAt: thread.updatedAt ?? thread.createdAt }
+            : {
+                ...thread,
+                title: thread.id === childId ? "Overmind · Nested work" : "Background helper",
+                lineage: {
+                  parentThreadId: THREAD_ID,
+                  relationshipToParent: "subagent",
+                  rootThreadId: THREAD_ID,
+                },
+              },
+        ),
+      },
+    });
+    const active = page.getByRole("tab", { name: /^Active/ });
+    await expect.element(active).toHaveTextContent(/^Active\s*0$/);
+    await expect.element(page.getByText("Nothing open. Start a new thread above.")).toBeVisible();
+    await page.getByRole("tab", { name: /^Wrapped/ }).click();
+    await expect
+      .element(page.getByRole("button", { name: /^Overmind · Nested work,/ }))
+      .toBeVisible();
+  });
+
+  it("keeps project icons in sync between Agents and window tabs", async () => {
+    const appearance = useWorkspaceAppearanceStore.getState();
+    useWorkspaceAppearanceStore.setState({
+      showProjectTabIcons: false,
+      projectTabIconOverrides: {},
+    });
+    const snapshot = createEmptyThreadSnapshot();
+    const icon = "🎛️";
+    try {
+      await using mounted = await mountChatView({
+        viewport: { name: "wide-project-icons", width: 1600, height: 1000 },
+        snapshot: {
+          ...snapshot,
+          projects: snapshot.projects.map((project) => ({
+            ...project,
+            projectIcon: { kind: "emoji", emoji: icon },
+          })),
+        },
+      });
+      const breadcrumbSelector = '[data-slot="agents-project-breadcrumb"]';
+      const tabSelector = '[data-slot="workspace-project-tab"][data-active="true"]';
+      const textIn = (selector: string) => mounted.host.querySelector(selector)?.textContent;
+      const workspaceActions = page.getByRole("region", { name: "Workspace actions" });
+      const toggleWorkspaceActions = page.getByRole("button", { name: "Toggle workspace actions" });
+      await expect.element(toggleWorkspaceActions).toBeVisible();
+      if (toggleWorkspaceActions.element().getAttribute("aria-expanded") !== "true") {
+        await toggleWorkspaceActions.click();
+      }
+      await expect.poll(() => textIn(breadcrumbSelector)).toBe("Agents/Project");
+      await expect.poll(() => textIn(tabSelector)).toBe("Project");
+      await expect.element(workspaceActions.getByText(icon)).toBeVisible();
+
+      appearance.setShowProjectTabIcons(true);
+      await expect.poll(() => textIn(breadcrumbSelector)).toContain(icon);
+      await expect.poll(() => textIn(tabSelector)).toContain(icon);
+
+      appearance.setProjectTabIconOverride(PROJECT_ID, false);
+      await expect.poll(() => textIn(breadcrumbSelector)).toBe("Agents/Project");
+      await expect.poll(() => textIn(tabSelector)).toBe("Project");
+      await expect.element(workspaceActions.getByText(icon)).toBeVisible();
+    } finally {
+      useWorkspaceAppearanceStore.setState(appearance);
+    }
   });
 
   it("focuses and selects the sidebar thread title as soon as Rename opens", async () => {
@@ -1984,26 +2299,24 @@ describe("ChatView browser behavior (full app)", () => {
       createEmptyThreadSnapshot(),
       "compact-sidebar-second-thread" as ThreadId,
     );
-    const sidebar = page.elementLocator(document.body).getByRole("button", {
-      name: "Project",
-      exact: true,
-    });
+    const sidebar = (expanded: boolean) =>
+      page.getByRole("button", { name: "Project", exact: true, expanded });
     const getMultilineRows = () =>
       document.querySelectorAll(".agents-tab [data-sidebar-folder-row='multiline']");
     {
       await using _mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
-      await expect.element(sidebar).toHaveAttribute("aria-expanded", "true");
+      await expect.element(sidebar(true)).toBeVisible();
       await expect.poll(() => getMultilineRows().length).toBe(2);
       expect(getMultilineRows()[1]?.textContent).toContain("main");
 
-      (sidebar.element() as HTMLButtonElement).focus();
+      (sidebar(true).element() as HTMLButtonElement).focus();
       await userEvent.keyboard("{Enter}");
-      await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+      await expect.element(sidebar(false)).toBeVisible();
       await expect.poll(() => getMultilineRows().length).toBe(1);
       expect(getMultilineRows()[0]?.querySelector('[aria-current="page"]')).not.toBeNull();
     }
     await using _remounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
-    await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
+    await expect.element(sidebar(false)).toBeVisible();
     await expect.poll(() => getMultilineRows().length).toBe(1);
   });
 
@@ -2245,6 +2558,44 @@ describe("ChatView browser behavior (full app)", () => {
     ).toBe(false);
   });
 
+  it("opens the existing issue intake and Command Palette from Quick Actions", async () => {
+    updateClientSettings((settings) => ({
+      ...settings,
+      quickActions: { ...settings.quickActions, enabled: true },
+    }));
+    await using _mounted = await mountChatView({
+      viewport: { name: "quick-actions", width: 1360, height: 940 },
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture(next) {
+        next.serverConfig = {
+          ...next.serverConfig,
+          keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS],
+        };
+      },
+    });
+    await waitForServerConfigToApply();
+    const openWheel = async () => {
+      await userEvent.keyboard(
+        isMacPlatform(navigator.platform)
+          ? "{Meta>}{Alt>}k{/Alt}{/Meta}"
+          : "{Control>}{Alt>}k{/Alt}{/Control}",
+      );
+      await page.getByRole("button", { name: "More actions" }).click();
+    };
+    await openWheel();
+    await page.getByRole("button", { name: "Issues", exact: true }).click();
+    await page.getByRole("button", { name: "Start from an issue", exact: true }).click();
+    const issue = page.getByRole("dialog", { name: "Start from an issue" });
+    await expect.element(issue.getByLabelText("Issue link")).toHaveFocus();
+    await issue.getByRole("button", { name: "Cancel" }).click();
+
+    await openWheel();
+    await page.getByRole("button", { name: "Find & open", exact: true }).click();
+    await page.getByRole("button", { name: "Command Palette", exact: true }).click();
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await expect.element(palette.getByRole("combobox")).toHaveFocus();
+  });
+
   it("opens the surface launcher with modifier T only for an open right panel outside the terminal", async () => {
     await using mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -2258,7 +2609,7 @@ describe("ChatView browser behavior (full app)", () => {
     });
     await waitForServerConfigToApply();
     const editor = await waitForComposerEditor();
-    const allSurfaces = page.getByRole("tab", { name: "All surfaces" });
+    const allSurfaces = page.getByRole("button", { name: "All surfaces" });
     const isMac = isMacPlatform(navigator.platform);
     const pressModifierT = (target: HTMLElement) =>
       target.dispatchEvent(
@@ -2277,7 +2628,7 @@ describe("ChatView browser behavior (full app)", () => {
     expect(useRightPanelStore.getState().isOpen).toBe(false);
 
     useRightPanelStore.getState().openPanel("diff");
-    await expect.element(allSurfaces).toHaveAttribute("aria-selected", "false");
+    await expect.element(allSurfaces).toHaveAttribute("aria-pressed", "false");
 
     const terminalInput = document.createElement("textarea");
     terminalInput.className = "xterm-helper-textarea";
@@ -2289,7 +2640,192 @@ describe("ChatView browser behavior (full app)", () => {
 
     editor.focus();
     expect(pressModifierT(editor)).toBe(false);
-    await expect.element(allSurfaces).toHaveAttribute("aria-selected", "true");
+    await expect.element(allSurfaces).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("jumps from an Agents transcript search result to the requested historical message", async () => {
+    const match = {
+      sourceThreadId: THREAD_ID,
+      sourceItemId: "old-search-item",
+      messageId: "old-search-message",
+      role: "assistant",
+      snippet: "Actual older needle result",
+    };
+    await using mounted = await mountChatView({
+      viewport: { name: "wide-search", width: 1450, height: 1000 },
+      snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false }),
+      configureFixture(current) {
+        current.threadFind = (body) => {
+          if (body._tag === ORCHESTRATION_V2_WS_METHODS.searchThreads) {
+            return {
+              matches: [
+                {
+                  threadId: THREAD_ID,
+                  projectId: PROJECT_ID,
+                  threadTitle: "Browser test thread",
+                  source: match.role,
+                  sourceItemId: match.sourceItemId,
+                  messageId: match.messageId,
+                  messageCreatedAt: NOW_ISO,
+                  snippet: match.snippet,
+                },
+              ],
+              titleMatches: [],
+            };
+          }
+          if (body._tag === ORCHESTRATION_V2_WS_METHODS.searchThread) {
+            return {
+              matches: [
+                {
+                  ...match,
+                  sourceItemId: "more-recent-item",
+                  messageId: "more-recent-message",
+                  snippet: "Different needle result",
+                },
+                match,
+              ],
+              truncated: false,
+            };
+          }
+          return {
+            items: [
+              {
+                sourceThreadId: THREAD_ID,
+                sourceItemId: match.sourceItemId,
+                visibility: "local",
+                position: 1,
+                item: {
+                  id: match.sourceItemId,
+                  messageId: match.messageId,
+                  threadId: THREAD_ID,
+                  type: "assistant_message",
+                  text: match.snippet,
+                },
+              },
+            ],
+          };
+        };
+      },
+    });
+    await waitForComposerEditor();
+    const search = page.getByRole("combobox", { name: "Search tasks" });
+    await search.fill("needle");
+    await expect
+      .element(page.getByRole("option", { name: /Actual older needle result/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect
+      .element(page.getByRole("searchbox", { name: "Find in conversation" }))
+      .toHaveValue("needle");
+    const earlier = page.getByRole("region", { name: "Earlier conversation messages" });
+    await expect.element(earlier).toHaveTextContent(match.snippet);
+    expect(wsRequests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          _tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
+          projectId: PROJECT_ID,
+          includeTitles: true,
+          query: "needle",
+        }),
+        expect.objectContaining({
+          _tag: ORCHESTRATION_V2_WS_METHODS.getThreadFindContext,
+          sourceItemId: match.sourceItemId,
+        }),
+      ]),
+    );
+  });
+
+  it("forks from the selected assistant response and waits for the new thread to arrive", async () => {
+    updateClientSettings((settings) => ({ ...settings, toolCallVisibility: "showAll" }));
+    const responses = [
+      createAssistantMessage({
+        id: "earlier-fork-response" as MessageId,
+        text: "Earlier response to fork",
+        offsetSeconds: 1,
+      }),
+      createAssistantMessage({
+        id: "later-fork-response" as MessageId,
+        text: "Later response",
+        offsetSeconds: 2,
+      }),
+      createAssistantMessage({
+        id: "unfinished-fork-response" as MessageId,
+        text: "Unfinished response",
+        offsetSeconds: 3,
+      }),
+    ];
+    const runIds = ["earlier-fork-run", "later-fork-run", "unfinished-fork-run"];
+    const snapshot = createEmptyThreadSnapshot();
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) => ({ ...thread, messages: responses })),
+      },
+      configureFixture(next) {
+        next.pendingRequests = {
+          threadId: THREAD_ID,
+          records: {
+            runtimeRequests: [],
+            turnItems: responses.map((message, index) => ({
+              type: "assistant_message",
+              id: `fork-response-item-${index}`,
+              threadId: THREAD_ID,
+              runId: runIds[index]!,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: index + 1,
+              status: index === 2 ? "running" : "completed",
+              title: null,
+              startedAt: message.createdAt,
+              completedAt: index === 2 ? null : message.updatedAt,
+              updatedAt: message.updatedAt,
+              messageId: message.id,
+              text: message.text,
+              streaming: index === 2,
+              attachments: [],
+            })),
+          },
+        };
+      },
+    });
+    const forkLabel = "Fork from this response";
+    await expect.element(page.getByRole("button", { name: forkLabel }).first()).toBeEnabled();
+    const response = (id: MessageId) =>
+      page.elementLocator(mounted.host.querySelector(`[data-message-id="${id}"]`)!);
+    const earlier = response(responses[0]!.id).getByRole("button", { name: forkLabel });
+    const later = response(responses[1]!.id).getByRole("button", { name: forkLabel });
+    const unfinished = response(responses[2]!.id);
+    await expect.element(later).toBeEnabled();
+    await expect.element(unfinished).toBeInTheDocument();
+    await expect
+      .element(unfinished.getByRole("button", { name: forkLabel }))
+      .not.toBeInTheDocument();
+    (earlier.element() as HTMLButtonElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const forkCommands = () =>
+      wsRequests.filter(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+          request.type === "thread.fork",
+      );
+    await expect.poll(forkCommands).toEqual([
+      expect.objectContaining({
+        sourceThreadId: THREAD_ID,
+        sourcePoint: { type: "run", runId: runIds[0] },
+      }),
+    ]);
+    await expect.element(earlier).toBeDisabled();
+    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+
+    const forkId = forkCommands()[0]!.targetThreadId as ThreadId;
+    fixture.snapshot = addThreadToSnapshot(fixture.snapshot, forkId);
+    syncServerReadModelToAtoms(fixture.snapshot, BROWSER_ENVIRONMENT_ID);
+    await expect.poll(() => mounted.router.state.location.pathname.endsWith(forkId)).toBe(true);
+    await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   });
 
   it("finds older conversation messages beyond the loaded transcript", async () => {
@@ -2455,17 +2991,17 @@ describe("ChatView browser behavior (full app)", () => {
 
   it.each([
     { provider: "Codex", version: null, explicitQueue: false, controlsGoal: true },
-    { provider: "Codex", version: null, explicitQueue: true, controlsGoal: false },
+    { provider: "Codex", version: null, explicitQueue: true, controlsGoal: false, narrow: true },
     { provider: "OpenCode", version: "2.2.5", explicitQueue: false, controlsGoal: true },
     { provider: "OpenCode", version: "2.2.5", explicitQueue: true, controlsGoal: false },
     { provider: "OpenCode", version: "2.0.18", explicitQueue: false, controlsGoal: false },
     { provider: "Claude", version: null, explicitQueue: false, controlsGoal: true },
   ])(
     "routes a busy $provider goal ($version, explicit Queue $explicitQueue)",
-    async ({ provider, version, explicitQueue, controlsGoal }) => {
+    async ({ provider, version, explicitQueue, controlsGoal, narrow }) => {
       updateClientSettings((settings) => ({ ...settings, followUpBehavior: "queue" }));
       await using mounted = await mountChatView({
-        viewport: DEFAULT_VIEWPORT,
+        viewport: narrow ? { name: "narrow", width: 440, height: 900 } : DEFAULT_VIEWPORT,
         snapshot: createAssistantHeavySnapshot({ includeProposedPlan: false, running: true }),
         configureFixture(fixture) {
           if (provider === "Codex") return;
@@ -2499,7 +3035,26 @@ describe("ChatView browser behavior (full app)", () => {
       const text = "/goal improve the branch review";
       await userEvent.keyboard(text);
       if (explicitQueue) {
-        await page.getByRole("button", { name: "Queue", exact: true }).click();
+        const queue = page.getByRole("button", { name: "Queue", exact: true });
+        if (narrow) {
+          const toggle = page.getByRole("button", { name: "More: attach, send later" });
+          await toggle.click();
+          const stop = page.getByRole("button", { name: "Stop generation", exact: true });
+          const schedule = page.getByRole("button", { name: "Send later", exact: true });
+          await expect.element(schedule).toBeVisible();
+          const footer = queue.element().closest("[data-chat-composer-footer]")!;
+          const bounds = footer.getBoundingClientRect();
+          for (const key of [queue, stop, schedule]) {
+            const button = key.element();
+            const box = button.getBoundingClientRect();
+            expect(box.left).toBeGreaterThanOrEqual(bounds.left);
+            expect(box.right).toBeLessThanOrEqual(bounds.right);
+          }
+          expect((queue.element() as HTMLElement).offsetWidth).toBe(
+            (stop.element() as HTMLElement).offsetWidth,
+          );
+        }
+        await queue.click();
       } else {
         await userEvent.keyboard("{Enter}");
       }
@@ -2879,6 +3434,169 @@ describe("ChatView browser behavior (full app)", () => {
     await expect.poll(elapsedText).toContain(" • ");
     const initialText = elapsedText();
     await expect.poll(elapsedText).not.toBe(initialText);
+  });
+
+  it("keeps ordinary typing in the editor and sends the latest draft", async () => {
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(editor);
+    await userEvent.keyboard("A");
+    await waitForLayout();
+    expect(commitsSoFar()).toBeGreaterThan(0);
+    startCounting();
+    try {
+      await userEvent.keyboard(" simple typing check");
+      await expect.poll(() => editor.textContent).toBe("A simple typing check");
+      await waitForLayout();
+    } finally {
+      const report = stopCounting();
+      expect(report.components.ChatView ?? 0).toBeLessThanOrEqual(2);
+      console.log("Composer typing renders", {
+        keystrokes: " simple typing check".length,
+        chat: report.components.ChatView ?? 0,
+        editor: report.components.ThreadComposerEditor ?? 0,
+      });
+    }
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect
+      .poll(() =>
+        wsRequests.some(
+          (request) =>
+            request.type === "message.dispatch" &&
+            JSON.stringify(request).includes("A simple typing check"),
+        ),
+      )
+      .toBe(true);
+  });
+
+  it("updates a streaming assistant row without rerendering the conversation", async () => {
+    const message = {
+      ...createAssistantMessage({
+        id: "msg-live-render-isolation" as MessageId,
+        text: "Streaming",
+        offsetSeconds: 6,
+      }),
+      streaming: true,
+    };
+    const base = createEmptyThreadSnapshot({ sessionStatus: "running" });
+    const snapshot = {
+      ...base,
+      threads: base.threads.map((thread) => ({ ...thread, messages: [message] })),
+    };
+    await using mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+    const answer =
+      mounted.host.querySelector<HTMLElement>(`[data-message-id="${message.id}"]`) ??
+      (await waitForElement(
+        () => mounted.host.querySelector<HTMLElement>(`[data-message-id="${message.id}"]`),
+        "Assistant row did not mount.",
+      ));
+    await waitForLayout();
+    startCounting();
+    try {
+      for (let index = 0; index < 8; index += 1) {
+        const text = `Streaming ${"part ".repeat(index)}${index}`;
+        rpcFixture.streamLatestMessage(
+          THREAD_ID,
+          {
+            ...fixture,
+            snapshot: {
+              ...snapshot,
+              threads: snapshot.threads.map((thread) => ({
+                ...thread,
+                messages: [{ ...message, text }],
+              })),
+            },
+          },
+          snapshot.snapshotSequence + index + 1,
+        );
+        await vi.waitFor(() => expect(answer.textContent).toContain(text), { interval: 10 });
+      }
+    } finally {
+      const report = stopCounting();
+      expect(report.components.StreamingAssistantMarkdown).toBeGreaterThan(0);
+      expect(report.components.ChatView ?? 0).toBeLessThanOrEqual(2);
+      console.log("Assistant streaming renders", {
+        updates: 8,
+        chat: report.components.ChatView ?? 0,
+        assistantMarkdown: report.components.StreamingAssistantMarkdown ?? 0,
+      });
+    }
+  });
+
+  it("windows a long transcript and restores the same reading row after switching", async () => {
+    const messages = Array.from({ length: 100 }, (_, index) =>
+      createAssistantMessage({
+        id: `transcript-window-${index}` as MessageId,
+        text: `Review entry ${index} ${"with enough detail for multiple lines ".repeat(5)}`,
+        offsetSeconds: index + 1,
+      }),
+    );
+    const secondId = "transcript-window-second" as ThreadId;
+    const snapshot = addThreadToSnapshot(createEmptyThreadSnapshot(), secondId);
+    await using mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID ? { ...thread, messages } : thread,
+        ),
+      },
+    });
+    const scroll = await waitForMessageScrollContainer(mounted.host);
+    const rows = () => scroll.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
+    await waitForElement(
+      () => scroll.querySelector('[aria-setsize="100"]'),
+      "Timeline did not window.",
+    );
+    await expect.poll(() => rows().length).toBeLessThan(44);
+    const mountedAtEnd = rows().length;
+    await scrollMessageContainerTo(scroll, Math.floor(scroll.scrollHeight / 3));
+    await waitForLayout();
+    const firstVisible = Array.from(rows()).find(
+      (row) => row.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top + 24,
+    )!;
+    const rowId = firstVisible.dataset.timelineRowId!;
+    expect(rowId).toMatch(/^transcript-window-/);
+    const priorTop = firstVisible.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    expect(
+      peekTimelineReadingPosition(
+        scopedThreadKey(scopeThreadRef(BROWSER_ENVIRONMENT_ID, THREAD_ID)),
+      )?.rowId,
+    ).toBe(rowId);
+    startCounting();
+    try {
+      await mounted.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: BROWSER_ENVIRONMENT_ID, threadId: secondId },
+      });
+      await waitForComposerEditor();
+      await mounted.router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: BROWSER_ENVIRONMENT_ID, threadId: THREAD_ID },
+      });
+      await expect
+        .poll(() => {
+          const current = mounted.host.querySelector<HTMLElement>('[data-chat-messages="true"]');
+          const row = current?.querySelector<HTMLElement>(`[data-timeline-row-id="${rowId}"]`);
+          if (!current || !row) return Infinity;
+          return Math.abs(
+            row.getBoundingClientRect().top - current.getBoundingClientRect().top - priorTop,
+          );
+        })
+        .toBeLessThanOrEqual(5);
+    } finally {
+      const report = stopCounting();
+      expect(report.components.ChatView ?? 0).toBeGreaterThan(0);
+      console.log("Timeline switch render counts", {
+        transcriptRows: messages.length,
+        mountedAtEnd,
+        commits: report.commits,
+        chatViews: report.components.ChatView,
+      });
+    }
   });
 
   it("keeps user scroll position stable while new assistant content arrives", async () => {
@@ -3576,6 +4294,286 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  it("resumes a reopened thread from a persisted projection cursor", async () => {
+    const threadId = "persisted-projection-thread" as ThreadId;
+    const cacheKey = threadProjectionCacheKey(BROWSER_ENVIRONMENT_ID, threadId);
+    const text = "The transcript survives a reopened workspace";
+    const base = createSnapshotForTargetUser({
+      targetMessageId: "persisted-projection-message" as MessageId,
+      targetText: text,
+    });
+    const snapshot = {
+      ...base,
+      threads: base.threads.map((thread) =>
+        thread.id === THREAD_ID
+          ? {
+              ...thread,
+              id: threadId,
+              ...(thread.session ? { session: { ...thread.session, threadId } } : {}),
+            }
+          : thread,
+      ),
+    };
+    const mount = () =>
+      mountChatView({
+        viewport: DEFAULT_VIEWPORT,
+        snapshot,
+        initialEntry: `/${BROWSER_ENVIRONMENT_ID}/${threadId}`,
+      });
+    const requests = () =>
+      wsRequests.filter(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.subscribeThread &&
+          request.threadId === threadId,
+      );
+    await removeCachedThreadProjection(cacheKey);
+    try {
+      {
+        await using _first = await mount();
+        await expect.element(page.getByText(text, { exact: true })).toBeVisible();
+        await expect
+          .poll(async () => (await loadCachedThreadProjection(cacheKey))?.snapshotSequence)
+          .toBe(snapshot.snapshotSequence);
+      }
+      await using _second = await mount();
+      await expect.poll(() => requests().at(-1)?.afterSequence).toBe(snapshot.snapshotSequence);
+      expect(requests().at(-1)?.requestCompletionMarker).toBe(true);
+      await expect.element(page.getByText(text, { exact: true })).toBeVisible();
+    } finally {
+      await removeCachedThreadProjection(cacheKey);
+    }
+  });
+
+  it("hands a prefetched subthread to chat without starting a closed companion tool", async () => {
+    const nextThreadId = "next-thread-browser-test" as ThreadId;
+    const nextScope = `${BROWSER_ENVIRONMENT_ID}:${nextThreadId}`;
+    const snapshot = addThreadToSnapshot(createEmptyThreadSnapshot(), nextThreadId);
+    const threads = snapshot.threads.map((thread) =>
+      thread.id === nextThreadId
+        ? {
+            ...thread,
+            title: "Overmind · Review fixtures",
+            lineage: {
+              parentThreadId: THREAD_ID,
+              relationshipToParent: "subagent" as const,
+              rootThreadId: THREAD_ID,
+            },
+          }
+        : thread,
+    );
+    await using mounted = await mountChatView({
+      viewport: { name: "wide-companion", width: 1600, height: 1000 },
+      snapshot: { ...snapshot, threads },
+    });
+    await waitForComposerEditor();
+    const toggle = page.getByRole("button", { name: "Toggle companion side panel" });
+    await toggle.click();
+    await page.getByRole("button", { name: "Files Navigate the project" }).click();
+    await expect
+      .element(page.getByRole("tab", { name: "Files", exact: true }))
+      .toHaveAttribute("aria-selected", "true");
+    await page.getByRole("button", { name: "Close side panel" }).click();
+
+    const row = page.getByRole("button", { name: /^Overmind · Review fixtures,/ });
+    const detailRequests = () =>
+      wsRequests.filter(
+        (request) =>
+          request._tag === ORCHESTRATION_V2_WS_METHODS.subscribeThread &&
+          request.threadId === nextThreadId,
+      ).length;
+    row.element().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    await expect.poll(detailRequests).toBe(1);
+    expect(mounted.router.state.location.pathname.endsWith(THREAD_ID)).toBe(true);
+    await row.click({ position: { x: 16, y: 12 } });
+    await expect
+      .poll(() => mounted.router.state.location.pathname.endsWith(nextThreadId))
+      .toBe(true);
+    await expect.element(row).toHaveAttribute("aria-current", "page");
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(detailRequests()).toBe(1);
+    expect(useCompanionSurfaceStore.getState().workspaces[nextScope]).toBeUndefined();
+
+    await toggle.click();
+    await expect
+      .element(page.getByRole("tab", { name: "Files", exact: true }))
+      .toHaveAttribute("aria-selected", "true");
+    expect(useCompanionSurfaceStore.getState().workspaces[nextScope]?.tabs[0]?.kind).toBe("files");
+    await page
+      .getByRole("button", { name: /^Empty thread,/ })
+      .click({ position: { x: 16, y: 12 } });
+    await expect.poll(() => mounted.router.state.location.pathname.endsWith(THREAD_ID)).toBe(true);
+    await expect
+      .element(page.getByRole("tab", { name: "Files", exact: true }))
+      .toHaveAttribute("aria-selected", "true");
+  });
+
+  it("overlays the Agents workspace when a docked companion would squeeze the conversation", async () => {
+    localStorage.setItem("chat_diff_sidebar_width", "650");
+    await using mounted = await mountChatView({
+      viewport: { name: "wide-companion", width: 1600, height: 1000 },
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const toggle = page.getByRole("button", { name: "Toggle companion side panel" });
+    const files = page.getByRole("tab", { name: "Files", exact: true });
+    const sheet = page.getByRole("dialog", { name: "Agents side panel" });
+    const editor = await waitForComposerEditor();
+    editor.focus();
+    await userEvent.keyboard("Draft kept across resize");
+    await toggle.click();
+    await page.getByRole("button", { name: "Files Navigate the project" }).click();
+    await expect.element(files).toHaveAttribute("aria-selected", "true");
+    const sidebar = mounted.host.querySelector(".agents-inline-companion")!;
+    const gap = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
+    expect(gap.clientWidth).toBe(650);
+
+    // The window is still wider than the old 1180px breakpoint.
+    await page.viewport(1280, 1000);
+    await expect.element(sheet).toBeVisible();
+    await expect.element(files).toHaveAttribute("aria-selected", "true");
+    const agents = mounted.host.querySelector<HTMLElement>("[data-agents-workspace]")!;
+    const overlay = sheet.element().closest<HTMLElement>('[data-slot="sheet-viewport"]')!;
+    expect(overlay.getBoundingClientRect()).toEqual(agents.getBoundingClientRect());
+    expect(editor.isConnected).toBe(true);
+
+    await sheet.getByRole("button", { name: "Close side panel" }).click();
+    await expect.element(sheet).not.toBeInTheDocument();
+    await expect.element(toggle).toHaveFocus();
+    expect(editor.textContent).toContain("Draft kept across resize");
+    await toggle.click();
+    await expect.element(sheet).toBeVisible();
+    await expect.element(files).toHaveAttribute("aria-selected", "true");
+
+    await page.viewport(1600, 1000);
+    await expect.element(sheet).not.toBeInTheDocument();
+    await expect.element(files).toHaveAttribute("aria-selected", "true");
+    expect(editor.isConnected).toBe(true);
+    expect(editor.textContent).toContain("Draft kept across resize");
+  });
+
+  it.each(["normal", "maximized", "reduced motion"] as const)(
+    "closes the wide companion panel without animating layout in %s mode",
+    async (mode) => {
+      const reduced = mode === "reduced motion";
+      updateClientSettings((settings) => ({
+        ...settings,
+        reducedMotion: reduced ? "always" : "never",
+      }));
+      await using mounted = await mountChatView({
+        viewport: { name: "wide-companion", width: 1600, height: 1000 },
+        snapshot: createEmptyThreadSnapshot(),
+      });
+      const toggle = page.getByRole("button", { name: "Toggle companion side panel" });
+      await toggle.click();
+      if (mode === "normal") {
+        await mounted.router.navigate({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: BROWSER_ENVIRONMENT_ID, threadId: THREAD_ID },
+          search: { diff: "1" },
+        });
+      }
+      if (mode === "maximized")
+        await page.getByRole("button", { name: "Expand side panel" }).click();
+      const sidebar = mounted.host.querySelector<HTMLElement>(".agents-inline-companion")!;
+      const panel = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+      const gap = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
+      const width = panel.offsetWidth;
+      const transitions = new Map<string, number>();
+      panel.addEventListener("transitionrun", (event) => {
+        if (event.target === panel) {
+          transitions.set(event.propertyName, panel.offsetWidth);
+        }
+      });
+      const close = page.getByRole("button", { name: "Close side panel" });
+      (close.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      if (mode === "normal") {
+        await expect.poll(() => mounted.router.state.location.search.diff).toBeUndefined();
+      }
+      expect(panel.inert).toBe(true);
+      expect(gap.getAnimations()).toHaveLength(0);
+      await expect.element(toggle).toHaveFocus();
+      await expect.poll(() => getComputedStyle(panel).visibility).toBe("hidden");
+      if (reduced) {
+        expect(transitions.size).toBe(0);
+      } else {
+        expect(transitions.get("translate")).toBe(width);
+        expect(transitions.has("right")).toBe(false);
+      }
+      expect(gap.getBoundingClientRect().width).toBe(0);
+    },
+  );
+
+  it("keeps one close control for the docked Diffs panel and dismisses it before router cleanup", async () => {
+    await using mounted = await mountChatView({
+      viewport: { name: "wide-companion", width: 1600, height: 1000 },
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    const toggle = page.getByRole("button", { name: "Toggle companion side panel" });
+    await toggle.click();
+    await mounted.router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: BROWSER_ENVIRONMENT_ID, threadId: THREAD_ID },
+      search: { diff: "1" },
+    });
+    const close = page.getByRole("button", { name: "Close side panel" });
+    await expect.element(close).toBeVisible();
+    await expect.element(toggle).not.toBeInTheDocument();
+    const navigate = mounted.router.navigate.bind(mounted.router);
+    let finishClose = () => {};
+    const pendingUrlCleanup = new Promise<void>((resolve) => {
+      finishClose = resolve;
+    });
+    const pendingClose = vi
+      .spyOn(mounted.router, "navigate")
+      .mockImplementationOnce(async (options) => {
+        await pendingUrlCleanup;
+        return navigate(options);
+      });
+    try {
+      await close.click();
+      expect(pendingClose).toHaveBeenCalledOnce();
+      expect(mounted.router.state.location.search.diff).toBe("1");
+      await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+      await toggle.click();
+      await expect.element(close).toBeVisible();
+      await expect.element(toggle).not.toBeInTheDocument();
+      finishClose();
+      await expect.poll(() => mounted.router.state.location.search.diff).toBeUndefined();
+      await expect.element(close).toBeVisible();
+      await expect.element(toggle).not.toBeInTheDocument();
+    } finally {
+      finishClose();
+      pendingClose.mockRestore();
+    }
+  });
+
+  it("closes individual companion tool tabs without closing the panel", async () => {
+    await using _mounted = await mountChatView({
+      viewport: { name: "wide-companion", width: 1600, height: 1000 },
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    useRightPanelStore.getState().openPanel("diff");
+    const tabs = page.getByRole("tablist", { name: "Open surfaces" });
+    const diff = tabs.getByRole("tab", { name: "Diff" });
+    const files = tabs.getByRole("tab", { name: "Files" });
+    const launcher = page.getByRole("button", { name: "All surfaces" });
+
+    await expect.element(diff).toHaveAttribute("aria-selected", "true");
+    await launcher.click();
+    await page.getByRole("button", { name: "Files Navigate the project" }).click();
+    await expect.element(files).toHaveAttribute("aria-selected", "true");
+    await tabs.getByRole("button", { name: "Close Files tab" }).click();
+    await expect.element(files).not.toBeInTheDocument();
+    await expect.element(launcher).toHaveAttribute("aria-pressed", "true");
+
+    await diff.click();
+    (diff.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Delete}");
+    await expect.element(diff).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Choose a surface" })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
+  });
+
   it("uses compact workspace actions with the sidebar open and widens only when collapsed", async () => {
     const mounted = await mountChatView({
       viewport: { name: "wide", width: 1600, height: 1000 },
@@ -3632,6 +4630,75 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  const mcpProviderThreadId = "workspace-sign-in-provider-thread";
+  const mcpSignInRequests = {
+    threadId: THREAD_ID,
+    records: {
+      activeProviderThreadId: mcpProviderThreadId,
+      runtimeRequests: [],
+      turnItems: ["cloudflare", "github"].map(
+        (server, index) =>
+          ({
+            type: "system_notice",
+            id: `${server}-sign-in`,
+            threadId: THREAD_ID,
+            runId: null,
+            nodeId: null,
+            providerThreadId: mcpProviderThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: index + 1,
+            status: "completed",
+            title: `Sign in to ${server}`,
+            message: `The ${server} MCP server needs authorization.`,
+            startedAt: NOW_ISO,
+            completedAt: NOW_ISO,
+            updatedAt: NOW_ISO,
+            mcpSignIn: { server },
+          }) as const,
+      ),
+    },
+  } satisfies TestFixture["pendingRequests"];
+
+  it("hides saved work log entries and banners for disabled MCP connectors", async () => {
+    const mounted = await mountChatView({
+      viewport: { name: "disabled-mcp-sign-in", width: 1360, height: 900 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "disabled-mcp-sign-in" as MessageId,
+        targetText: "hi",
+      }),
+      configureFixture: (next) => {
+        next.pendingRequests = mcpSignInRequests;
+        const settings = next.serverConfig.settings;
+        next.serverConfig = {
+          ...next.serverConfig,
+          settings: {
+            ...settings,
+            providers: {
+              ...settings.providers,
+              codex: {
+                ...settings.providers.codex,
+                launchArgs: "-c mcp_servers.cloudflare.enabled=false",
+              },
+            },
+          },
+        };
+      },
+    });
+    try {
+      updateClientSettings((settings) => ({ ...settings, toolCallVisibility: "showAll" }));
+      await expect.element(page.getByText("github needs authorization")).toBeVisible();
+      await expect.element(page.getByText("Sign in to github", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("Sign in to cloudflare")).not.toBeInTheDocument();
+      await expect
+        .element(page.getByText("cloudflare needs authorization"))
+        .not.toBeInTheDocument();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("aligns grouped sign-in with the error banner and keeps workspace actions clear", async () => {
     const mounted = await mountChatView({
       viewport: { name: "workspace-sign-in", width: 1360, height: 900 },
@@ -3640,34 +4707,7 @@ describe("ChatView browser behavior (full app)", () => {
         targetText: "hi",
       }),
       configureFixture: (nextFixture) => {
-        nextFixture.pendingRequests = {
-          threadId: THREAD_ID,
-          records: {
-            runtimeRequests: [],
-            turnItems: ["cloudflare", "github"].map(
-              (server, index) =>
-                ({
-                  type: "system_notice",
-                  id: `${server}-sign-in`,
-                  threadId: THREAD_ID,
-                  runId: null,
-                  nodeId: null,
-                  providerThreadId: "workspace-sign-in-provider-thread",
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: index + 1,
-                  status: "completed",
-                  title: `Sign in to ${server}`,
-                  message: `The ${server} MCP server needs authorization.`,
-                  startedAt: NOW_ISO,
-                  completedAt: NOW_ISO,
-                  updatedAt: NOW_ISO,
-                  mcpSignIn: { server },
-                }) as const,
-            ),
-          },
-        };
+        nextFixture.pendingRequests = mcpSignInRequests;
       },
     });
     try {

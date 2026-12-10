@@ -448,6 +448,54 @@ describe("terminal input approval wire output", () => {
   });
 });
 
+describe("Dock preset proposal wire output", () => {
+  const proposal = {
+    dockPresetProposal: {
+      projectId: ProjectId.make("project-dock"),
+      presets: [{ label: "Frontend", command: "bun run dev", cwd: "apps/web" }],
+    },
+  };
+  const item = {
+    ...base,
+    nativeItemRef: {
+      driver: ProviderDriverKind.make("codex"),
+      nativeId: "dock-preset-proposal",
+      strength: "strong" as const,
+    },
+    toolName: "t3-code.propose_dock_presets",
+    output: { structuredContent: proposal },
+  };
+
+  it("carries the project-bound proposal through live and detail reads", () => {
+    const wire = projectTurnItemForWire(item);
+    expect(wire).toHaveProperty("output", proposal);
+    expect(projectTurnItemForWire(wire)).toEqual(wire);
+    expect(projectTurnItemForDetail(item)).toHaveProperty("output", proposal);
+    expect(
+      projectTurnItemForWire({
+        ...item,
+        toolName: "mcp__t3-code__propose_dock_presets",
+        nativeItemRef: { ...item.nativeItemRef, driver: ProviderDriverKind.make("claudeAgent") },
+        output: [{ type: "text", text: JSON.stringify(proposal) }],
+      }),
+    ).toHaveProperty("output", proposal);
+  });
+
+  it("discards invalid, unfinished and unauthenticated provider-shaped proposals", () => {
+    for (const changed of [
+      { output: { ...proposal, isError: true } },
+      { output: { dockPresetProposal: { ...proposal.dockPresetProposal, presets: [] } } },
+      { status: "running" as const },
+      { toolName: "other.propose_dock_presets" },
+      { nativeItemRef: { ...item.nativeItemRef, driver: ProviderDriverKind.make("acp") } },
+    ]) {
+      expect(projectTurnItemForWire({ ...item, ...changed })).not.toHaveProperty(
+        "output.dockPresetProposal",
+      );
+    }
+  });
+});
+
 describe("Figma canvas result wire output", () => {
   const operationId = "f1".repeat(32);
   const output = {

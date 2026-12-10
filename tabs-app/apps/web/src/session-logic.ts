@@ -9,6 +9,7 @@ import {
   DeviceAccessRequestRef,
   DeviceComparisonRequestRef,
   DeviceComparisonResultRef,
+  DockPresetProposalResult,
   FigmaCanvasResultRef,
   TerminalAgentInputRef,
   type ChatFileAttachment,
@@ -74,6 +75,7 @@ export interface WorkLogEntry {
   commandThreadId?: ThreadId;
   mcpApp?: McpAppReference;
   htmlRender?: HtmlRenderReference;
+  dockPresetProposal?: DockPresetProposalResult["dockPresetProposal"];
   agentFeedback?: AgentFeedbackCard;
   mcpAppThreadId?: ThreadId;
   commandRunning?: boolean;
@@ -598,6 +600,7 @@ const isBrowserQuickActionFileResult = Schema.is(BrowserQuickActionFileResultRef
 const isFigmaCanvasResult = Schema.is(FigmaCanvasResultRef);
 const isAgentFeedbackCard = Schema.is(AgentFeedbackCard);
 const isUserInputAttachments = Schema.is(UserInputAttachments);
+const isDockPresetProposalResult = Schema.is(DockPresetProposalResult);
 
 function boundToolDetail(detail: string): string {
   if (detail.length <= MAX_WORK_LOG_DETAIL_LENGTH) {
@@ -670,6 +673,15 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   ) {
     const reference = readHtmlRenderReference(payload.htmlRender);
     if (reference) entry.htmlRender = reference;
+  }
+  const dockPresetProposal = { dockPresetProposal: payload?.dockPresetProposal };
+  if (
+    itemType === "dynamic_tool_call" &&
+    payload?.status === "completed" &&
+    dockPresetProposal.dockPresetProposal !== undefined &&
+    isDockPresetProposalResult(dockPresetProposal)
+  ) {
+    entry.dockPresetProposal = dockPresetProposal.dockPresetProposal;
   }
   if (typeof payload?.commandThreadId === "string") {
     entry.commandThreadId = payload.commandThreadId as ThreadId;
@@ -1130,33 +1142,52 @@ export function deriveTimelineEntries(
   workEntries: WorkLogEntry[],
   taskGroups: ReadonlyArray<TaskGroup> = [],
 ): TimelineEntry[] {
-  const messageRows: TimelineEntry[] = messages.map((message) => ({
+  return [
+    ...timelineMessageEntries(messages),
+    ...timelinePlanEntries(proposedPlans),
+    ...timelineWorkEntries(workEntries),
+    ...timelineTaskEntries(taskGroups),
+  ].toSorted(compareTimelineEntryTime);
+}
+
+export function timelineMessageEntries(messages: readonly ChatMessage[]): TimelineEntry[] {
+  return messages.map((message) => ({
     id: message.id,
     kind: "message",
     createdAt: message.createdAt,
     message,
   }));
-  const proposedPlanRows: TimelineEntry[] = proposedPlans.map((proposedPlan) => ({
+}
+
+export function timelinePlanEntries(plans: readonly ProposedPlan[]): TimelineEntry[] {
+  return plans.map((proposedPlan) => ({
     id: proposedPlan.id,
     kind: "proposed-plan",
     createdAt: proposedPlan.createdAt,
     proposedPlan,
   }));
-  const workRows: TimelineEntry[] = workEntries.map((entry) => ({
+}
+
+export function timelineWorkEntries(workEntries: readonly WorkLogEntry[]): TimelineEntry[] {
+  return workEntries.map((entry) => ({
     id: entry.id,
     kind: "work",
     createdAt: entry.createdAt,
     entry,
   }));
-  const taskRows: TimelineEntry[] = taskGroups.map((group) => ({
+}
+
+export function timelineTaskEntries(taskGroups: readonly TaskGroup[]): TimelineEntry[] {
+  return taskGroups.map((group) => ({
     id: `tasks:${group.turnId ?? group.createdAt}`,
     kind: "tasks",
     createdAt: group.createdAt,
     tasks: group.tasks,
   }));
-  return [...messageRows, ...proposedPlanRows, ...workRows, ...taskRows].toSorted((a, b) =>
-    a.createdAt.localeCompare(b.createdAt),
-  );
+}
+
+export function compareTimelineEntryTime(a: TimelineEntry, b: TimelineEntry): number {
+  return a.createdAt.localeCompare(b.createdAt);
 }
 
 export function inferCheckpointTurnCountByTurnId(

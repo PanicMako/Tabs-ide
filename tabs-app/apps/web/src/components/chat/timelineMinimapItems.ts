@@ -1,4 +1,4 @@
-import { overmindVisibleMessageText } from "@tabs/shared/overmind";
+import { visibleUserPromptText } from "@tabs/shared/userPromptText";
 import type { TimelineEntry } from "../../session-logic";
 
 export interface TimelineMinimapItem {
@@ -33,7 +33,7 @@ export function deriveTimelineMinimapItems(
     items.push({
       id: row.id,
       rowIndex: index,
-      userText: row.message.text == null ? null : overmindVisibleMessageText(row.message.text),
+      userText: row.message.text == null ? null : visibleUserPromptText(row.message.text),
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }

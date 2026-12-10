@@ -88,6 +88,8 @@ import { isWebUrl, openLinkFromEvent } from "../browserLinkTarget";
 import { HighlightedCodeLines, toHtml } from "./chat/HighlightedCodeLines";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
 import { renderMarkdownSkillChildren } from "./chat/SkillInlineText";
+import { DockPresetProposalCard, type DockPresetProjectScope } from "./dock/DockPresetProposalCard";
+import { DOCK_PRESET_PROPOSAL_FENCE, parseDockPresetProposal } from "./dock/dockPresetProposal";
 
 class CodeHighlightErrorBoundary extends React.Component<
   { fallback: ReactNode; children: ReactNode },
@@ -120,6 +122,7 @@ interface ChatMarkdownProps {
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   renderImage?: boolean;
   assistantFileChips?: boolean;
+  dockPresetProject?: DockPresetProjectScope | undefined;
   /**
    * Lets a surface that knows what a link points at wrap it, as the pull request page does to
    * show a card on hover. Return the link itself, or a wrapper around it; null leaves it alone.
@@ -861,6 +864,7 @@ function ChatMarkdown({
   isStreaming = false,
   renderImage = true,
   assistantFileChips = false,
+  dockPresetProject,
   skills,
   onUseArtifactTemplate,
   decorateLink,
@@ -981,6 +985,13 @@ function ChatMarkdown({
 
         const language = extractFenceLanguage(codeBlock.className);
 
+        if (language === DOCK_PRESET_PROPOSAL_FENCE && dockPresetProject && !isStreaming) {
+          const presets = parseDockPresetProposal(codeBlock.code);
+          if (presets) {
+            return <DockPresetProposalCard project={dockPresetProject} presets={presets} />;
+          }
+        }
+
         // A finished mermaid block is drawn; while it streams, or if it cannot be drawn, it stays code.
         const highlighted = (
           <CodeHighlightErrorBoundary fallback={<pre {...props}>{children}</pre>}>
@@ -1023,6 +1034,7 @@ function ChatMarkdown({
     [
       decorateLink,
       diffThemeName,
+      dockPresetProject,
       environmentId,
       isStreaming,
       linkedThreadSource,

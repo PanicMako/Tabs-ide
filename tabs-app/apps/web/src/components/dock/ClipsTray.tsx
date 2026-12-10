@@ -62,8 +62,7 @@ export function ClipsTray({
           <div className="dock-clips-tray-empty">
             <ClipboardListIcon className="size-5" aria-hidden="true" />
             <p>
-              Select lines, then press <kbd>C</kbd> to keep them here. Clips from different commands
-              go to the chat as one message.
+              Select terminal text or output lines, then press <kbd>C</kbd> to add them here.
             </p>
           </div>
         ) : (

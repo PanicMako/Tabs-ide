@@ -192,6 +192,12 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "t3-code",
     "Terminal input",
   ),
+  propose_dock_presets: tool(
+    ["Propose", "Proposing", "Proposed", "Dock presets"],
+    "terminal",
+    "t3-code",
+    "Propose Dock presets",
+  ),
   device_replay_demonstration: tool(
     ["Replay", "Replaying", "Replayed", "the device demonstration"],
     "device",

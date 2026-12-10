@@ -1,5 +1,5 @@
 import { useEnvironmentKind } from "~/connection/environmentApiRegistry";
-import { overmindVisibleMessageText } from "@tabs/shared/overmind";
+import { visibleUserPromptText } from "@tabs/shared/userPromptText";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -171,7 +171,7 @@ function TabsMessageQueuePanel({
             const isScheduled = Boolean(item.scheduledFor);
             const scheduledDate = item.scheduledFor ? new Date(item.scheduledFor) : null;
             const expanded = expandedId === item.id;
-            const visibleText = overmindVisibleMessageText(item.text);
+            const visibleText = visibleUserPromptText(item.text);
             const normalized = visibleText.trim().replace(/\s+/g, " ");
             const snippet =
               normalized.length > 120

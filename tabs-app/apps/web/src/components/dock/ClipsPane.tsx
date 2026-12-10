@@ -149,13 +149,15 @@ export interface ClipsPaneProps {
 }
 
 export const ClipsPane = memo(function ClipsPane(props: ClipsPaneProps) {
-  const { model, item, paneId, motion, focused, split } = props;
+  const { model, item, paneId, motion, focused, split, registerEl } = props;
   const itemId = item?.id ?? null;
   const rootRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    props.registerEl(paneId, rootRef.current);
+    registerEl(paneId, rootRef.current);
+    return () => registerEl(paneId, null);
+  }, [paneId, registerEl]);
+  useLayoutEffect(() => {
     motion.enter(rootRef.current, { y: 4 });
-    return () => props.registerEl(paneId, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

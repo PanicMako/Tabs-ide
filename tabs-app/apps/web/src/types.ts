@@ -92,6 +92,7 @@ export interface ChatMessage {
   inputIntent?: OrchestrationV2UserMessageInputIntent;
   assistantPhase?: OrchestrationV2AssistantMessagePhase;
   supersededReply?: boolean;
+  forkSource?: { readonly threadId: ThreadId; readonly runId: RunId };
 }
 
 export interface ProposedPlan {

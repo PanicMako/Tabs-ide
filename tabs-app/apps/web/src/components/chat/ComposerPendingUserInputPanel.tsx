@@ -91,6 +91,7 @@ export function ComposerPendingUserInputPanel({
       event.ctrlKey ||
       event.altKey ||
       !/^[1-9]$/.test(event.key) ||
+      !event.currentTarget.contains(event.target as Node) ||
       (event.target instanceof HTMLElement &&
         (event.target.isContentEditable || event.target.matches("input, textarea, select")))
     ) {
@@ -185,21 +186,26 @@ export function ComposerPendingUserInputPanel({
           })}
         </div>
       )}
-      {attachments}
-      {(editor || tools || question.options.length === 0) && (
-        <div className="flex flex-wrap items-end justify-end gap-2">
-          {editor && (
-            <div className="composer-question-reply">
-              <PencilIcon
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-              />
-              <div className="min-w-0 flex-1">{editor}</div>
-            </div>
-          )}
-          <div className="flex items-center gap-2">
+      <div className="composer-question-answer">
+        {editor && (
+          <div className="composer-question-reply">
+            <PencilIcon
+              aria-hidden="true"
+              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            />
+            <div className="min-w-0 flex-1">{editor}</div>
+          </div>
+        )}
+        {attachments}
+        {(editor || tools || question.options.length === 0) && (
+          <div className="composer-question-actions">
             {tools}
-            <Button size="sm" disabled={nextDisabled} onClick={submit}>
+            <Button
+              size="sm"
+              className="h-auto min-h-8 max-w-full whitespace-normal py-1 text-center sm:h-auto sm:min-h-7"
+              disabled={nextDisabled}
+              onClick={submit}
+            >
               {isResponding
                 ? t("Submitting…")
                 : progress.isLastQuestion
@@ -207,8 +213,8 @@ export function ComposerPendingUserInputPanel({
                   : t("Next question")}
             </Button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
       {isResponding && (
         <span className="sr-only" role="status">
           {t("Submitting…")}

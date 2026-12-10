@@ -1,10 +1,12 @@
 import {
   IsoDateTime,
+  MessageId,
   OrchestrationThreadSearchSource,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
   ProjectId,
   ThreadId,
+  TurnItemId,
 } from "@tabs/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -26,13 +28,21 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
   }
 }
 
-const SearchRequest = Schema.Struct({ pattern: Schema.String, limit: Schema.Int });
+const SearchRequest = Schema.Struct({
+  pattern: Schema.String,
+  limit: Schema.Int,
+  projectId: Schema.optionalKey(ProjectId),
+  archived: Schema.optionalKey(Schema.Boolean),
+});
 const SearchRow = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  threadTitle: Schema.String,
   source: OrchestrationThreadSearchSource,
   matchText: Schema.String,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
+  messageId: MessageId,
+  sourceItemId: Schema.NullOr(TurnItemId),
 });
 
 function escapeLikePattern(value: string): string {
@@ -61,9 +71,9 @@ function buildSearchSnippet(text: string, query: string): string {
 }
 
 /**
- * Searches the finished user and assistant messages of active V2 threads in
- * active projects. Legacy V1 transcripts that have not been imported yet are
- * not searched.
+ * Searches titles and finished user and assistant messages of V2 threads in
+ * active projects, with optional archive scope. Legacy V1 transcripts enter
+ * the search after import.
  */
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
@@ -77,17 +87,42 @@ export class ThreadSearch extends Context.Service<
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const visibleThreads = (projectId: string | undefined, archived: boolean | undefined) => sql`
+    threads.deleted_at IS NULL
+    AND ${archived ? sql`threads.archived_at IS NOT NULL` : sql`threads.archived_at IS NULL`}
+    AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
+    AND json_extract(threads.payload_json, '$.lineage.teammate') IS NOT 1
+    AND projects.deleted_at IS NULL
+    ${projectId === undefined ? sql`` : sql`AND threads.project_id = ${projectId}`}
+  `;
+
+  const searchTitles = SqlSchema.findAll({
+    Request: SearchRequest,
+    Result: Schema.Struct({ threadId: ThreadId, projectId: ProjectId, title: Schema.String }),
+    execute: ({ pattern, limit, projectId, archived }) => sql`
+      SELECT
+        threads.thread_id AS "threadId", threads.project_id AS "projectId",
+        threads.title AS title
+      FROM orchestration_v2_projection_threads AS threads
+      INNER JOIN projection_projects AS projects ON projects.project_id = threads.project_id
+      WHERE ${visibleThreads(projectId, archived)}
+        AND threads.title LIKE ${pattern} ESCAPE '!'
+      ORDER BY threads.updated_at DESC, threads.thread_id ASC
+      LIMIT ${limit}
+    `,
+  });
 
   // One best match per thread: user messages outrank assistant ones, then the
   // newest message wins. Threads order by match kind, then recency.
   const searchRows = SqlSchema.findAll({
     Request: SearchRequest,
     Result: SearchRow,
-    execute: ({ pattern, limit }) => sql`
+    execute: ({ pattern, limit, projectId, archived }) => sql`
       WITH candidate AS (
         SELECT
           threads.thread_id,
           threads.project_id,
+          threads.title AS thread_title,
           messages.role,
           json_extract(messages.payload_json, '$.text') AS match_text,
           messages.created_at AS message_created_at,
@@ -98,10 +133,7 @@ export const make = Effect.gen(function* () {
           ON threads.thread_id = messages.thread_id
         INNER JOIN projection_projects AS projects
           ON projects.project_id = threads.project_id
-        WHERE threads.deleted_at IS NULL
-          AND threads.archived_at IS NULL
-          AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
-          AND projects.deleted_at IS NULL
+        WHERE ${visibleThreads(projectId, archived)}
           AND messages.streaming = 0
           AND messages.role IN ('user', 'assistant')
           AND json_extract(messages.payload_json, '$.text') LIKE ${pattern} ESCAPE '!'
@@ -110,9 +142,11 @@ export const make = Effect.gen(function* () {
         SELECT
           thread_id,
           project_id,
+          thread_title,
           role AS source,
           match_text,
           message_created_at,
+          message_id,
           CASE role WHEN 'user' THEN 0 ELSE 1 END AS match_rank,
           thread_updated_at,
           ROW_NUMBER() OVER (
@@ -127,9 +161,18 @@ export const make = Effect.gen(function* () {
       SELECT
         thread_id AS "threadId",
         project_id AS "projectId",
+        thread_title AS "threadTitle",
         source,
         match_text AS "matchText",
-        message_created_at AS "messageCreatedAt"
+        message_created_at AS "messageCreatedAt",
+        message_id AS "messageId",
+        (
+          SELECT item.turn_item_id FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id = ranked.thread_id
+            AND item.type IN ('user_message', 'assistant_message')
+            AND json_extract(item.payload_json, '$.messageId') = ranked.message_id
+          ORDER BY item.ordinal DESC LIMIT 1
+        ) AS "sourceItemId"
       FROM ranked
       WHERE thread_match_rank = 1
       ORDER BY match_rank ASC, thread_updated_at DESC, thread_id ASC
@@ -139,26 +182,32 @@ export const make = Effect.gen(function* () {
 
   const search: ThreadSearch["Service"]["search"] = Effect.fn("ThreadSearch.search")(
     function* (input) {
-      const rows = yield* searchRows({
+      const request = {
+        ...input,
         pattern: `%${escapeLikePattern(input.query)}%`,
         limit: input.limit ?? 50,
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ThreadSearchError({
-              operation: Schema.isSchemaError(cause) ? "decode" : "query",
-              cause,
-            }),
-        ),
-      );
+      };
+      const mapError = (cause: unknown) =>
+        new ThreadSearchError({
+          operation: Schema.isSchemaError(cause) ? "decode" : "query",
+          cause,
+        });
+      const rows = yield* searchRows(request).pipe(Effect.mapError(mapError));
+      const titleMatches = input.includeTitles
+        ? yield* searchTitles(request).pipe(Effect.mapError(mapError))
+        : undefined;
       return {
         matches: rows.map((row) => ({
           threadId: row.threadId,
           projectId: row.projectId,
+          threadTitle: row.threadTitle,
           source: row.source,
           snippet: buildSearchSnippet(row.matchText, input.query),
           messageCreatedAt: row.messageCreatedAt,
+          messageId: row.messageId,
+          ...(row.sourceItemId ? { sourceItemId: row.sourceItemId } : {}),
         })),
+        ...(titleMatches ? { titleMatches } : {}),
       };
     },
   );

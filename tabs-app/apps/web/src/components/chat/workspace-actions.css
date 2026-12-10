@@ -275,7 +275,8 @@
   }
   .chat-workspace-header > .workspace-actions-rail {
     position: static;
-    width: 100%;
+    width: min(300px, 100%);
+    margin-inline-start: auto;
     max-height: min(30dvh, 16rem);
     padding-block: 4px 8px;
   }

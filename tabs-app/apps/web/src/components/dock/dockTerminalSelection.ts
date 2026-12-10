@@ -15,10 +15,11 @@ type Handler = (selection: DockTerminalSelection) => void;
 
 const subscribers: { handler: Handler }[] = [];
 
-/** Menu item for a selection in a live Dock terminal: it becomes a clip, with no review dialog. */
+/** The action for saving displayed terminal output to Dock's local Clip tray. */
 export const DOCK_TERMINAL_SELECTION_ACTION = {
   label: "Add to clips",
   skipReview: true,
+  keyboardShortcut: "c",
 };
 
 /** Returns true when someone was listening. */

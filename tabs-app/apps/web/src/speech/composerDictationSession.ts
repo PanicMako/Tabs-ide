@@ -42,6 +42,7 @@ export function composerDictationStatus(phase: VoiceInputState["phase"], t: Mess
 }
 
 export type DictationSelection = { readonly start: number; readonly end: number };
+export type DictationCommitOptions = { readonly sendRequested: boolean };
 export type DictationDraft = {
   readonly text: string;
   readonly selection: DictationSelection;
@@ -51,7 +52,11 @@ export type ComposerDictationTarget = {
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => DictationDraft | null;
-  readonly commitDraft: (text: string, selection: DictationSelection) => boolean;
+  readonly commitDraft: (
+    text: string,
+    selection: DictationSelection,
+    options: DictationCommitOptions,
+  ) => boolean;
   readonly persistentDraft?:
     | {
         readonly readText: () => string | null;
@@ -302,7 +307,8 @@ export function startComposerDictation(input: {
       if (!current()) return;
       const live = liveTarget();
       if (live) {
-        if (!live.commitDraft(text, selection)) return;
+        if (!live.commitDraft(text, selection, { sendRequested: recording.pending !== null }))
+          return;
       } else if (target.persistentDraft) {
         target.persistentDraft.commitText(text);
       } else {

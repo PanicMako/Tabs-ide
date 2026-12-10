@@ -4,6 +4,7 @@ import {
   TURN_ITEM_ACTIVITY_ID_PREFIX,
   activitiesFromTurnItems,
   mergeTurnItemActivities,
+  withoutDisabledMcpSignIns,
 } from "./turnItemActivities";
 
 // Shapes taken from a real OpenCode thread: a shell command that worked, and `read` calls the
@@ -33,6 +34,44 @@ const failedRead = {
   startedAt: "2026-11-14T07:22:18.994Z",
   updatedAt: "2026-11-14T07:22:18.996Z",
 };
+
+describe("withoutDisabledMcpSignIns", () => {
+  const activities = activitiesFromTurnItems([
+    command,
+    ...[
+      ["cloudflare", "codex-thread"],
+      ["calendar", "codex-thread"],
+      ["cloudflare", "other-thread"],
+    ].map(([server, providerThreadId]) => ({
+      id: `${server}-${providerThreadId}`,
+      type: "system_notice",
+      status: "completed",
+      title: `Sign in to ${server}`,
+      mcpSignIn: { server },
+      providerThreadId,
+    })),
+  ]);
+
+  it("omits a disabled connector's saved notice from the banner and work log activities", () => {
+    const filtered = withoutDisabledMcpSignIns(
+      activities,
+      "--config 'mcp_servers.cloudflare.enabled = false'",
+      "codex-thread",
+    );
+    expect(filtered).toEqual([activities[0], activities[2], activities[3]]);
+    expect(deriveWorkLogEntries(filtered, undefined)).toHaveLength(3);
+  });
+
+  it("keeps the notice when a later launch override enables the connector", () => {
+    expect(
+      withoutDisabledMcpSignIns(
+        activities,
+        "-c mcp_servers.cloudflare.enabled=false --config=mcp_servers.cloudflare.enabled=true",
+        "codex-thread",
+      ),
+    ).toBe(activities);
+  });
+});
 
 describe("activitiesFromTurnItems", () => {
   it("turns commands and tool calls into work log entries the timeline can show", () => {
@@ -96,6 +135,29 @@ describe("activitiesFromTurnItems", () => {
     );
     expect(entry?.htmlRender).toBeUndefined();
     expect(entry?.detail).toContain("htmlRender");
+  });
+
+  it("keeps projected Dock preset results only for the completed Tabs proposal tool", () => {
+    const dockPresetProposal = {
+      projectId: "project",
+      presets: [{ label: "Web", command: "bun run dev", cwd: "apps/web" }],
+    };
+    const item = {
+      ...failedRead,
+      status: "completed",
+      toolName: "mcp__t3-code__propose_dock_presets",
+      outputOmitted: true,
+      output: { dockPresetProposal },
+    };
+    const derive = (candidate: Record<string, unknown>) =>
+      deriveWorkLogEntries(activitiesFromTurnItems([candidate]), undefined)[0];
+    expect(derive(item)?.dockPresetProposal).toEqual(dockPresetProposal);
+    expect(derive(item)?.detail).toBeUndefined();
+    expect(derive({ ...item, status: "failed" })?.dockPresetProposal).toBeUndefined();
+    expect(
+      derive({ ...item, toolName: "other.propose_dock_presets" })?.dockPresetProposal,
+    ).toBeUndefined();
+    expect(derive({ ...item, outputOmitted: false })?.dockPresetProposal).toBeUndefined();
   });
 
   it("orders entries by the server's committed order, not by arrival", () => {

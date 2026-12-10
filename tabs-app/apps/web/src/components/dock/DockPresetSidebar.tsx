@@ -22,6 +22,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   ServerIcon,
+  SparklesIcon,
   SquareIcon,
   TerminalIcon,
   Trash2Icon,
@@ -39,6 +40,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { resolvePresetIconElement } from "../ServerPresetFormFields";
 import { useSurfaceMotionSettings } from "../../panelAnimations";
+import { useT } from "~/i18n/I18nProvider";
 import type { DockPreset } from "./DockWorkspace";
 import { shortDockUrl } from "./dockUrls";
 import { errorsOf, formatSince, plural } from "./dockFormat";
@@ -87,6 +89,7 @@ export interface DockPresetSidebarProps {
   onEdit: (id?: string) => void;
   onDelete?: ((id: string) => void) | undefined;
   onAdd: () => void;
+  onAskAgentForPresets?: (() => void) | undefined;
   onNewTerminal: () => void;
   /** Start a one-off command in this project. */
   onRunCommand?: () => void;
@@ -138,6 +141,7 @@ function RailGlyph({ item }: { item: DockSidebarItem }) {
  * column; collapsed it is a slim rail with one icon per item.
  */
 export function DockPresetSidebar(props: DockPresetSidebarProps) {
+  const t = useT();
   const { items, collapsed } = props;
   const presets = useMemo(() => items.filter((item) => item.preset), [items]);
   const terminals = useMemo(() => items.filter((item) => !item.preset), [items]);
@@ -230,6 +234,12 @@ export function DockPresetSidebar(props: DockPresetSidebarProps) {
               <PlusIcon aria-hidden="true" className="size-3.5" />
               <span>New preset</span>
             </Button>
+            {props.onAskAgentForPresets && (
+              <Button variant="ghost" size="sm" onClick={props.onAskAgentForPresets}>
+                <SparklesIcon aria-hidden="true" className="size-3.5" />
+                <span>{t("Ask agent for presets")}</span>
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={props.onNewTerminal}>
               <TerminalIcon aria-hidden="true" className="size-3.5" />
               <span>New terminal</span>
@@ -331,7 +341,7 @@ function PresetRow({
     <div
       className="dock-service"
       data-selected={props.selectedId === item.id || undefined}
-      draggable={props.draggableWhen ? props.draggableWhen(item) : item.hasTerminal}
+      draggable={!props.onItemPointerDown && (props.draggableWhen?.(item) ?? item.hasTerminal)}
       onDragStart={(event) => {
         props.onItemDragStart?.(item.id);
         event.dataTransfer.setData(DOCK_PRESET_DRAG, item.id);
@@ -408,6 +418,7 @@ function PresetRail({
   select,
   ...props
 }: DockPresetSidebarProps & { select: (id: string) => void }) {
+  const t = useT();
   const railRef = useRef<HTMLDivElement>(null);
   const ordered = useMemo(() => {
     const presets = props.items.filter((item) => item.preset);
@@ -493,6 +504,11 @@ function PresetRail({
             <MenuItem onClick={props.onAdd}>
               <PlusIcon aria-hidden="true" /> New preset
             </MenuItem>
+            {props.onAskAgentForPresets && (
+              <MenuItem onClick={props.onAskAgentForPresets}>
+                <SparklesIcon aria-hidden="true" /> {t("Ask agent for presets")}
+              </MenuItem>
+            )}
             <MenuItem onClick={props.onNewTerminal}>
               <TerminalIcon aria-hidden="true" /> New terminal
             </MenuItem>
@@ -513,7 +529,9 @@ function PresetRail({
               key={item.id}
               data-selected={selected || undefined}
               data-group={bucketOf(item)}
-              draggable={props.draggableWhen ? props.draggableWhen(item) : item.hasTerminal}
+              draggable={
+                !props.onItemPointerDown && (props.draggableWhen?.(item) ?? item.hasTerminal)
+              }
               onDragStart={(event) => {
                 props.onItemDragStart?.(item.id);
                 event.dataTransfer.setData(DOCK_PRESET_DRAG, item.id);

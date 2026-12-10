@@ -336,7 +336,6 @@
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
   border-radius: 10px;
-  backdrop-filter: blur(2px);
 }
 .dock-workspace.dock-x .dock-clips-drop span {
   padding: 3px 10px;

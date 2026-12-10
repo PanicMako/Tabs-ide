@@ -21,9 +21,11 @@ export interface ClipsTabsProps {
   focusedPaneId: string;
   onChoose: (id: string, focusTerminal?: boolean) => void;
   onOpenSide: (id: string, edge: SplitEdge) => void;
+  onSwap: (id: string, destinationId: string) => void;
   onDragStart: (event: ReactPointerEvent<HTMLElement>, id: string) => void;
   /** Set right after a drag, so the click that follows it is ignored. */
   justDragged: MutableRefObject<boolean>;
+  agentCommands?: ReactNode;
   arrange: ReactNode;
   tray: { open: boolean; count: number; onToggle: () => void };
 }
@@ -69,6 +71,10 @@ export function ClipsTabs(props: ClipsTabsProps) {
     [context],
   );
   const contextItem = context ? model.get(context.id) : undefined;
+  const swapDestination =
+    context && panes.length === 2 && paneByTerminal.has(context.id)
+      ? panes.find((pane) => pane.terminalId && pane.terminalId !== context.id)
+      : undefined;
 
   return (
     <div className="dock-document-bar dock-clips-bar-tabs">
@@ -120,6 +126,13 @@ export function ClipsTabs(props: ClipsTabsProps) {
                 aria-selected={active}
                 tabIndex={active || (!focusedId && index === 0) ? 0 : -1}
                 data-terminal-tab={entry.id}
+                onKeyDown={(event) => {
+                  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))
+                    return;
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setContext({ id: entry.id, x: rect.left, y: rect.bottom });
+                }}
                 onPointerDown={(event) => props.onDragStart(event, entry.id)}
                 onClick={(event) => {
                   if (props.justDragged.current) {
@@ -195,6 +208,7 @@ export function ClipsTabs(props: ClipsTabsProps) {
         </Menu>
       )}
 
+      {props.agentCommands}
       {props.arrange}
       <Button
         variant="ghost"
@@ -213,6 +227,11 @@ export function ClipsTabs(props: ClipsTabsProps) {
         <MenuPopup anchor={anchor} align="start" side="bottom" sideOffset={2}>
           {contextItem && (
             <>
+              {swapDestination && (
+                <MenuItem onClick={() => props.onSwap(contextItem.id, swapDestination.id)}>
+                  Swap terminals
+                </MenuItem>
+              )}
               <MenuItem
                 onClick={() => {
                   props.onChoose(contextItem.id);

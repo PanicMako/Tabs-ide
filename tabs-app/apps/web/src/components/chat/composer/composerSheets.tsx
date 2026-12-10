@@ -9,7 +9,14 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useT } from "~/i18n/I18nProvider";
 import { cn } from "../../../lib/utils";
@@ -96,11 +103,16 @@ export function ComposerSheet(props: {
   readonly drafts: ComposerDraftsModel;
   readonly queue?: ComposerQueueModel | undefined;
   readonly reducedMotion: boolean;
-  readonly onClose: () => void;
+  readonly onClose: (restoreFocus?: boolean) => void;
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
   const onClose = props.onClose;
+
+  useLayoutEffect(() => {
+    if (props.kind === "queue") closeRef.current?.focus({ preventScroll: true });
+  }, [props.kind]);
 
   useLayoutEffect(() => {
     const sheet = ref.current;
@@ -135,7 +147,9 @@ export function ComposerSheet(props: {
       onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        onClose(ref.current?.contains(document.activeElement));
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -284,7 +298,13 @@ export function ComposerSheet(props: {
     >
       <div className="composer-sheet-header">
         {header}
-        <button type="button" className="composer-sheet-close" aria-label="Close" onClick={onClose}>
+        <button
+          ref={closeRef}
+          type="button"
+          className="composer-sheet-close"
+          aria-label={t("Close")}
+          onClick={() => onClose(true)}
+        >
           <XIcon className="size-3.5" />
         </button>
       </div>
@@ -301,10 +321,12 @@ export function ComposerSheet(props: {
 export function UpNextStrip(props: {
   readonly queue: ComposerQueueModel;
   readonly open: boolean;
+  readonly compact?: boolean | undefined;
+  readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly onToggle: () => void;
   readonly reducedMotion: boolean;
 }) {
-  const ref = useRef<HTMLButtonElement | null>(null);
+  const ref = props.triggerRef;
   const count = props.queue.items.length;
   const first = props.queue.items[0];
 
@@ -318,7 +340,7 @@ export function UpNextStrip(props: {
     return () => {
       tween.kill();
     };
-  }, [count > 0, props.reducedMotion]);
+  }, [count > 0, props.reducedMotion, ref]);
 
   // Keep "in 12 min" honest while the strip is on screen.
   const [now, setNow] = useState(() => Date.now());
@@ -337,7 +359,7 @@ export function UpNextStrip(props: {
       data-composer-sheet-trigger
       aria-expanded={props.open}
       onClick={props.onToggle}
-      className="composer-upnext"
+      className={cn("composer-upnext", props.compact && "composer-upnext-compact")}
       title="Waiting in the queue — click to see it, or reorder and edit in the panel"
     >
       {scheduled ? (
@@ -349,7 +371,11 @@ export function UpNextStrip(props: {
         {scheduled ? "Scheduled" : "Up next"}
       </span>
       <span className="min-w-0 flex-1 truncate">{firstLine(first.text)}</span>
-      {scheduled && <span className="shrink-0 tabular-nums">{queueWhen(first, now)}</span>}
+      {scheduled && (
+        <span className="max-w-[40%] truncate tabular-nums" title={queueWhen(first, now)}>
+          {props.compact && !first.failed ? timeUntil(scheduled, now) : queueWhen(first, now)}
+        </span>
+      )}
       {count > 1 && <span className="composer-sheet-count shrink-0">+{count - 1}</span>}
     </button>
   );

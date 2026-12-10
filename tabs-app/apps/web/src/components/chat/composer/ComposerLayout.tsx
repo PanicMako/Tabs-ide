@@ -5,6 +5,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -101,82 +102,87 @@ function SpeakOrSend(props: { readonly slots: ComposerSlots }) {
 }
 
 /** "+": attach and send later stay folded until asked for. Pressing anything else folds them. */
-function FoldedTools(props: { readonly children: ReactNode; readonly reducedMotion: boolean }) {
+function FoldedTools(props: {
+  readonly leading: ReactNode;
+  readonly children: ReactNode;
+  readonly reducedMotion: boolean;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const trayId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const trayRef = useRef<HTMLDivElement | null>(null);
-  const innerRef = useRef<HTMLDivElement | null>(null);
-  const iconRef = useRef<SVGSVGElement | null>(null);
-  const placedRef = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   // One thing open at a time: pressing anywhere else (the access picker, the model, the prompt)
   // folds the tools away, and the access picker closes the same way when "+" is pressed.
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    const isInDisclosure = (target: Node | null) =>
+      triggerRef.current?.contains(target) || trayRef.current?.contains(target);
+    const onClick = (event: MouseEvent) => {
+      if (!isInDisclosure(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (isInDisclosure(document.activeElement)) {
+        event.preventDefault();
+        triggerRef.current?.focus();
+      }
+      setOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
+    // Let the clicked control activate before the leading buttons slide back.
+    document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 
-  // The tray animates to the measured width of its contents, which never shrink, so labels like
-  // "Send later" stay on one line the whole way open and closed.
+  // Keep the expanded width in the footer layout so revealing the tray cannot wrap the row
+  // or move the toggle mid-click. Only the leading tools need to know the tray's width.
   useLayoutEffect(() => {
+    const root = rootRef.current;
     const tray = trayRef.current;
-    const inner = innerRef.current;
-    if (!tray || !inner) return;
-    const width = open ? inner.scrollWidth : 0;
-    if (!placedRef.current || props.reducedMotion) {
-      placedRef.current = true;
-      gsap.set(tray, { width, opacity: open ? 1 : 0 });
-      gsap.set(iconRef.current, { rotate: open ? 45 : 0 });
-      return;
-    }
-    const timeline = gsap.timeline({ defaults: { ease: "expo.out" } });
-    timeline.to(iconRef.current, { rotate: open ? 45 : 0, duration: 0.4 }, 0);
-    if (open) {
-      timeline
-        .to(tray, { width, opacity: 1, duration: 0.42 }, 0)
-        .fromTo(
-          Array.from(inner.children),
-          { opacity: 0, x: -6 },
-          { opacity: 1, x: 0, duration: 0.3, stagger: 0.04, ease: "power2.out" },
-          0.06,
-        );
-    } else {
-      timeline.to(tray, { width: 0, opacity: 0, duration: 0.3, ease: "power3.inOut" }, 0);
-    }
-    return () => {
-      timeline.progress(1).kill();
-    };
-  }, [open, props.reducedMotion, t]);
+    if (!root || !tray) return;
+    const syncWidth = () =>
+      root.style.setProperty("--composer-fold-width", `${tray.offsetWidth}px`);
+    syncWidth();
+    const observer = new ResizeObserver(syncWidth);
+    observer.observe(tray);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <div ref={rootRef} className="flex items-center">
-      <div ref={trayRef} className="composer-fold-tray" aria-hidden={!open} inert={!open}>
-        <div ref={innerRef} className="composer-fold-tray-inner">
-          {props.children}
-        </div>
-      </div>
+    <div
+      ref={rootRef}
+      className="composer-folded-tools"
+      data-open={open}
+      data-reduced-motion={props.reducedMotion}
+    >
+      <div className="composer-fold-leading">{props.leading}</div>
       <button
+        ref={triggerRef}
         type="button"
-        className="composer-icon-button"
+        className="composer-icon-button composer-fold-trigger"
         aria-expanded={open}
+        aria-controls={trayId}
         aria-label={open ? t("Hide tools") : t("More: attach, send later")}
         title={open ? t("Hide tools") : t("Attach or send later")}
         onClick={() => setOpen((value) => !value)}
       >
-        <PlusIcon ref={iconRef} className="size-4" aria-hidden="true" />
+        <PlusIcon className="composer-fold-icon size-4" aria-hidden="true" />
       </button>
+      <div
+        ref={trayRef}
+        id={trayId}
+        className="composer-fold-tray"
+        aria-hidden={!open}
+        inert={!open}
+      >
+        {props.children}
+      </div>
     </div>
   );
 }
@@ -202,8 +208,13 @@ export function ComposerLayout(props: ComposerLayoutProps) {
   const { slots } = props;
   const { reducedMotion } = usePanelAnimationSettings();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const queueTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [sheet, setSheet] = useState<ComposerSheetKind | null>(null);
   const closeSheet = useCallback(() => setSheet(null), []);
+  const closeQueue = useCallback((restoreFocus?: boolean) => {
+    if (restoreFocus) queueTriggerRef.current?.focus();
+    setSheet(null);
+  }, []);
   const toggleSheet = (kind: ComposerSheetKind) =>
     setSheet((current) => (current === kind ? null : kind));
 
@@ -253,7 +264,9 @@ export function ComposerLayout(props: ComposerLayoutProps) {
         render={
           <button
             type="button"
-            className="composer-textlink"
+            className={
+              props.compact ? "composer-icon-button composer-schedule-icon" : "composer-textlink"
+            }
             aria-disabled={!canSendLater}
             aria-label={canSendLater ? t("Send later") : t("Send later — write a message first")}
             onClick={() => {
@@ -263,7 +276,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
         }
       >
         <CalendarClockIcon className="size-3.5" aria-hidden="true" />
-        {t("Send later")}
+        {!props.compact && t("Send later")}
       </TooltipTrigger>
       <TooltipPopup side="top">
         {canSendLater
@@ -271,6 +284,16 @@ export function ComposerLayout(props: ComposerLayoutProps) {
           : t("Write a message first, then choose when it sends.")}
       </TooltipPopup>
     </Tooltip>
+  );
+  const leadingTools = (
+    <>
+      {slots.contextMeter}
+      <DraftsButton
+        drafts={props.drafts}
+        open={sheet === "drafts"}
+        onToggle={() => toggleSheet("drafts")}
+      />
+    </>
   );
 
   return (
@@ -281,13 +304,15 @@ export function ComposerLayout(props: ComposerLayoutProps) {
           drafts={props.drafts}
           queue={props.queue}
           reducedMotion={reducedMotion}
-          onClose={closeSheet}
+          onClose={sheet === "queue" ? closeQueue : closeSheet}
         />
       )}
-      {props.queue && props.queue.items.length > 0 && sheet !== "queue" && (
+      {props.queue && props.queue.items.length > 0 && (
         <UpNextStrip
           queue={props.queue}
-          open={false}
+          triggerRef={queueTriggerRef}
+          open={sheet === "queue"}
+          compact={props.compact}
           onToggle={() => toggleSheet("queue")}
           reducedMotion={reducedMotion}
         />
@@ -340,17 +365,13 @@ export function ComposerLayout(props: ComposerLayoutProps) {
               {slots.planSidebar}
             </div>
             <div className="composer-tools" data-composer-stagger>
-              {slots.contextMeter}
-              <DraftsButton
-                drafts={props.drafts}
-                open={sheet === "drafts"}
-                onToggle={() => toggleSheet("drafts")}
-              />
-              {(attachButton || props.queue) && (
-                <FoldedTools reducedMotion={reducedMotion}>
+              {attachButton || props.queue ? (
+                <FoldedTools leading={leadingTools} reducedMotion={reducedMotion}>
                   {attachButton}
                   {props.queue && sendLaterButton}
                 </FoldedTools>
+              ) : (
+                leadingTools
               )}
               <SpeakOrSend slots={slots} />
             </div>

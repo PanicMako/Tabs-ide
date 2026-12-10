@@ -58,6 +58,7 @@ const thread = (
     readonly archivedAt?: DateTime.Utc;
     readonly deletedAt?: DateTime.Utc;
     readonly sideChatOf?: ThreadId;
+    readonly teammate?: boolean;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`created:${threadId}`),
@@ -80,7 +81,12 @@ const thread = (
     activeProviderThreadId: null,
     lineage:
       overrides.sideChatOf === undefined
-        ? { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId }
+        ? {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+            ...(overrides.teammate ? { teammate: true } : {}),
+          }
         : {
             parentThreadId: overrides.sideChatOf,
             relationshipToParent: "fork",
@@ -182,18 +188,64 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         ],
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
+      assert.equal(result.matches[0]?.messageId, MessageId.make("both-user-new"));
       // LIKE wildcards in the query match literally.
       assert.deepEqual((yield* search.search({ query: "ne%le" })).matches, []);
     }),
   );
 
-  it.effect("never finds a side chat's messages", () =>
+  it.effect("scopes title and transcript results to the requested project and archive", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:scoped-search");
+      const otherProject = ProjectId.make("project:other-search");
+      const older = ThreadId.make("thread:needle-old");
+      const archived = ThreadId.make("thread:needle-archived");
+      const other = ThreadId.make("thread:needle-other");
+      yield* createProject(project);
+      yield* createProject(otherProject);
+      yield* Effect.forEach(
+        [
+          thread(older, project),
+          message(older, "matching-message", "user", "needle in the old thread"),
+          thread(archived, project, { archivedAt: at(3) }),
+          message(archived, "archived-message", "assistant", "needle in archive"),
+          thread(other, otherProject),
+          message(other, "other-message", "user", "needle outside this project", { minute: 9 }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const open = yield* search.search({
+        query: "needle",
+        projectId: project,
+        includeTitles: true,
+        limit: 1,
+      });
+      assert.deepEqual(open.titleMatches, [{ threadId: older, projectId: project, title: older }]);
+      assert.equal(open.matches[0]?.messageId, MessageId.make("matching-message"));
+      const archive = yield* search.search({
+        query: "needle",
+        projectId: project,
+        includeTitles: true,
+        archived: true,
+      });
+      assert.deepEqual(archive.titleMatches, [
+        { threadId: archived, projectId: project, title: archived },
+      ]);
+      assert.equal(archive.matches[0]?.threadId, archived);
+    }),
+  );
+
+  it.effect("keeps side chats and teammate homes out of search results", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
       const project = ProjectId.make("project:search-side-chat");
-      const parent = ThreadId.make("thread:side-parent");
-      const sideChat = ThreadId.make("thread:side-chat");
+      const parent = ThreadId.make("thread:zebra-parent");
+      const sideChat = ThreadId.make("thread:zebra-side-chat");
+      const teammate = ThreadId.make("thread:zebra-teammate");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -201,13 +253,19 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           message(parent, "side-parent", "user", "zebra in the main thread"),
           thread(sideChat, project, { sideChatOf: parent }),
           message(sideChat, "side-chat", "user", "zebra asked on the side"),
+          thread(teammate, project, { teammate: true }),
+          message(teammate, "teammate", "user", "zebra teammate home"),
         ],
         projections.apply,
         { discard: true },
       );
-      const result = yield* search.search({ query: "zebra", limit: 20 });
+      const result = yield* search.search({ query: "zebra", limit: 20, includeTitles: true });
       assert.deepEqual(
         result.matches.map((match) => match.threadId),
+        [parent],
+      );
+      assert.deepEqual(
+        result.titleMatches?.map((match) => match.threadId),
         [parent],
       );
     }),

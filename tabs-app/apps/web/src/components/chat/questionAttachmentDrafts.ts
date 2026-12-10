@@ -238,6 +238,31 @@ export function addQuestionAttachments(
   };
 }
 
+export function replaceQuestionAttachment(
+  draft: QuestionAttachmentDraft,
+  questionId: string,
+  attachmentId: string,
+  file: File,
+): { draft: QuestionAttachmentDraft; error: string | null } {
+  const files = filesForQuestion(draft, questionId);
+  if (!files.some(({ id }) => id === attachmentId)) return { draft, error: null };
+  const remaining = files.filter(({ id }) => id !== attachmentId);
+  const replacement = addQuestionAttachments({ ...draft, [questionId]: remaining }, questionId, [
+    file,
+  ]);
+  if (replacement.error) return { draft, error: replacement.error };
+  const nextFile = filesForQuestion(replacement.draft, questionId).at(-1)!;
+  return {
+    draft: {
+      ...draft,
+      [questionId]: files.map((entry) =>
+        entry.id === attachmentId ? { ...nextFile, id: attachmentId } : entry,
+      ),
+    },
+    error: null,
+  };
+}
+
 export async function uploadQuestionAttachments(
   assets: NativeApi["assets"],
   questionIds: readonly string[],
