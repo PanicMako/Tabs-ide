@@ -24,7 +24,8 @@ export const releaseDate = new Date(latest.published_at).toLocaleDateString("en-
 export const releaseUrl = latest.html_url;
 export { RELEASES_URL };
 
-export const fileName = (id: DownloadId) => `Tabs-${version.replace(/^v/, "")}${downloadSuffix(id)}`;
+export const fileName = (id: DownloadId) =>
+  `Tabs-${version.replace(/^v/, "")}${downloadSuffix(id)}`;
 export const assetUrl = (id: DownloadId) => pickDownload(latest, id) ?? latest.html_url;
 
 /** Microsoft Store listing (product "Tabs IDE"). The Store installs and updates its own copy. */
@@ -112,7 +113,13 @@ export const families: Family[] = [
     chrome: "win",
     builds: [build("windows-x64", "Windows x64", "Installer")],
     alts: [
-      { label: "Microsoft Store", sub: "Installed and updated by the Store", href: microsoftStoreUrl, windowsHref: microsoftStoreAppUrl, cta: "Get it from the Store ↗" },
+      {
+        label: "Microsoft Store",
+        sub: "Installed and updated by the Store",
+        href: microsoftStoreUrl,
+        windowsHref: microsoftStoreAppUrl,
+        cta: "Get it from the Store ↗",
+      },
     ],
     steps: [
       "Run the .exe installer, or install Tabs IDE from the Microsoft Store.",

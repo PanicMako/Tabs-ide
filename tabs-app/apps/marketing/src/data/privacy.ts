@@ -15,16 +15,34 @@ export const ledeTwo =
 
 export const markers = [
   { name: "tabs.installation.opened", when: "when the backend starts" },
-  { name: "tabs.installation.active", when: "after foreground interaction, or after an agent request is successfully sent" },
+  {
+    name: "tabs.installation.active",
+    when: "after foreground interaction, or after an agent request is successfully sent",
+  },
 ];
 
 /** What a marker carries. */
 export const sent = [
-  { k: "Installation ID", v: "A random UUID stored for one installation. It groups activity from that installation; Tabs does not link it to a name, email address, or provider account, and it is not a count of unique people." },
-  { k: "App details", v: "Operating system, processor architecture, Tabs version, and server app type." },
-  { k: "Timing", v: "A UTC day bucket, with a stable daily event ID so restarts and retries are deduplicated. Tabs sends up to two markers per active day." },
-  { k: "Network", v: "PostHog receives the source IP address as part of the network request. Geographic enrichment and person profiles are disabled." },
-  { k: "Destination", v: "The dedicated Tabs PostHog project, using its configured endpoint. The current default is PostHog US Cloud." },
+  {
+    k: "Installation ID",
+    v: "A random UUID stored for one installation. It groups activity from that installation; Tabs does not link it to a name, email address, or provider account, and it is not a count of unique people.",
+  },
+  {
+    k: "App details",
+    v: "Operating system, processor architecture, Tabs version, and server app type.",
+  },
+  {
+    k: "Timing",
+    v: "A UTC day bucket, with a stable daily event ID so restarts and retries are deduplicated. Tabs sends up to two markers per active day.",
+  },
+  {
+    k: "Network",
+    v: "PostHog receives the source IP address as part of the network request. Geographic enrichment and person profiles are disabled.",
+  },
+  {
+    k: "Destination",
+    v: "The dedicated Tabs PostHog project, using its configured endpoint. The current default is PostHog US Cloud.",
+  },
 ];
 
 export const notSent = [
@@ -42,7 +60,8 @@ export const notSent = [
   "Precise interaction times",
 ];
 
-export const notUsed = "Tabs does not use a browser analytics SDK, automatic event capture, session replay, or model/reasoning tracking for this analytics feature.";
+export const notUsed =
+  "Tabs does not use a browser analytics SDK, automatic event capture, session replay, or model/reasoning tracking for this analytics feature.";
 
 export const analyticsParas = [
   "Tabs uses basic usage analytics to understand whether installations are active and which app versions and operating systems are in use. Analytics is enabled by default in builds that include the Tabs PostHog project configuration. If that configuration is absent, the app sends no Tabs-owned analytics.",
@@ -77,18 +96,46 @@ export const contactParas = [
 export const connected = [
   { k: "AI providers and agents", v: "Receive what you choose to send, under their own terms." },
   { k: "Extensions", v: "May make their own requests and collect their own telemetry." },
-  { k: "Embedded browser", v: "Connects to the sites you open and keeps their cookies in the selected profile." },
+  {
+    k: "Embedded browser",
+    v: "Connects to the sites you open and keeps their cookies in the selected profile.",
+  },
   { k: "Git, GitHub, sign-in, registry, updates", v: "Need network access to work." },
 ];
 
 /** Full policy as ordered chapters, for concepts that render it as a document. */
 export const chapters = [
-  { id: "analytics", short: "Usage analytics", title: "Basic usage analytics", paras: analyticsParas },
-  { id: "not-included", short: "What it leaves out", title: "What analytics leaves out", paras: leavesOutParas },
+  {
+    id: "analytics",
+    short: "Usage analytics",
+    title: "Basic usage analytics",
+    paras: analyticsParas,
+  },
+  {
+    id: "not-included",
+    short: "What it leaves out",
+    title: "What analytics leaves out",
+    paras: leavesOutParas,
+  },
   { id: "controls", short: "Your controls", title: "Turn analytics off", paras: controlsParas },
-  { id: "other-services", short: "Other services", title: "Services you choose to connect", paras: servicesParas },
-  { id: "storage", short: "Storage and retention", title: "Storage and retention", paras: storageParas },
-  { id: "contact", short: "Privacy requests", title: "Questions or privacy requests?", paras: contactParas },
+  {
+    id: "other-services",
+    short: "Other services",
+    title: "Services you choose to connect",
+    paras: servicesParas,
+  },
+  {
+    id: "storage",
+    short: "Storage and retention",
+    title: "Storage and retention",
+    paras: storageParas,
+  },
+  {
+    id: "contact",
+    short: "Privacy requests",
+    title: "Questions or privacy requests?",
+    paras: contactParas,
+  },
 ];
 
 export const title = "Tabs IDE Desktop App Privacy Policy";

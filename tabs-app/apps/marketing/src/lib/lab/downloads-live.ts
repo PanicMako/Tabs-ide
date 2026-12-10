@@ -1,4 +1,11 @@
-import { pickDownload, downloadSuffix, selectDownloadRelease, detectPlatform, type Release, type DownloadId } from "../releases";
+import {
+  pickDownload,
+  downloadSuffix,
+  selectDownloadRelease,
+  detectPlatform,
+  type Release,
+  type DownloadId,
+} from "../releases";
 
 /**
  * Shared client behaviour for every downloads concept.
@@ -7,7 +14,8 @@ import { pickDownload, downloadSuffix, selectDownloadRelease, detectPlatform, ty
  * A click on a build dispatches `tabs:download` on `document` with `{ id, fam, el }`.
  */
 export type Fam = "mac" | "win" | "linux";
-export const famOf = (id: DownloadId): Fam => (id.startsWith("mac") ? "mac" : id.startsWith("win") ? "win" : "linux");
+export const famOf = (id: DownloadId): Fam =>
+  id.startsWith("mac") ? "mac" : id.startsWith("win") ? "win" : "linux";
 
 export function detect() {
   const ua = navigator.userAgent;
@@ -23,13 +31,19 @@ export function initDownloads() {
     const el = (e.target as HTMLElement).closest<HTMLAnchorElement>("[data-build]");
     if (!el) return;
     const id = el.dataset.build as DownloadId;
-    document.dispatchEvent(new CustomEvent("tabs:download", { detail: { id, fam: famOf(id), el } }));
+    document.dispatchEvent(
+      new CustomEvent("tabs:download", { detail: { id, fam: famOf(id), el } }),
+    );
   });
 
   (async () => {
     const sources = [
       () => fetch("/api/releases?per_page=5", { signal: AbortSignal.timeout(4000) }),
-      () => fetch("https://api.github.com/repos/PanicMako/Tabs-ide/releases?per_page=5", { signal: AbortSignal.timeout(5000), headers: { Accept: "application/vnd.github+json" } }),
+      () =>
+        fetch("https://api.github.com/repos/PanicMako/Tabs-ide/releases?per_page=5", {
+          signal: AbortSignal.timeout(5000),
+          headers: { Accept: "application/vnd.github+json" },
+        }),
     ];
     for (const s of sources) {
       try {
@@ -47,13 +61,25 @@ export function initDownloads() {
           a.querySelectorAll("[data-file]").forEach((f) => (f.textContent = name));
         });
         document.querySelectorAll("[data-version]").forEach((e) => (e.textContent = rel.tag_name));
-        const date = new Date(rel.published_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+        const date = new Date(rel.published_at).toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          timeZone: "UTC",
+        });
         document.querySelectorAll("[data-date]").forEach((e) => (e.textContent = date));
-        document.querySelectorAll<HTMLAnchorElement>("[data-release-link]").forEach((a) => (a.href = rel.html_url));
-        document.querySelectorAll("[data-live]").forEach((e) => { e.classList.add("ok"); e.querySelector("[data-live-text]")!.textContent = `Live from GitHub · ${rel.tag_name}`; });
+        document
+          .querySelectorAll<HTMLAnchorElement>("[data-release-link]")
+          .forEach((a) => (a.href = rel.html_url));
+        document.querySelectorAll("[data-live]").forEach((e) => {
+          e.classList.add("ok");
+          e.querySelector("[data-live-text]")!.textContent = `Live from GitHub · ${rel.tag_name}`;
+        });
         document.dispatchEvent(new CustomEvent("tabs:release", { detail: rel }));
         return;
-      } catch { /* next source */ }
+      } catch {
+        /* next source */
+      }
     }
   })();
 }

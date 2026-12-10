@@ -9,6 +9,7 @@ export interface ChangelogRelease {
   date: string;
   shortDate?: string;
   isLatest?: boolean;
+  requiresPublishedRelease?: boolean;
   type: "major" | "feature" | "patch";
   summary: string;
   highlights: string[];
@@ -25,11 +26,31 @@ export const TOTAL_TAGS_COUNT = 206;
 
 export const changelogData: ChangelogRelease[] = [
   {
+    tag: "v2.15.0",
+    title: "Bring your project tools into the conversation",
+    date: "December 10, 2026",
+    shortDate: "Dec 10",
+    isLatest: true,
+    requiresPublishedRelease: true,
+    type: "feature",
+    summary:
+      "Tabs 2.15.0 brings Dock, Browser, and Devices into the composer. You can see the commands an agent ran and move between conversations more easily. The built-in editor moves to Code-OSS 1.150.",
+    highlights: [
+      "Use @dock to review and edit proposed presets, @browser to request responsive layout checks, and @devices to check attached simulators or emulators.",
+      "See agent commands in Dock or Agents and drag terminals between panes to swap them.",
+      "Switch threads faster, return to the same reading position, find older messages, and fork from a specific response.",
+      "Choose access inline, attach and preview screenshots in custom answers, and see a compact recording animation during dictation.",
+      "Close Agents tools individually and keep chat space when the side panel opens at narrow widths.",
+      "Jump directly to a Settings control, find more commands in Quick Actions, and open large pull-request diffs with less upfront loading.",
+      "Start and close with Tabs Mascot by default, recover from startup failures, and use Code-OSS 1.150.0 with GitHub Copilot 0.78.0.",
+    ],
+    categories: [],
+  },
+  {
     tag: "v2.14.0",
     title: "Split your terminals, review pull requests, and pick up where you left off",
     date: "December 8, 2026",
     shortDate: "Dec 8",
-    isLatest: true,
     type: "feature",
     summary:
       "Tabs 2.14.0 gives project terminals a workspace of their own in Dock. Pull requests open into a dedicated review workspace, and the new Workspace Tour walks you through the tools in your project.",

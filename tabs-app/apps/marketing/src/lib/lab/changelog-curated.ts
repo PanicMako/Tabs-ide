@@ -23,5 +23,13 @@ function fromCurated(c: ChangelogRelease): LabRelease {
 
 /** Curated notes win; GitHub fills in any release the curated list hasn't caught up with. Server-side only. */
 export function mergeReleases(github: GitHubLikeRelease[]): LabRelease[] {
-  return mergeInto(changelogData.map(fromCurated), github);
+  const publishedTags = new Set(
+    github
+      .filter((release) => release.published_at && !release.prerelease)
+      .map((release) => release.tag_name),
+  );
+  const curated = changelogData.filter(
+    (release) => !release.requiresPublishedRelease || publishedTags.has(release.tag),
+  );
+  return mergeInto(curated.map(fromCurated), github);
 }

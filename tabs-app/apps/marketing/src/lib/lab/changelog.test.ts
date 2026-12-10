@@ -38,6 +38,15 @@ describe("lab changelog", () => {
     expect(list[0]!.title).toBe("Hello");
   });
 
+  it("shows the v2.15.0 curated notes once the release is published", () => {
+    expect(mergeReleases([]).some((release) => release.tag === "v2.15.0")).toBe(false);
+    const list = mergeReleases([{ tag_name: "v2.15.0", published_at: "2026-12-10T09:00:00Z" }]);
+    expect(list[0]).toMatchObject({
+      tag: "v2.15.0",
+      title: "Bring your project tools into the conversation",
+    });
+  });
+
   it("skips prereleases", () => {
     const list = mergeReleases([
       { tag_name: "v99.0.0", published_at: "2027-01-01T00:00:00Z", prerelease: true },
