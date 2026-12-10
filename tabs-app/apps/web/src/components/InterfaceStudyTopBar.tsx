@@ -37,8 +37,11 @@ import { gitStatusQueryOptions } from "../lib/gitReactQuery";
 import { isThreadWorking } from "./Sidebar.logic";
 import { cn, isMacPlatform } from "../lib/utils";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
-import { ProjectFavicon } from "./ProjectFavicon";
-import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
+import { WorkspaceProjectFavicon } from "./ProjectFavicon";
+import {
+  projectIconIsVisible,
+  useWorkspaceAppearanceStore,
+} from "../stores/workspaceAppearanceStore";
 import { writeSurfaceDrag } from "~/lib/threadSurfaceAttachment";
 import { BrowserToolActivity } from "./browser/BrowserHandoffControls";
 import { useT } from "../i18n/I18nProvider";
@@ -156,10 +159,14 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
   const hasActiveAgents = activeProjectThreads.some(isThreadWorking);
 
   const showProjectTabIcons = useWorkspaceAppearanceStore((s) => s.showProjectTabIcons);
+  const projectTabIconOverrides = useWorkspaceAppearanceStore((s) => s.projectTabIconOverrides);
 
   const openProjectAvatars = useMemo(() => {
-    return props.openProjects.slice(0, 3);
-  }, [props.openProjects]);
+    const appearance = { showProjectTabIcons, projectTabIconOverrides };
+    return props.openProjects
+      .filter((project) => projectIconIsVisible(appearance, project.id))
+      .slice(0, 3);
+  }, [projectTabIconOverrides, props.openProjects, showProjectTabIcons]);
 
   const activeToolIndex = useMemo(() => {
     const idx = props.availableTools.findIndex((t) => t.id === props.activeToolId);
@@ -219,7 +226,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
       const gutter = Number.parseFloat(getComputedStyle(nav).scrollPaddingLeft);
       const left = tabBounds.left - viewport.left - gutter;
       const right = tabBounds.right - viewport.right + gutter;
-      if (left < 0) nav.scrollLeft += left;
+      if (left < 0 || tabBounds.width + 2 * gutter > viewport.width) nav.scrollLeft += left;
       else if (right > 0) nav.scrollLeft += right;
     };
 
@@ -308,7 +315,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
         </div>
 
         {/* Overlapping project avatars (only when project icons are enabled) */}
-        {showProjectTabIcons && openProjectAvatars.length > 0 && (
+        {openProjectAvatars.length > 0 && (
           <div className="study-titlebar-avatars no-drag flex items-center -space-x-1.5 select-none pl-0.5">
             {openProjectAvatars.map((proj) => {
               const isCurrent = proj.id === props.activeProject?.id && !props.activePendingTabId;
@@ -323,16 +330,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                     isCurrent && "z-10 ring-foreground/20",
                   )}
                 >
-                  <ProjectFavicon
-                    project={{
-                      workspaceRoot: proj.cwd,
-                      title: proj.name,
-                      faviconPath: proj.faviconPath,
-                      projectIcon: proj.projectIcon,
-                      environmentId: proj.environmentId,
-                    }}
-                    className="size-3.5"
-                  />
+                  <WorkspaceProjectFavicon project={proj} className="size-3.5" />
                 </button>
               );
             })}
@@ -422,24 +420,20 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                           : "hover:bg-foreground/5 text-foreground/80 hover:text-foreground",
                       )}
                     >
-                      {showProjectTabIcons && (
-                        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 border border-foreground/10 text-foreground/80 overflow-hidden select-none">
-                          {item.project ? (
-                            <ProjectFavicon
-                              project={{
-                                workspaceRoot: item.project.cwd,
-                                title: item.project.name,
-                                faviconPath: item.project.faviconPath,
-                                projectIcon: item.project.projectIcon,
-                                environmentId: item.project.environmentId,
-                              }}
-                              className="size-4.5"
-                            />
-                          ) : (
-                            <PlusIcon className="size-4 text-muted-foreground" />
-                          )}
-                        </div>
-                      )}
+                      {item.project ? (
+                        <WorkspaceProjectFavicon
+                          project={item.project}
+                          className="size-4.5"
+                          frameClassName="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 border border-foreground/10 text-foreground/80 overflow-hidden select-none"
+                        />
+                      ) : showProjectTabIcons ? (
+                        <span
+                          aria-hidden="true"
+                          className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 border border-foreground/10 text-foreground/80 overflow-hidden select-none"
+                        >
+                          <PlusIcon className="size-4 text-muted-foreground" />
+                        </span>
+                      ) : null}
 
                       <div className="flex-1 min-w-0">
                         <div className="text-[13px] font-semibold leading-tight truncate">
@@ -546,7 +540,9 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
                         (tool.icon ?? resolveToolIcon(tool.kind))
                       )}
                     </span>
-                    <span>{t(tool.label)}</span>
+                    <span className="max-w-48 truncate" title={t(tool.label)}>
+                      {t(tool.label)}
+                    </span>
                     {tool.browserActivity && <BrowserToolActivity label={tool.browserActivity} />}
 
                     {/* Agent live ping pulse */}

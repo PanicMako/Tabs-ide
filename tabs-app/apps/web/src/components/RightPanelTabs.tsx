@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { useActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import {
@@ -14,6 +14,7 @@ import { isElectron } from "~/env";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { threadsAtom } from "~/state/threads";
+import { appAtomRegistry } from "~/state/atomRegistry";
 import { usePromptStashStore } from "~/promptStashStore";
 import { useMessageQueueStore, getThreadQueuedMessages } from "~/stores/messageQueueStore";
 import { useRightPanelStore, type RightPanelTab } from "~/stores/rightPanelStore";
@@ -53,6 +54,7 @@ export interface RightPanelTabsProps {
   environmentId?: EnvironmentId | null | undefined;
   onClose: () => void;
   visible?: boolean;
+  present?: boolean;
   linkedPullRequest?: PullRequestLinkTarget | null;
   onClearLinkedPullRequest?: () => void;
 }
@@ -63,6 +65,7 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   environmentId,
   onClose,
   visible = true,
+  present = visible,
   linkedPullRequest,
   onClearLinkedPullRequest,
 }: RightPanelTabsProps) {
@@ -75,10 +78,15 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   const setActiveTab = useRightPanelStore((state) => state.setActiveTab);
 
   const stashes = usePromptStashStore((state) => state.entries);
-  const queueByThread = useMessageQueueStore((state) => state.queueByThread);
-  const queuedMessages = getThreadQueuedMessages(queueByThread, threadId);
-  const threads = useAtomValue(threadsAtom);
-  const serverThread = threads.find((t) => t.id === threadId);
+  const queuedMessages = useMessageQueueStore((state) =>
+    getThreadQueuedMessages(state.queueByThread, threadId),
+  );
+  const serverThread = useAtomValue(threadsAtom, (threads) =>
+    threads.find(
+      (thread) =>
+        thread.id === threadId && (environmentId == null || thread.environmentId === environmentId),
+    ),
+  );
   const serverQueuedCount = serverThread?.queuedRuns?.length ?? 0;
   const serverMessageIds = new Set(serverThread?.queuedRuns?.map((r) => r.userMessageId));
   const pendingLocalCount = queuedMessages.filter((m) => !serverMessageIds.has(m.id as any)).length;
@@ -101,8 +109,17 @@ export const RightPanelTabs = memo(function RightPanelTabs({
     (state) => state.workspaces[scope] ?? EMPTY_COMPANION_WORKSPACE,
   );
   const active = workspace.tabs.find((tab) => tab.id === workspace.activeId);
+  // Paint the panel controls before mounting the active tool. Hide native views on the
+  // urgent close path so they never cover the conversation while the panel exits.
+  const deferredScope = useDeferredValue(visible ? scope : null, null);
+  const showLiveSurface = visible && deferredScope === scope;
+  const [shownScope, setShownScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (showLiveSurface) setShownScope(scope);
+  }, [scope, showLiveSurface]);
   const previousScope = useRef(scope);
   useEffect(() => {
+    if (!visible) return;
     if (previousScope.current !== scope) {
       previousScope.current = scope;
       if (active) {
@@ -117,7 +134,16 @@ export const RightPanelTabs = memo(function RightPanelTabs({
     // A side chat tab exists only for a thread that was forked; there is nothing to open blank.
     else if (activeTab === "sidechat" || activeTab === "linked") setChoosing(true);
     else store.open(scope, activeTab);
-  }, [active?.kind, activeTab, choosing, scope, workspace.tabs, setActiveTab, setChoosing]);
+  }, [
+    active?.kind,
+    activeTab,
+    choosing,
+    scope,
+    workspace.tabs,
+    setActiveTab,
+    setChoosing,
+    visible,
+  ]);
 
   const handleSelectTab = useCallback(
     (tab: RightPanelTab) => {
@@ -198,8 +224,10 @@ export const RightPanelTabs = memo(function RightPanelTabs({
     }
     if (tab?.kind === "sidechat" && tab.sideChatThreadId) {
       // Closing a side chat nobody wrote in deletes it; a used one stays, listed in thread details.
-      const sideChat = threads.find((item) => item.id === tab.sideChatThreadId);
       const owner = environmentId ?? target?.environmentId;
+      const sideChat = appAtomRegistry
+        .get(threadsAtom)
+        .find((item) => item.id === tab.sideChatThreadId && item.environmentId === owner);
       if (owner && sideChat?.isSideChat && isUnusedSideChat(sideChat)) {
         void deleteSideChatThread(owner, sideChat.id).catch(() => undefined);
       }
@@ -208,6 +236,7 @@ export const RightPanelTabs = memo(function RightPanelTabs({
       void closeDeviceTab(environmentId ?? target?.environmentId, tab, threadId);
     if (tab?.kind === "pr") onClearLinkedPullRequest?.();
     useCompanionSurfaceStore.getState().close(scope, id);
+    if (useRightPanelStore.getState().choosingSurface) return;
     // Closing a tab stays with its kind: the next browser page, the next terminal. When the last
     // one of that kind closes, the panel goes home rather than jumping to an unrelated surface.
     const next = useCompanionSurfaceStore.getState().workspaces[scope];
@@ -232,82 +261,92 @@ export const RightPanelTabs = memo(function RightPanelTabs({
   const counts = { stash: stashes.length, queue: totalQueuedCount };
   const panelEnvironmentId = environmentId ?? target?.environmentId;
 
-  const body = !active ? null : active.kind === "diff" ? (
-    <CompanionDiffPanel threadId={threadId} />
-  ) : active.kind === "browser" ? (
-    visible ? (
-      <CompanionBrowserPanel
-        key={active.id}
-        surface={active}
-        scope={scope}
-        threadId={threadId}
-        environmentId={panelEnvironmentId}
-      />
-    ) : null
-  ) : active.kind === "device" ? (
-    active.deviceComparisonResult ? (
-      threadId && panelEnvironmentId ? (
-        <DeviceComparisonResultPanel
+  if (!present) return null;
+  const showBody = showLiveSurface || (!visible && shownScope === scope);
+  const body =
+    !active || !showBody ? null : active.kind === "diff" ? (
+      <CompanionDiffPanel threadId={threadId} />
+    ) : active.kind === "browser" ? (
+      showLiveSurface ? (
+        <CompanionBrowserPanel
           key={active.id}
-          environmentId={panelEnvironmentId}
-          projectId={target?.projectId}
+          surface={active}
+          scope={scope}
           threadId={threadId}
-          reference={active.deviceComparisonResult}
-          visible={visible}
+          environmentId={panelEnvironmentId}
         />
       ) : null
-    ) : (
-      <CompanionDevicePanel
-        key={active.id}
-        surface={active}
-        scope={scope}
+    ) : active.kind === "device" ? (
+      active.deviceComparisonResult ? (
+        threadId && panelEnvironmentId ? (
+          <DeviceComparisonResultPanel
+            key={active.id}
+            environmentId={panelEnvironmentId}
+            projectId={target?.projectId}
+            threadId={threadId}
+            reference={active.deviceComparisonResult}
+            visible={visible}
+          />
+        ) : null
+      ) : (
+        <CompanionDevicePanel
+          key={active.id}
+          surface={active}
+          scope={scope}
+          threadId={threadId}
+          environmentId={panelEnvironmentId}
+          visible={visible}
+        />
+      )
+    ) : active.kind === "files" ? (
+      <CompanionFilesPanel key={active.id} surface={active} scope={scope} threadId={threadId} />
+    ) : active.kind === "terminal" ? (
+      <CompanionTerminalPanel
         threadId={threadId}
         environmentId={panelEnvironmentId}
         visible={visible}
+        agentCommandsAvailable={
+          serverThread !== undefined && serverThread.environmentId === panelEnvironmentId
+        }
       />
-    )
-  ) : active.kind === "files" ? (
-    <CompanionFilesPanel key={active.id} surface={active} scope={scope} threadId={threadId} />
-  ) : active.kind === "terminal" ? (
-    <CompanionTerminalPanel threadId={threadId} environmentId={environmentId} />
-  ) : active.kind === "pr" ? (
-    linkedPullRequest ? (
-      <div className="companion-workspace overflow-auto">
-        <LinkedPullRequestPanel target={linkedPullRequest} onBack={onClearLinkedPullRequest} />
+    ) : active.kind === "pr" ? (
+      linkedPullRequest ? (
+        <div className="companion-workspace overflow-auto">
+          <LinkedPullRequestPanel target={linkedPullRequest} onBack={onClearLinkedPullRequest} />
+        </div>
+      ) : (
+        <CompanionPRPanel key={threadId} threadId={threadId} />
+      )
+    ) : active.kind === "linked" ? (
+      showLiveSurface && active.linkedThread ? (
+        <LinkedCompanionThread key={active.id} target={active.linkedThread} />
+      ) : null
+    ) : active.kind === "sidechat" ? (
+      threadId && (environmentId ?? target?.environmentId) && active.sideChatThreadId ? (
+        <SideChatPane
+          key={active.id}
+          environmentId={(environmentId ?? target?.environmentId)!}
+          parentThreadId={threadId}
+          threadId={active.sideChatThreadId as ThreadId}
+          onDeleted={() => {
+            void handleCloseInstance(active.id);
+          }}
+        />
+      ) : null
+    ) : active.kind === "stash" ? (
+      <div className="companion-workspace">
+        <PromptStashPanel
+          variant="ledger"
+          activeThreadId={threadId}
+          currentEnvironmentId={environmentId}
+          onLoadedIntoComposer={onClose}
+        />
       </div>
     ) : (
-      <CompanionPRPanel key={threadId} threadId={threadId} />
-    )
-  ) : active.kind === "linked" ? (
-    visible && active.linkedThread ? (
-      <LinkedCompanionThread key={active.id} target={active.linkedThread} />
-    ) : null
-  ) : active.kind === "sidechat" ? (
-    threadId && (environmentId ?? target?.environmentId) && active.sideChatThreadId ? (
-      <SideChatPane
-        key={active.id}
-        environmentId={(environmentId ?? target?.environmentId)!}
-        parentThreadId={threadId}
-        threadId={active.sideChatThreadId as ThreadId}
-        onDeleted={() => {
-          void handleCloseInstance(active.id);
-        }}
-      />
-    ) : null
-  ) : active.kind === "stash" ? (
-    <div className="companion-workspace">
-      <PromptStashPanel
-        variant="ledger"
-        activeThreadId={threadId}
-        currentEnvironmentId={environmentId}
-        onLoadedIntoComposer={onClose}
-      />
-    </div>
-  ) : (
-    <div className="companion-workspace">
-      <CompanionQueueSurface threadId={threadId} environmentId={environmentId} />
-    </div>
-  );
+      <div className="companion-workspace">
+        <CompanionQueueSurface threadId={threadId} environmentId={environmentId} />
+      </div>
+    );
 
   return (
     <div

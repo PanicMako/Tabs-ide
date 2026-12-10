@@ -18,11 +18,14 @@ export function useStaggerIn(
   root: RefObject<HTMLElement | null>,
   selector: string,
   replayKey: string,
-  options: { y?: number; stagger?: number } = {},
+  options: { y?: number; stagger?: number; skipInitial?: boolean } = {},
 ) {
   const { active, seconds, profile } = useCompanionMotion();
-  const { y = 10, stagger = 0.035 } = options;
+  const { y = 10, stagger = 0.035, skipInitial = false } = options;
+  const initialKey = useRef<string | null>(replayKey);
   useLayoutEffect(() => {
+    if (skipInitial && initialKey.current === replayKey) return;
+    initialKey.current = null;
     const node = root.current;
     if (!node || !active) return;
     const items = node.querySelectorAll<HTMLElement>(selector);
@@ -42,7 +45,7 @@ export function useStaggerIn(
       );
     }, node);
     return () => context.revert();
-  }, [active, profile, replayKey, root, selector, seconds, y, stagger]);
+  }, [active, profile, replayKey, root, selector, seconds, y, stagger, skipInitial]);
 }
 
 /** The surface body settles in when a different surface or tab is shown. */
@@ -105,7 +108,10 @@ export function useSegmentThumb(
       gsap.set(mark, { x: left, width, opacity: selected ? 1 : 0 });
     const previous = last.current;
     last.current = new Map(segments.map((item) => [item.dataset.segment!, item.offsetLeft]));
-    if (!selected) return;
+    if (!selected) {
+      gsap.set(mark, { opacity: 0 });
+      return;
+    }
     if (!active || !previous) {
       place(selected.offsetLeft, selected.offsetWidth);
       return;

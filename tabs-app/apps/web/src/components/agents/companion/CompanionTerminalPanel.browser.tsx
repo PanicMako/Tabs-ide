@@ -3,13 +3,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   ThreadId,
   EnvironmentId,
+  type NativeApi,
   type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
   type TerminalSessionSnapshot,
 } from "@tabs/contracts";
 import type { Terminal } from "@xterm/xterm";
 import { beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { scopedComposerThreadId } from "~/state/composerDrafts";
@@ -29,6 +30,8 @@ const fixture = vi.hoisted(() => ({
   deferMetadata: false,
   deliverMetadata: undefined as (() => void) | undefined,
   openedWith: undefined as TerminalOpenInput | undefined,
+  subscribeThread: vi.fn<NativeApi["orchestration"]["subscribeThread"]>(),
+  unsubscribeCommands: vi.fn(),
 }));
 vi.mock("@xterm/xterm", async (importOriginal) => {
   const xterm = await importOriginal<typeof import("@xterm/xterm")>();
@@ -64,12 +67,19 @@ vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
   environmentApi: async () => ({
     contextMenu: { show: showContextMenuFallback },
+    orchestration: { subscribeThread: fixture.subscribeThread },
     terminal: {
       open: async (input: TerminalOpenInput) => {
         fixture.openedWith = input;
         return terminalSnapshot();
       },
-      onEvent: () => () => {},
+      observe: (
+        _input: { threadId: string; terminalId: string },
+        callback: (event: { type: "snapshot"; snapshot: TerminalSessionSnapshot }) => void,
+      ) => {
+        callback({ type: "snapshot", snapshot: terminalSnapshot() });
+        return () => {};
+      },
       resize: async () => {},
       onMetadata: (callback: (event: TerminalMetadataStreamEvent) => void) => {
         const deliver = () =>
@@ -117,6 +127,8 @@ beforeEach(() => {
   fixture.deferMetadata = false;
   fixture.deliverMetadata = undefined;
   fixture.openedWith = undefined;
+  fixture.subscribeThread.mockReset().mockReturnValue(fixture.unsubscribeCommands);
+  fixture.unsubscribeCommands.mockClear();
   useComposerDraftStore.setState({ draftsByThreadId: {} });
 });
 
@@ -155,6 +167,35 @@ it("starts a vertical split from the companion terminal toolbar", async () => {
     split.mockRestore();
     await view.unmount();
   }
+});
+
+it("opens agent commands without disposing the shell and unsubscribes when hidden", async () => {
+  const client = new QueryClient();
+  const content = (visible: boolean) => (
+    <QueryClientProvider client={client}>
+      <CompanionTerminalPanel threadId={threadId} agentCommandsAvailable visible={visible} />
+    </QueryClientProvider>
+  );
+  const view = await render(content(true));
+  await expect.poll(() => fixture.viewport).not.toBeNull();
+  const shell = fixture.viewport;
+  const activity = page.getByRole("button", { name: "Agent commands" });
+  await activity.click();
+  await expect.element(activity).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByRole("region", { name: "Agent commands" })).toBeVisible();
+  expect(fixture.viewport).toBe(shell);
+  await expect.poll(() => fixture.subscribeThread).toHaveBeenCalledOnce();
+  await view.rerender(content(false));
+  await expect
+    .element(page.getByRole("region", { name: "Agent commands" }))
+    .not.toBeInTheDocument();
+  expect(fixture.unsubscribeCommands).toHaveBeenCalledOnce();
+  await view.rerender(content(true));
+  await expect.element(page.getByRole("region", { name: "Agent commands" })).toBeVisible();
+  await expect.element(activity).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(activity).toHaveAttribute("aria-pressed", "false");
+  expect(fixture.viewport).toBe(shell);
 });
 
 it("puts only the reviewed excerpt and its exact PTY identity into the provider prompt", async () => {

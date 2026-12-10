@@ -8,6 +8,7 @@ import type { Project } from "../types";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../state/atomRegistry";
 import { readModelStateAtom } from "../state/readModel";
 import { workspaceShellActions, initializeWorkspaceShellState } from "../state/workspaceShell";
+import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 import {
   createDefaultWorkspaceShellPersistedState,
   useWorkspaceShellStore,
@@ -69,6 +70,33 @@ async function mount() {
     },
   };
 }
+
+it("sets the project icon default and lets a project override or inherit it", async () => {
+  const appearance = useWorkspaceAppearanceStore.getState();
+  useWorkspaceAppearanceStore.setState({ showProjectTabIcons: false, projectTabIconOverrides: {} });
+  const fixture = await mount();
+  try {
+    const defaultSwitch = page.getByRole("switch", {
+      name: "Toggle project icons for all projects by default",
+    });
+    const projectSwitch = page.getByRole("switch", {
+      name: "Toggle project icon for Toolbar test",
+    });
+    await defaultSwitch.click();
+    await expect.element(projectSwitch).toHaveAttribute("aria-checked", "true");
+
+    await projectSwitch.click();
+    await expect.element(projectSwitch).toHaveAttribute("aria-checked", "false");
+    expect(useWorkspaceAppearanceStore.getState().projectTabIconOverrides[id]).toBe(false);
+
+    await page.getByRole("button", { name: "Reset to default" }).click();
+    await expect.element(projectSwitch).toHaveAttribute("aria-checked", "true");
+    expect(useWorkspaceAppearanceStore.getState().projectTabIconOverrides[id]).toBeUndefined();
+  } finally {
+    await fixture.cleanup();
+    useWorkspaceAppearanceStore.setState(appearance);
+  }
+});
 
 it.each(["code", "agents", "server", "git", "browser", "testing"])(
   "saves both visibility directions through the actual %s switch and confirmation",

@@ -912,6 +912,27 @@ export function createDefaultWorkspaceShellPersistedState(): WorkspaceShellPersi
   };
 }
 
+export function reconcileRememberedThreads(
+  remembered: Record<ProjectId, ThreadId>,
+  projects: ReadonlyArray<Project>,
+  threads: ReadonlyArray<Thread>,
+): Record<ProjectId, ThreadId> {
+  let next = remembered;
+  // An absent shell can be an unloaded settled thread. Only a confirmed move clears it.
+  for (const project of projects) {
+    const threadId = remembered[project.id];
+    if (!threadId) continue;
+    const thread = threads.find(
+      (candidate) => candidate.id === threadId && candidate.environmentId === project.environmentId,
+    );
+    if (thread && thread.projectId !== project.id) {
+      if (next === remembered) next = { ...remembered };
+      delete next[project.id];
+    }
+  }
+  return next;
+}
+
 export function syncWorkspaceShellState(
   input: WorkspaceShellPersistedState,
   projects: ReadonlyArray<Project>,
@@ -982,24 +1003,11 @@ export function syncWorkspaceShellState(
     pendingTabIds.push(freshPendingId);
     activePendingTabId = freshPendingId;
   }
-  // Shell snapshots may omit older settled threads. An absent shell cannot
-  // invalidate a remembered thread, but a confirmed change of project can.
-  const rememberedThreadIdByProjectId = { ...input.session.rememberedThreadIdByProjectId };
-  const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
-  for (const [projectId, threadId] of Object.entries(rememberedThreadIdByProjectId) as Array<
-    [ProjectId, ThreadId]
-  >) {
-    const project = projectsById.get(projectId);
-    const thread = threadsById.get(threadId);
-    if (
-      project &&
-      thread &&
-      thread.environmentId === project.environmentId &&
-      thread.projectId !== projectId
-    ) {
-      delete rememberedThreadIdByProjectId[projectId];
-    }
-  }
+  const rememberedThreadIdByProjectId = reconcileRememberedThreads(
+    input.session.rememberedThreadIdByProjectId,
+    projects,
+    threads,
+  );
 
   const activeToolIdByProjectId: Record<ProjectId, string> = keepDormant(
     input.session.activeToolIdByProjectId,

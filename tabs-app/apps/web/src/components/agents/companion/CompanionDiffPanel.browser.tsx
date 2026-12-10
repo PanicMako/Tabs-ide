@@ -1,6 +1,8 @@
 import "../../../index.css";
 import "./designs/designs.css";
 import type {
+  GitDiffInput,
+  GitDiffResult,
   ProjectId,
   TaskFolder,
   ThreadId,
@@ -50,19 +52,21 @@ const api = vi.hoisted(() => ({
   addTaskFolderRepository: vi.fn(
     async (_input: WorkspaceAddTaskFolderRepositoryInput): Promise<TaskFolder> => taskFolder,
   ),
-  diff: vi.fn(async (input: { cwd: string; commit?: string }) => ({
-    patch: input.commit
-      ? "commit 0123456789012345678901234567890123456789\n\n    Add reviewed file\n\ndiff --git a/src/commit.ts b/src/commit.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/commit.ts\n@@ -0,0 +1 @@\n+commit contents\n"
-      : "diff --git a/src/demo.ts b/src/demo.ts\nindex 1111111..2222222 100644\n--- a/src/demo.ts\n+++ b/src/demo.ts\n@@ -1 +1,2 @@\n-old\n+new\n+extra\n".replaceAll(
-          "demo.ts",
-          input.cwd === servicePath
-            ? "service.ts"
-            : input.cwd === libraryPath
-              ? "library.ts"
-              : "demo.ts",
-        ),
-    stats: { filesChanged: 1, insertions: input.commit ? 1 : 2, deletions: input.commit ? 0 : 1 },
-  })),
+  diff: vi.fn(
+    async (input: GitDiffInput): Promise<Pick<GitDiffResult, "patch" | "stats" | "files">> => ({
+      patch: input.commit
+        ? "commit 0123456789012345678901234567890123456789\n\n    Add reviewed file\n\ndiff --git a/src/commit.ts b/src/commit.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/commit.ts\n@@ -0,0 +1 @@\n+commit contents\n"
+        : "diff --git a/src/demo.ts b/src/demo.ts\nindex 1111111..2222222 100644\n--- a/src/demo.ts\n+++ b/src/demo.ts\n@@ -1 +1,2 @@\n-old\n+new\n+extra\n".replaceAll(
+            "demo.ts",
+            input.cwd === servicePath
+              ? "service.ts"
+              : input.cwd === libraryPath
+                ? "library.ts"
+                : "demo.ts",
+          ),
+      stats: { filesChanged: 1, insertions: input.commit ? 1 : 2, deletions: input.commit ? 0 : 1 },
+    }),
+  ),
   getDiffPreview: vi.fn(async (input: { baseRef?: string }) => ({
     sources: [
       {
@@ -244,7 +248,7 @@ it("adds an eligible repository by its display path and keeps its checkout throu
       .element(page.getByRole("combobox", { name: "Changes repository" }))
       .toHaveTextContent("Libraries");
     await expect.poll(() => hasRenderedDiff("library.ts")).toBe(true);
-    expect(api.diff).toHaveBeenLastCalledWith({ cwd: libraryPath, path: "." });
+    expect(api.diff).toHaveBeenLastCalledWith({ cwd: libraryPath, path: ".", filesOnly: true });
     await trigger.click();
     await expect.element(page.getByText("No other repositories available")).toBeVisible();
   } finally {
@@ -315,14 +319,18 @@ it("reviews a branch range and commit in an ordinary worktree with keyboard navi
     await expect.element(breakdown.getByRole("row", { name: "Docs +5 −3" })).toBeVisible();
     await expect.element(breakdown.getByRole("row", { name: "Total +6 −3" })).toBeVisible();
     await expect.element(page.getByText("Showing the latest 1 commit.")).toBeVisible();
-    expect(api.getDiffPreview).toHaveBeenCalledWith({ cwd: worktree });
+    expect(api.getDiffPreview).toHaveBeenCalledWith({
+      cwd: worktree,
+      filesOnly: true,
+      sourceKind: "branch-range",
+    });
     expect(api.getBranchCommits).toHaveBeenCalledWith({ cwd: worktree });
     expect(page.getByRole("combobox", { name: "Changes repository" }).query()).toBeNull();
 
     await page.getByRole("combobox", { name: "Branch diff scope" }).click();
     await page.getByRole("option", { name: /Add reviewed file/ }).click();
     await expect.element(page.getByRole("button", { name: /commit\.ts/ })).toBeVisible();
-    expect(api.diff).toHaveBeenCalledWith({ cwd: worktree, commit: commitSha });
+    expect(api.diff).toHaveBeenCalledWith({ cwd: worktree, commit: commitSha, filesOnly: true });
     await expect
       .poll(() =>
         document
@@ -361,20 +369,26 @@ it("switches the working tree, branch range, and commit to the selected task che
     await expect.element(repository).toHaveTextContent("Project");
     await expect.poll(() => hasRenderedDiff("demo.ts")).toBe(true);
     expect(api.taskFolder).toHaveBeenCalledExactlyOnceWith({ projectId, threadId });
-    expect(api.diff).toHaveBeenCalledExactlyOnceWith({ cwd: taskProjectPath, path: "." });
+    expect(api.diff).toHaveBeenCalledExactlyOnceWith({
+      cwd: taskProjectPath,
+      path: ".",
+      filesOnly: true,
+    });
 
     await repository.click();
     await userEvent.keyboard("{End}{Enter}");
     await expect.element(repository).toHaveFocus();
     await expect.element(repository).toHaveTextContent("Services");
     await expect.poll(() => hasRenderedDiff("service.ts")).toBe(true);
-    expect(api.diff).toHaveBeenLastCalledWith({ cwd: servicePath, path: "." });
+    expect(api.diff).toHaveBeenLastCalledWith({ cwd: servicePath, path: ".", filesOnly: true });
 
     await page.getByRole("tab", { name: "Branch" }).click();
     await expect.poll(() => hasRenderedDiff("branch.ts")).toBe(true);
     expect(api.getDiffPreview).toHaveBeenCalledExactlyOnceWith({
       cwd: servicePath,
       baseRef: "release",
+      filesOnly: true,
+      sourceKind: "branch-range",
     });
     await expect
       .poll(() => api.getBranchCommits.mock.calls)
@@ -384,7 +398,11 @@ it("switches the working tree, branch range, and commit to the selected task che
     await branchScope.click();
     await page.getByRole("option", { name: /Add reviewed file/ }).click();
     await expect.poll(() => hasRenderedDiff("commit.ts")).toBe(true);
-    expect(api.diff).toHaveBeenLastCalledWith({ cwd: servicePath, commit: commitSha });
+    expect(api.diff).toHaveBeenLastCalledWith({
+      cwd: servicePath,
+      commit: commitSha,
+      filesOnly: true,
+    });
 
     await repository.click();
     await page.getByRole("option", { name: "Project" }).click();
@@ -393,6 +411,8 @@ it("switches the working tree, branch range, and commit to the selected task che
     expect(api.getDiffPreview).toHaveBeenLastCalledWith({
       cwd: taskProjectPath,
       baseRef: "develop",
+      filesOnly: true,
+      sourceKind: "branch-range",
     });
 
     await page.getByRole("tab", { name: "By agent turn" }).click();
@@ -417,9 +437,69 @@ it("uses the child checkout when a task project is a plain folder", async () => 
   try {
     await expect.element(page.getByText("Services", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: /service\.ts/ })).toBeVisible();
-    expect(api.diff).toHaveBeenCalledExactlyOnceWith({ cwd: servicePath, path: "." });
+    expect(api.diff).toHaveBeenCalledExactlyOnceWith({
+      cwd: servicePath,
+      path: ".",
+      filesOnly: true,
+    });
   } finally {
     await view.unmount();
+    client.clear();
+  }
+});
+
+it("lists the full manifest while reading patches only for nearby and selected files", async () => {
+  const files = Array.from({ length: 100 }, (_, index) => ({
+    path: `src/file-${String(index).padStart(3, "0")}.ts`,
+    previousPath: null,
+    additions: 1,
+    deletions: 0,
+  }));
+  const legacyDiff = api.diff.getMockImplementation()!;
+  api.diff.mockImplementation(async (input) => {
+    if (input.filesOnly) {
+      return {
+        files,
+        patch: "",
+        stats: { filesChanged: files.length, insertions: files.length, deletions: 0 },
+      };
+    }
+    if (!input.file) throw new Error("Expected a single-file request");
+    const path = input.file.path;
+    return {
+      patch: `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1 @@\n+${path} contents\n`,
+      stats: { filesChanged: 1, insertions: 1, deletions: 0 },
+    };
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const mounted = await render(
+    <QueryClientProvider client={client}>
+      <div
+        data-companion-design="grouped"
+        className="companion-frame"
+        style={{ width: 720, height: 600 }}
+      >
+        <CompanionDiffPanel />
+      </div>
+    </QueryClientProvider>,
+  );
+  try {
+    await expect.poll(() => hasRenderedDiff("file-000.ts")).toBe(true);
+    const last = files.at(-1)!;
+    const seen = () =>
+      api.diff.mock.calls.flatMap(([input]) => (input.file ? [input.file.path] : []));
+    expect(seen().length).toBeLessThan(20);
+    expect(seen()).not.toContain(last.path);
+    expect(api.diff.mock.calls[0]?.[0]).toEqual({ cwd: "/workspace", path: ".", filesOnly: true });
+    await page.getByRole("button", { name: /file-099\.ts/ }).click();
+    await expect.poll(() => seen().includes(last.path)).toBe(true);
+    await expect.poll(() => hasRenderedDiff("file-099.ts")).toBe(true);
+    await expect
+      .element(page.getByRole("button", { name: /file-099\.ts/ }))
+      .toHaveAttribute("aria-current", "true");
+  } finally {
+    api.diff.mockImplementation(legacyDiff);
+    await mounted.unmount();
     client.clear();
   }
 });

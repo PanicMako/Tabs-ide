@@ -25,15 +25,23 @@ function SheetClose(props: SheetPrimitive.Close.Props) {
   return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
 }
 
-function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
-  const motionRef = useGsapSurface(props.ref, "backdrop");
+function SheetBackdrop({
+  className,
+  motion = "gsap",
+  ...props
+}: SheetPrimitive.Backdrop.Props & { motion?: "gsap" | "css" }) {
+  const motionRef = useGsapSurface(props.ref, "backdrop", { enabled: motion === "gsap" });
   return (
     <SheetPrimitive.Backdrop
       className={cn(
         "fixed inset-0 z-50 bg-black/45 transition-opacity duration-100 ease-out motion-reduce:transition-none motion-reduce:duration-0",
         className,
       )}
-      style={{ backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)" }}
+      style={
+        motion === "gsap"
+          ? { backdropFilter: "blur(8px)", WebkitBackdropFilter: "blur(8px)" }
+          : undefined
+      }
       data-slot="sheet-backdrop"
       {...props}
       ref={motionRef}
@@ -72,21 +80,34 @@ function SheetPopup({
   children,
   showCloseButton = true,
   keepMounted = false,
+  boundary,
+  motion = "gsap",
   side = "right",
   variant = "default",
   ...props
 }: SheetPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   keepMounted?: boolean;
+  /** Keep this sheet and its backdrop within a positioned workspace element. */
+  boundary?: HTMLElement | null;
+  motion?: "gsap" | "css";
   side?: "right" | "left" | "top" | "bottom";
   variant?: "default" | "inset";
 }) {
-  const motionRef = useGsapSurface(props.ref, `sheet-${side}`);
+  const motionRef = useGsapSurface(props.ref, `sheet-${side}`, { enabled: motion === "gsap" });
 
+  const bounded = boundary !== undefined;
   return (
-    <SheetPortal keepMounted={keepMounted}>
-      <SheetBackdrop />
-      <SheetViewport side={side} variant={variant}>
+    <SheetPortal keepMounted={keepMounted} {...(bounded ? { container: boundary } : {})}>
+      <SheetBackdrop
+        motion={motion}
+        className={cn(bounded && "absolute", motion === "css" && "data-ending-style:opacity-0")}
+      />
+      <SheetViewport
+        side={side}
+        variant={variant}
+        className={cn(bounded && "absolute", motion === "css" && "overflow-clip")}
+      >
         <SheetPrimitive.Popup
           className={cn(
             "relative flex max-h-full min-h-0 w-full min-w-0 flex-col bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[opacity,translate] duration-100 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:duration-0 will-change-transform before:pointer-events-none before:absolute before:inset-0 before:shadow-[0_1px_--theme(--color-black/4%)] max-sm:before:hidden dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
@@ -96,6 +117,7 @@ function SheetPopup({
             side === "right" && "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s",
             variant === "inset" &&
               "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
+            motion === "css" && "data-ending-style:opacity-0",
             className,
           )}
           data-slot="sheet-popup"

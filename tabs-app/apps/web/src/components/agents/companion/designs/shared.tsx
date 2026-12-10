@@ -1,5 +1,5 @@
 import { Maximize2Icon, Minimize2Icon, PlusIcon, XIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useStaggerIn } from "./motion";
 import type { RightPanelTab } from "~/stores/rightPanelStore";
 import { cn } from "~/lib/utils";
@@ -99,6 +99,31 @@ export function SurfaceBody({
 
 export { surfaces };
 
+/** Keep the selected tab visible when restoring a panel or resizing its scrollable strip. */
+export function useRevealSelectedTab(
+  listRef: RefObject<HTMLElement | null>,
+  activeId: string | null,
+  selector: string,
+) {
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const tab = list?.querySelector<HTMLElement>(selector);
+    if (!list || !tab || !activeId) return;
+    const reveal = () => {
+      // Layout offsets ignore the strip's entrance and selection animations.
+      const left = tab.offsetLeft;
+      const right = left + tab.offsetWidth;
+      if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+      else if (left < list.scrollLeft) list.scrollLeft = left;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [activeId, listRef, selector]);
+}
+
 export interface SubTab {
   id: string;
   label: string;
@@ -136,15 +161,18 @@ export function SurfaceSubTabs({
   onRename?: ((id: string, title: string) => void) | undefined;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const finishRename = (id: string, value: string) => {
     setRenaming(null);
     onRename?.(id, value.trim());
   };
+  useRevealSelectedTab(list, activeId, '.cd-subtab[data-selected="true"]');
   useStaggerIn(row, ".cd-subtab", String(tabs.length), { y: 0, stagger: 0.03 });
   return (
     <div className="cd-subtabs" ref={row}>
       <div
+        ref={list}
         role="tablist"
         aria-label={label}
         className="cd-subtabs-list"

@@ -106,11 +106,22 @@ export function reconcileSplitLayout(
   if (maximizedId && !resolvedPanes.includes(maximizedId)) {
     maximizedId = null;
   }
+  const splitRatio = clampSplitRatio(layout?.splitRatio ?? DEFAULT_SPLIT_RATIO);
+  if (
+    layout &&
+    layout.activeThreadId === activeId &&
+    layout.maximizedThreadId === maximizedId &&
+    layout.splitRatio === splitRatio &&
+    layout.paneThreadIds.length === resolvedPanes.length &&
+    resolvedPanes.every((id, index) => id === layout.paneThreadIds[index])
+  ) {
+    return layout;
+  }
 
   return {
     paneThreadIds: resolvedPanes,
     activeThreadId: activeId,
-    splitRatio: clampSplitRatio(layout?.splitRatio ?? DEFAULT_SPLIT_RATIO),
+    splitRatio,
     maximizedThreadId: maximizedId,
   };
 }
@@ -326,6 +337,7 @@ export const useAgentsLayoutStore = create<AgentsLayoutStoreState>()(
       reconcile: (projectKey, availableThreadIds, routeThreadId) => {
         const current = get().layoutsByProjectKey[projectKey];
         const reconciled = reconcileSplitLayout(current, availableThreadIds, routeThreadId);
+        if (reconciled === current) return current;
         set((state) => ({
           layoutsByProjectKey: {
             ...state.layoutsByProjectKey,

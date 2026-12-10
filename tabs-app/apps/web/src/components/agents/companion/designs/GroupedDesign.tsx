@@ -1,3 +1,4 @@
+import { PlusIcon, XIcon } from "lucide-react";
 import { useRef } from "react";
 import type { RightPanelTab } from "~/stores/rightPanelStore";
 import { cn } from "~/lib/utils";
@@ -15,12 +16,19 @@ import {
   SurfaceSubTabs,
   activeInstance,
   surfaces,
+  useRevealSelectedTab,
   type CompanionDesignProps,
 } from "./shared";
 
+const surfacesWithInstanceTabs = new Set<RightPanelTab>([
+  "browser",
+  "device",
+  "sidechat",
+  "linked",
+]);
+
 /**
- * 4 · Grouped, and 4+1 · Edition. One segmented control holds every surface (the active one shows
- * its name), browsers and terminals get a row of page tabs, and the home is the shipped launcher.
+ * Open surfaces stay in the header. The launcher provides the full list of tools.
  */
 export function GroupedDesign(props: CompanionDesignProps) {
   const active = activeInstance(props);
@@ -29,18 +37,26 @@ export function GroupedDesign(props: CompanionDesignProps) {
   const devices = props.instances.filter((item) => item.kind === "device");
   const sideChats = props.instances.filter((item) => item.kind === "sidechat");
   const linkedConversations = props.instances.filter((item) => item.kind === "linked");
-  const availableSurfaces = linkedConversations.length
-    ? [...surfaces, surfaceFor("linked")]
-    : surfaces;
+  const instancesByKind = new Map(props.instances.map((item) => [item.kind, item]));
+  const openSurfaces = [...surfaces, surfaceFor("linked")].filter(({ id }) =>
+    instancesByKind.has(id),
+  );
   const segments = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLSpanElement>(null);
+  const launcher = useRef<HTMLButtonElement>(null);
   const homeRef = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const launching = useRef(false);
   const motion = useCompanionMotion();
-  useSegmentThumb(segments, thumb, home ? "home" : (active?.kind ?? "home"));
-  useSurfaceEnter(body, home ? "home" : (active?.id ?? null), !home && active?.kind === "browser");
-  useStaggerIn(homeRef, ".surface-launcher-row", home ? "home" : "away", { y: 16, stagger: 0.04 });
+  const selectedSurface = home ? "home" : active.kind;
+  useRevealSelectedTab(segments, selectedSurface, '.cd-segment-item[data-selected="true"]');
+  useSegmentThumb(segments, thumb, selectedSurface);
+  useSurfaceEnter(body, selectedSurface, selectedSurface === "browser");
+  useStaggerIn(homeRef, ".surface-launcher-row", home ? "home" : "away", {
+    y: 16,
+    stagger: 0.04,
+    skipInitial: true,
+  });
   const openFromHome = (kind: RightPanelTab) => {
     if (launching.current) return;
     const root = homeRef.current;
@@ -49,7 +65,9 @@ export function GroupedDesign(props: CompanionDesignProps) {
     launchFromHome({
       home: root,
       row: root.querySelector<HTMLElement>(`[data-surface="${kind}"]`),
-      target: segments.current?.querySelector<HTMLElement>(`[data-segment="${kind}"]`) ?? null,
+      target:
+        segments.current?.querySelector<HTMLElement>(`[data-segment="${kind}"]`) ??
+        launcher.current,
       active: motion.active,
       seconds: motion.seconds,
       done: () => {
@@ -62,8 +80,9 @@ export function GroupedDesign(props: CompanionDesignProps) {
     <>
       <header className={cn("cd-grouped-bar", props.dragRegion && "drag-region")}>
         <div
+          hidden={openSurfaces.length === 0}
           role="tablist"
-          aria-label="Surfaces"
+          aria-label="Open surfaces"
           ref={segments}
           className="cd-segments"
           onKeyDown={(event) => {
@@ -79,57 +98,79 @@ export function GroupedDesign(props: CompanionDesignProps) {
           }}
         >
           <span ref={thumb} className="cd-segment-thumb" aria-hidden="true" />
-          <button
-            type="button"
-            role="tab"
-            data-segment="home"
-            aria-selected={home}
-            tabIndex={home ? 0 : -1}
-            className="cd-segment"
-            aria-label="All surfaces"
-            title="All surfaces"
-            onClick={() => props.onChooserChange(true)}
-          >
-            <SurfacesGlyph />
-          </button>
-          {availableSurfaces.map((surface) => {
+          {openSurfaces.map((surface, index) => {
             const selected = !home && active?.kind === surface.id;
-            // A surface with a tab already open stays reachable; only starting a new one is refused.
-            const unavailable =
-              props.disabledSurfaces?.[surface.id] !== undefined &&
-              !props.instances.some((item) => item.kind === surface.id);
+            const closeable = surfacesWithInstanceTabs.has(surface.id)
+              ? undefined
+              : instancesByKind.get(surface.id);
+            const closeSurface = () => {
+              if (!closeable) return;
+              const fallback = selected
+                ? launcher.current
+                : (segments.current?.querySelector<HTMLElement>('[aria-selected="true"]') ??
+                  launcher.current);
+              fallback?.focus({ preventScroll: true });
+              props.onCloseInstance(closeable.id);
+            };
             return (
-              <button
+              <div
                 key={surface.id}
-                type="button"
-                role="tab"
+                role="presentation"
                 data-segment={surface.id}
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                id={selected ? `surface-tab-${active!.id}` : undefined}
-                className={unavailable ? "cd-segment cursor-not-allowed opacity-45" : "cd-segment"}
-                aria-label={surface.label}
-                title={
-                  unavailable
-                    ? props.disabledSurfaces?.[surface.id]
-                    : surface.key
-                      ? `${surface.label} · ${surface.key.toUpperCase()}`
-                      : surface.label
-                }
-                aria-disabled={unavailable || undefined}
-                onClick={() => {
-                  if (!unavailable) props.onFocusKind(surface.id);
-                }}
+                data-selected={selected}
+                className="cd-segment-item"
               >
-                <surface.Icon aria-hidden="true" size={15} />
-                <span className="cd-segment-label">{surface.label}</span>
-                {!!props.counts[surface.id] && !selected && (
-                  <span className="cd-segment-dot" aria-hidden="true" />
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected || (home && index === 0) ? 0 : -1}
+                  id={selected ? `surface-tab-${active!.id}` : undefined}
+                  className="cd-segment"
+                  aria-label={surface.label}
+                  title={
+                    surface.key ? `${surface.label} · ${surface.key.toUpperCase()}` : surface.label
+                  }
+                  onClick={() => props.onFocusKind(surface.id)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Delete" || !closeable) return;
+                    event.preventDefault();
+                    closeSurface();
+                  }}
+                >
+                  <surface.Icon aria-hidden="true" size={15} />
+                  <span className="cd-segment-label">{surface.label}</span>
+                  {!!props.counts[surface.id] && !selected && (
+                    <span className="cd-segment-dot" aria-hidden="true" />
+                  )}
+                </button>
+                {closeable && (
+                  <button
+                    type="button"
+                    className="cd-segment-close"
+                    aria-label={`Close ${surface.label} tab`}
+                    title={`Close ${surface.label} tab`}
+                    onClick={closeSurface}
+                  >
+                    <XIcon aria-hidden="true" size={13} />
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
+        <button
+          ref={launcher}
+          type="button"
+          className="cd-icon aria-pressed:bg-muted"
+          aria-label="All surfaces"
+          aria-pressed={home}
+          aria-controls="companion-surface-body"
+          title="Open a surface"
+          onClick={() => props.onChooserChange(true)}
+        >
+          <PlusIcon aria-hidden="true" size={16} />
+        </button>
         <PanelControls {...props} />
       </header>
       {!home && active?.kind === "browser" && (
@@ -206,17 +247,5 @@ export function GroupedDesign(props: CompanionDesignProps) {
         </div>
       </SurfaceBody>
     </>
-  );
-}
-
-/** Four rounded squares: every surface at once. */
-function SurfacesGlyph() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-      <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.8" />
-      <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.8" />
-      <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.8" />
-      <rect x="9" y="9" width="5.5" height="5.5" rx="1.8" />
-    </svg>
   );
 }

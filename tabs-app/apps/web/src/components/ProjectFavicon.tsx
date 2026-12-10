@@ -29,6 +29,10 @@ import type { ComponentType } from "react";
 import { lazy, Suspense, useState } from "react";
 import { selectProjectIcon, type ProjectIconName } from "../projectIconModel";
 import { projectIconColorClassName } from "../projectIconColors";
+import {
+  projectIconIsVisible,
+  useWorkspaceAppearanceStore,
+} from "../stores/workspaceAppearanceStore";
 import { cn } from "~/lib/utils";
 
 const DynamicIcon = lazy(() =>
@@ -120,8 +124,42 @@ export type ProjectFaviconProject = {
 export interface ProjectFaviconProps {
   readonly project?: ProjectFaviconProject;
   readonly cwd?: string;
-  readonly className?: string;
+  readonly className?: string | undefined;
   readonly fallbackIcon?: ComponentType<{ className?: string }>;
+}
+
+export function WorkspaceProjectFavicon({
+  project,
+  className,
+  frameClassName,
+}: {
+  readonly project: Omit<ProjectFaviconProject, "workspaceRoot"> & {
+    readonly id: string;
+    readonly name: string;
+    readonly cwd?: string | null | undefined;
+  };
+  readonly className?: string | undefined;
+  readonly frameClassName?: string | undefined;
+}) {
+  const visible = useWorkspaceAppearanceStore((state) => projectIconIsVisible(state, project.id));
+  if (!visible) return null;
+  const icon = (
+    <ProjectFavicon
+      project={{
+        ...project,
+        workspaceRoot: project.cwd ?? "",
+        title: project.title ?? project.name,
+      }}
+      className={className}
+    />
+  );
+  return frameClassName ? (
+    <span className={frameClassName} aria-hidden="true">
+      {icon}
+    </span>
+  ) : (
+    icon
+  );
 }
 
 const loadedProjectFaviconSrcs = new Set<string>();

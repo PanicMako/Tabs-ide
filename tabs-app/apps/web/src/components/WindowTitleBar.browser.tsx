@@ -1,6 +1,7 @@
 import "../index.css";
 import "../interface-study.css";
 import { ProjectId } from "@tabs/contracts";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -13,12 +14,19 @@ import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { CommandPaletteFileSearchContext } from "../commandPaletteContext";
-import { AppAtomRegistryProvider } from "../state/atomRegistry";
+import { DiffPanelInlineSidebar, DiffPanelSheet } from "../routes/_chat.$environmentId.$threadId";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../state/atomRegistry";
+import { registerDraftSource, unregisterDraftSource } from "../state/settingsDraftRegistry";
+import { clientSettingsAtom, updateClientSettings } from "../state/settings";
 import { ZOOM_SNAP_POINTS } from "../state/zoom";
+import { useRightPanelStore } from "../stores/rightPanelStore";
+import { useSettingsLabsStore } from "../stores/settingsLabsStore";
 import type { Project } from "../types";
 import { InterfaceStudyTopBar } from "./InterfaceStudyTopBar";
 import { ProjectTabs, ProjectToolBar } from "./WorkspaceShell";
 import { DiagnosticsSettings } from "./settings/DiagnosticsSettings";
+import { SettingsScreen } from "./settings/SettingsScreen";
+import { Command, CommandDialog, CommandDialogPopup, CommandInput } from "./ui/command";
 import { TooltipProvider } from "./ui/tooltip";
 
 vi.mock("../env", () => ({ isElectron: true }));
@@ -76,6 +84,7 @@ function withOverlayGeometry(platform: string) {
   const fullscreenEvents = new EventTarget();
   vi.stubGlobal("desktopBridge", {
     getClientPlatform: () => platform,
+    getWsUrl: () => null,
     getWindowFullscreen: () => fullscreen,
     onWindowFullscreenChange: (listener: () => void) => {
       fullscreenEvents.addEventListener("change", listener);
@@ -114,6 +123,276 @@ function withOverlayGeometry(platform: string) {
     },
   };
 }
+
+it("paints a single hover background on a dark project tab", async () => {
+  const project: Project = {
+    id: ProjectId.makeUnsafe("hover-project"),
+    name: "Hover project",
+    cwd: "/workspace/hover-project",
+    defaultModelSelection: null,
+    expanded: false,
+    scripts: [],
+  };
+  const activate = vi.fn();
+  const view = await render(
+    <div className="dark">
+      <TooltipProvider>
+        <ProjectTabs
+          projects={[project]}
+          openProjects={[project]}
+          activeProjectId={null}
+          pendingTabIds={["pending"]}
+          activePendingTabId="pending"
+          onActivateProject={activate}
+          onCloseProject={() => {}}
+          onNewTab={() => {}}
+          onActivatePendingTab={() => {}}
+          onClosePendingTab={() => {}}
+        />
+      </TooltipProvider>
+    </div>,
+  );
+  try {
+    const button = page.getByRole("button", { name: project.name, exact: true });
+    const label = button.getByText(project.name, { exact: true }).element();
+    const tab = label.closest('[data-slot="workspace-project-tab"]')!;
+    const transparent = "rgba(0, 0, 0, 0)";
+    await button.hover();
+    await expect.poll(() => getComputedStyle(tab).backgroundColor).not.toBe(transparent);
+    expect(getComputedStyle(label).backgroundColor).toBe(transparent);
+    await expect.element(page.getByText(project.cwd, { exact: true })).toBeVisible();
+    await button.click();
+    expect(activate).toHaveBeenCalledWith(project.id);
+  } finally {
+    await view.unmount();
+  }
+});
+
+it.each([false, true])(
+  "keeps the command dialog clear of native captions (project picker: %s)",
+  async (projectPicker) => {
+    await page.viewport(440, 380);
+    const geometry = withOverlayGeometry("win32");
+    geometry.update(0, 126, 42);
+    const view = await render(
+      <CommandDialog open>
+        <CommandDialogPopup
+          aria-label="Search"
+          className={projectPicker ? "project-source-picker" : undefined}
+        >
+          <Command>
+            <CommandInput aria-label="Search commands" />
+            {projectPicker ? <div style={{ height: 300 }} /> : null}
+          </Command>
+        </CommandDialogPopup>
+      </CommandDialog>,
+    );
+    try {
+      const dialog = page.getByRole("dialog", { name: "Search" });
+      await expect
+        .poll(() => dialog.element().getBoundingClientRect().top)
+        .toBeGreaterThanOrEqual(42);
+      await page.getByRole("combobox", { name: "Search commands" }).fill("open");
+    } finally {
+      await view.unmount();
+      geometry.restore();
+    }
+  },
+);
+
+function CompanionSheetFixture({ captionHeight }: { captionHeight: number }) {
+  const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex h-dvh flex-col">
+      <header style={{ minHeight: captionHeight + 30 }}>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open side panel
+        </button>
+      </header>
+      <div ref={setBoundary} className="relative mx-2 flex-1">
+        <DiffPanelSheet boundary={boundary} diffOpen={open} onCloseDiff={() => setOpen(false)}>
+          <button type="button" onClick={() => useRightPanelStore.getState().setMaximized(true)}>
+            Expand side panel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              useRightPanelStore.getState().closePanel();
+            }}
+          >
+            Close side panel
+          </button>
+        </DiffPanelSheet>
+      </div>
+    </div>
+  );
+}
+
+it.each(platformCaptions)(
+  "keeps the Agents side panel under the toolbar on $platform at narrow widths",
+  async ({ platform, baseZoom, nativeLeft, nativeRight, nativeHeight }) => {
+    const scale = 1.5 * baseZoom;
+    await page.viewport(Math.round(840 / scale), 540);
+    const geometry = withOverlayGeometry(platform);
+    geometry.update(nativeLeft / scale, nativeRight / scale, nativeHeight / scale);
+    useRightPanelStore.getState().setMaximized(false);
+    const view = await render(<CompanionSheetFixture captionHeight={nativeHeight / scale} />);
+    try {
+      const trigger = page.getByRole("button", { name: "Open side panel" });
+      const toolbar = page.getByRole("banner").element().getBoundingClientRect();
+      await trigger.click();
+      const panel = page.getByRole("dialog", { name: "Agents side panel" });
+      const expand = panel.getByRole("button", { name: "Expand side panel" });
+      await expect.element(expand).toBeVisible();
+      expect(getComputedStyle(panel.element()).opacity).toBe("1");
+      expect(panel.element().getBoundingClientRect().top).toBe(toolbar.bottom);
+      const backdrop = document.querySelector('[data-slot="sheet-backdrop"]')!;
+      expect(backdrop.getBoundingClientRect().top).toBe(toolbar.bottom);
+      await expand.click();
+      const expanded = panel.element().getBoundingClientRect();
+      expect(expanded.top).toBe(toolbar.bottom);
+      expect(expanded.width).toBe(window.innerWidth - 16);
+      expect(expanded.bottom).toBe(window.innerHeight);
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => useRightPanelStore.getState().maximized).toBe(false);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(trigger).toHaveFocus();
+    } finally {
+      await view.unmount();
+      useRightPanelStore.getState().setMaximized(false);
+      geometry.restore();
+    }
+  },
+);
+
+it("keeps the narrow maximized sheet full size during X dismissal and returns focus", async () => {
+  await page.viewport(850, 590);
+  const preference = appAtomRegistry.get(clientSettingsAtom).reducedMotion;
+  updateClientSettings((settings) => ({ ...settings, reducedMotion: "never" }));
+  useRightPanelStore.getState().setMaximized(false);
+  const view = await render(<CompanionSheetFixture captionHeight={40} />);
+  try {
+    const trigger = page.getByRole("button", { name: "Open side panel" });
+    await trigger.click();
+    await page.getByRole("button", { name: "Expand side panel" }).click();
+    const popup = page.getByRole("dialog", { name: "Agents side panel" }).element();
+    const width = popup.getBoundingClientRect().width;
+    await page.getByRole("button", { name: "Close side panel" }).click();
+    expect(popup.getBoundingClientRect().width).toBe(width);
+    expect(
+      popup.getAnimations().map((item) => (item as CSSTransition).transitionProperty),
+    ).toContain("translate");
+    await expect.element(trigger).toHaveFocus();
+  } finally {
+    await view.unmount();
+    useRightPanelStore.getState().setMaximized(false);
+    updateClientSettings((settings) => ({ ...settings, reducedMotion: preference }));
+  }
+});
+
+it.each(platformCaptions)(
+  "aligns the wide Agents side panel to the workspace on $platform",
+  async ({ platform, baseZoom, nativeLeft, nativeRight, nativeHeight }) => {
+    await page.viewport(1440, 640);
+    const geometry = withOverlayGeometry(platform);
+    geometry.update(nativeLeft / baseZoom, nativeRight / baseZoom, nativeHeight / baseZoom);
+    useRightPanelStore.getState().setMaximized(false);
+    const view = await render(
+      <div className="flex h-dvh flex-col">
+        <header style={{ height: nativeHeight / baseZoom + 42 }} />
+        <main className="flex min-h-0 flex-1 justify-end overflow-hidden">
+          <DiffPanelInlineSidebar
+            panelOpen
+            onOpen={() => {}}
+            onClose={() => {}}
+            renderPanelContent={false}
+            linkedPullRequest={null}
+            onClearLinkedPullRequest={() => {}}
+          />
+        </main>
+      </div>,
+    );
+    try {
+      const toolbar = page.getByRole("banner").element().getBoundingClientRect();
+      const panel = document.querySelector('[data-slot="sidebar-container"]')!;
+      const narrow = panel.getBoundingClientRect();
+      expect(narrow.top).toBe(toolbar.bottom);
+      expect(narrow.right).toBe(window.innerWidth);
+      expect(narrow.bottom).toBe(window.innerHeight);
+      useRightPanelStore.getState().setMaximized(true);
+      await expect.poll(() => panel.getBoundingClientRect().width).toBe(window.innerWidth);
+      expect(panel.getBoundingClientRect().top).toBe(toolbar.bottom);
+    } finally {
+      await view.unmount();
+      useRightPanelStore.getState().setMaximized(false);
+      geometry.restore();
+    }
+  },
+);
+
+it.each(["classic", "study"] as const)(
+  "keeps a long selected tool's icon visible in the %s toolbar",
+  async (layout) => {
+    await page.viewport(660, 540);
+    const geometry = withOverlayGeometry("win32");
+    geometry.update(0, 108, 29);
+    const label = "Build and preview the project with a custom environment ".repeat(10).trim();
+    const tools = availableTools.map((tool) => (tool.id === "browser" ? { ...tool, label } : tool));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <QueryClientProvider client={client}>
+          <TooltipProvider>
+            {layout === "study" ? (
+              <InterfaceStudyTopBar
+                projects={[]}
+                openProjects={[]}
+                activeProject={null}
+                pendingTabIds={[]}
+                activePendingTabId={null}
+                activeToolId="browser"
+                availableTools={tools}
+                onActivateProject={() => {}}
+                onCloseProject={() => {}}
+                onNewTab={() => {}}
+                onActivatePendingTab={() => {}}
+                onClosePendingTab={() => {}}
+                onSelectTool={() => {}}
+                onOpenSettings={() => {}}
+              />
+            ) : (
+              <ProjectToolBar
+                activeToolId="browser"
+                availableTools={tools}
+                onSelectTool={() => {}}
+                onOpenSettings={() => {}}
+              />
+            )}
+          </TooltipProvider>
+        </QueryClientProvider>
+      </AppAtomRegistryProvider>,
+    );
+    try {
+      const track = page.getByRole("tablist", { name: "Project tools" });
+      const tab = track.getByRole("tab", { name: label, exact: true });
+      await expect.element(tab).toHaveAttribute("aria-selected", "true");
+      const icon = tab.element().querySelector("svg")!;
+      await expect
+        .poll(() => {
+          const iconBounds = icon.getBoundingClientRect();
+          const trackBounds = track.element().getBoundingClientRect();
+          return iconBounds.left >= trackBounds.left && iconBounds.right <= trackBounds.right;
+        })
+        .toBe(true);
+    } finally {
+      await view.unmount();
+      client.clear();
+      geometry.restore();
+    }
+  },
+);
 
 it.each(platformCaptions)(
   "keeps workspace actions inside the title bar on $platform through resize and zoom",
@@ -264,6 +543,95 @@ it.each(platformCaptions)(
 );
 
 it.each(platformCaptions)(
+  "keeps Settings compact and reachable with $platform window controls",
+  async ({ platform, baseZoom, nativeLeft, nativeRight, nativeHeight }) => {
+    const geometry = withOverlayGeometry(platform);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const previousDesign = useSettingsLabsStore.getState().editorialSettings;
+    const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+    useSettingsLabsStore.getState().setEditorialSettings(false);
+    const sourceId = "window-titlebar-test";
+    const label = "LongSettingsDraftName".repeat(20);
+    registerDraftSource({ sourceId, label, isDirty: true });
+    const router = createRouter({
+      routeTree: createRootRoute({
+        component: () => {
+          const [showProjectTabs, setShowProjectTabs] = useState(true);
+          return (
+            <div className="flex h-dvh flex-col">
+              {showProjectTabs && (
+                <div data-slot="workspace-tabbar" className="h-[70px] shrink-0" />
+              )}
+              <div className="workspace-content-host flex min-h-0 flex-1 flex-col">
+                <SettingsScreen />
+              </div>
+              <button type="button" onClick={() => setShowProjectTabs(false)}>
+                Hide project strip
+              </button>
+            </div>
+          );
+        },
+      }),
+      history: createMemoryHistory(),
+    });
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </AppAtomRegistryProvider>,
+    );
+    try {
+      const back = page.getByRole("button", { name: "Back", exact: true });
+      await expect.element(back).toBeVisible();
+      const topbar = back.element().closest<HTMLElement>('[data-slot="settings-topbar"]')!;
+      const toolbar = page.elementLocator(topbar);
+      const bell = toolbar.getByRole("button", { name: "Notifications" });
+      const restore = toolbar.getByRole("button", { name: "Restore defaults" });
+      const dirty = page.getByRole("status").filter({ hasText: "Unsaved changes" });
+      await expect.element(restore).toBeVisible();
+      for (const scale of ZOOM_SNAP_POINTS) {
+        const physicalScale = baseZoom * scale;
+        const left = nativeLeft / physicalScale;
+        const right = nativeRight / physicalScale;
+        const bottom = nativeHeight / physicalScale;
+        await page.viewport(Math.round(840 / physicalScale), Math.round(620 / physicalScale));
+        geometry.update(left, right, bottom);
+        await expect.element(dirty).toHaveTextContent(label);
+        expect(getComputedStyle(topbar).paddingLeft).toBe("20px");
+        expect(getComputedStyle(topbar).paddingRight).toBe("20px");
+        expectReachable(back.element(), 0, 0);
+        expectReachable(bell.element(), 0, 0);
+        expectReachable(restore.element(), 0, 0);
+        const statusLabel = dirty.element().querySelector("span")!;
+        expect(statusLabel.title).toContain(label);
+        expect(statusLabel.scrollWidth).toBeGreaterThan(statusLabel.clientWidth);
+        expect(statusLabel.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+        const content = document.querySelector('[data-slot="settings-scroll"]')!;
+        expect(content.getBoundingClientRect().height).toBeGreaterThanOrEqual(200);
+      }
+      await page.getByRole("button", { name: "Hide project strip" }).click();
+      const scale = baseZoom * ZOOM_SNAP_POINTS.at(-1)!;
+      await expect
+        .poll(() => getComputedStyle(topbar).paddingLeft)
+        .toBe(expectedCaptionPadding(platform, 20, nativeLeft / scale));
+      expect(getComputedStyle(topbar).paddingRight).toBe(
+        expectedCaptionPadding(platform, 20, nativeRight / scale),
+      );
+      expectReachable(back.element(), nativeLeft / scale, nativeRight / scale);
+      expectReachable(bell.element(), nativeLeft / scale, nativeRight / scale);
+    } finally {
+      await view.unmount();
+      unregisterDraftSource(sourceId);
+      useSettingsLabsStore.getState().setEditorialSettings(previousDesign);
+      geometry.restore();
+      client.clear();
+      await page.viewport(previousViewport.width, previousViewport.height);
+    }
+  },
+);
+
+it.each(platformCaptions)(
   "keeps Diagnostics popout actions clear of $platform caption buttons",
   async ({ platform, baseZoom, nativeLeft, nativeRight, nativeHeight }) => {
     const geometry = withOverlayGeometry(platform);
@@ -298,11 +666,18 @@ it.each(platformCaptions)(
         await expect
           .poll(() => getComputedStyle(row).paddingLeft)
           .toBe(expectedCaptionPadding(platform, 14, left));
+        const actionBounds = [];
         for (const label of ["Quick check", "Export", "Refresh"]) {
           const action = header.getByRole("button", { name: label, exact: true });
           await expect.element(action).toBeVisible();
-          expectReachable(action.element(), left, right);
+          const button = action.element() as HTMLButtonElement;
+          const bounds = button.getBoundingClientRect();
+          expect(bounds.left).toBeGreaterThanOrEqual(left);
+          expect(bounds.right).toBeLessThanOrEqual(window.innerWidth - right);
+          if (!button.disabled) expectReachable(button, left, right);
+          actionBounds.push(bounds);
         }
+        expect(actionBounds[0]!.top).toBe(actionBounds[2]!.top);
         expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(height);
       }
     } finally {

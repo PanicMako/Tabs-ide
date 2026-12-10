@@ -1,20 +1,34 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { InterfaceStudyTopBar } from "./InterfaceStudyTopBar";
 import type { Project } from "../types";
 import type { EnvironmentId, ProjectId } from "@tabs/contracts";
-import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 
 vi.mock("../env", () => ({
   isElectron: false,
 }));
 
 let mockShowProjectTabIcons = true;
-vi.mock("../stores/workspaceAppearanceStore", () => ({
-  useWorkspaceAppearanceStore: (selector: (state: { showProjectTabIcons: boolean }) => unknown) =>
-    selector({ showProjectTabIcons: mockShowProjectTabIcons }),
+let mockProjectTabIconOverrides: Record<string, boolean> = {};
+vi.mock("../stores/workspaceAppearanceStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../stores/workspaceAppearanceStore")>()),
+  useWorkspaceAppearanceStore: (
+    selector: (state: {
+      showProjectTabIcons: boolean;
+      projectTabIconOverrides: Record<string, boolean>;
+    }) => unknown,
+  ) =>
+    selector({
+      showProjectTabIcons: mockShowProjectTabIcons,
+      projectTabIconOverrides: mockProjectTabIconOverrides,
+    }),
 }));
+
+afterEach(() => {
+  mockShowProjectTabIcons = true;
+  mockProjectTabIconOverrides = {};
+});
 
 vi.mock("../lib/gitReactQuery", () => ({
   gitStatusQueryOptions: (cwd: string | null) => ({
@@ -165,30 +179,35 @@ describe("InterfaceStudyTopBar", () => {
     expect(markup).not.toContain("Switch to Intern-batch-08");
   });
 
-  it("shows project avatars when showProjectTabIcons is true", () => {
-    mockShowProjectTabIcons = true;
+  it.each([false, true])(
+    "honors project avatar overrides when the global default is %s",
+    (globalDefault) => {
+      mockShowProjectTabIcons = globalDefault;
+      mockProjectTabIconOverrides = { "proj-1": true, "proj-2": false };
 
-    const markup = renderWithClient(
-      <InterfaceStudyTopBar
-        projects={mockProjects}
-        openProjects={mockProjects}
-        activeProject={mockProjects[0]!}
-        pendingTabIds={[]}
-        activePendingTabId={null}
-        activeToolId="tool-code"
-        availableTools={mockTools}
-        threads={[]}
-        onActivateProject={vi.fn()}
-        onCloseProject={vi.fn()}
-        onNewTab={vi.fn()}
-        onActivatePendingTab={vi.fn()}
-        onClosePendingTab={vi.fn()}
-        onSelectTool={vi.fn()}
-        onOpenSettings={vi.fn()}
-      />,
-    );
+      const markup = renderWithClient(
+        <InterfaceStudyTopBar
+          projects={mockProjects}
+          openProjects={mockProjects}
+          activeProject={mockProjects[0]!}
+          pendingTabIds={[]}
+          activePendingTabId={null}
+          activeToolId="tool-code"
+          availableTools={mockTools}
+          threads={[]}
+          onActivateProject={vi.fn()}
+          onCloseProject={vi.fn()}
+          onNewTab={vi.fn()}
+          onActivatePendingTab={vi.fn()}
+          onClosePendingTab={vi.fn()}
+          onSelectTool={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
 
-    expect(markup).toContain("Switch to tabs");
-    expect(markup).toContain("Switch to Intern-batch-08");
-  });
+      expect(markup).toContain("Switch to tabs");
+      expect(markup).not.toContain("Switch to Intern-batch-08");
+      expect(markup.includes("Switch to ThrottleClan")).toBe(globalDefault);
+    },
+  );
 });

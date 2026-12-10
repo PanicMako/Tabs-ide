@@ -328,7 +328,7 @@ function getServerHttpOrigin(): string {
   }
 }
 
-import { ProjectFavicon } from "./ProjectFavicon";
+import { ProjectFavicon, WorkspaceProjectFavicon } from "./ProjectFavicon";
 export { ProjectFavicon };
 
 type SortableProjectHandleProps = Pick<
@@ -2011,15 +2011,7 @@ export default function Sidebar() {
                 }`}
               />
             )}
-            <ProjectFavicon
-              project={{
-                workspaceRoot: project.cwd,
-                title: project.name,
-                faviconPath: project.faviconPath,
-                projectIcon: project.projectIcon,
-                environmentId: project.environmentId,
-              }}
-            />
+            <WorkspaceProjectFavicon project={project} />
             <span className="flex-1 truncate text-xs font-medium text-foreground/90">
               {project.name}
             </span>

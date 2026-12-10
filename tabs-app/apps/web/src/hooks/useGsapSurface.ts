@@ -21,9 +21,10 @@ export function useGsapSurface<T extends HTMLElement>(
     /** Animate the popup's parent: for popups whose painted frame wraps the Base UI element. */
     animateParent?: boolean;
     observePresence?: boolean;
+    enabled?: boolean;
   } = {},
 ) {
-  const { animateParent = false, observePresence = true } = options;
+  const { animateParent = false, observePresence = true, enabled = true } = options;
   const { active, seconds, profile } = useSurfaceMotionSettings();
   return useCallback(
     (node: T | null) => {
@@ -35,7 +36,7 @@ export function useGsapSurface<T extends HTMLElement>(
         else if (typeof forwardedRef === "function") forwardedRef(null);
         else if (forwardedRef) forwardedRef.current = null;
       };
-      if (!active) return releaseRef;
+      if (!active || !enabled) return releaseRef;
 
       const spec = getSurfacePreset(preset);
       const motion = { seconds, profile };
@@ -91,7 +92,7 @@ export function useGsapSurface<T extends HTMLElement>(
         releaseRef();
       };
     },
-    [active, animateParent, forwardedRef, observePresence, preset, profile, seconds],
+    [active, animateParent, enabled, forwardedRef, observePresence, preset, profile, seconds],
   );
 }
 

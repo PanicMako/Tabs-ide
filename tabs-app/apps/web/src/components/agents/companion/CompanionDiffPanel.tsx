@@ -1,5 +1,6 @@
 import { lazy, Suspense, useId, useMemo, useState } from "react";
 import type {
+  ReviewDiffFileStat,
   TaskFolder,
   ThreadId,
   WorkspaceFolder,
@@ -181,6 +182,7 @@ function AddTaskFolderRepository({
 }
 
 export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | undefined }) {
+  const queryClient = useQueryClient();
   const {
     target,
     environmentId,
@@ -245,6 +247,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
       path: view === "working" ? "." : null,
       commit: selectedCommit?.sha ?? null,
       environmentId,
+      filesOnly: true,
     }),
     enabled: canReview && (view === "working" || selectedCommit !== undefined),
   });
@@ -253,8 +256,45 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
   const gitPatch = commitIsEmpty ? undefined : patch.data?.patch;
   const activePatch = showingBranchRange ? branchPreview.data?.diff : gitPatch;
   const activeQuery = showingBranchRange ? branchPreview : patch;
+  // Older hosts return the full patch. Newer hosts return the complete file list first.
+  const manifest = activePatch
+    ? undefined
+    : showingBranchRange
+      ? branchPreview.data?.files
+      : patch.data?.files;
+  const fileQueryKey = [
+    "environment",
+    environmentId ?? "primary",
+    "git",
+    "companion-file",
+    cwd,
+    showingBranchRange ? (baseRef ?? "default") : null,
+    view,
+    selectedCommit?.sha ?? null,
+  ] as const;
+  const loadFilePatch = async (stat: ReviewDiffFileStat) => {
+    if (!cwd) throw new Error("No repository is selected.");
+    const api = await environmentApi(environmentId);
+    const file = { path: stat.path, previousPath: stat.previousPath };
+    if (showingBranchRange) {
+      const result = await api.review.getDiffPreview({
+        cwd,
+        ...(baseRef ? { baseRef } : {}),
+        file: { ...file, sourceKind: "branch-range" },
+      });
+      const source = result.sources.find((candidate) => candidate.kind === "branch-range");
+      return { patch: source?.diff ?? "", truncated: source?.truncated ?? false };
+    }
+    const result = await api.git.diff({
+      cwd,
+      ...(selectedCommit ? { commit: selectedCommit.sha } : {}),
+      file,
+    });
+    return { patch: result.patch, truncated: false };
+  };
   const refresh = () => {
     void activeQuery.refetch();
+    void queryClient.invalidateQueries({ queryKey: fileQueryKey });
     if (view === "branch") void branchCommits.refetch();
   };
   const renderable = useMemo(
@@ -266,7 +306,9 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
   const patchStats = showingBranchRange ? undefined : patch.data?.stats;
   const totals = useMemo(() => {
     const files =
-      branchStats ?? (renderable?.kind === "files" ? diffFileStats(renderable.files) : null);
+      manifest ??
+      branchStats ??
+      (renderable?.kind === "files" ? diffFileStats(renderable.files) : null);
     if (!files) return null;
     const { breakdown, additions, deletions } = summarizeLineChanges(files);
     const complete =
@@ -280,7 +322,7 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
       deletions,
       breakdown: complete ? breakdown : undefined,
     };
-  }, [branchStats, branchTruncated, patchStats, renderable]);
+  }, [branchStats, branchTruncated, manifest, patchStats, renderable]);
   if (isT3) {
     return (
       <DiffWorkerPoolProvider>
@@ -583,6 +625,17 @@ export function CompanionDiffPanel({ threadId }: { threadId?: ThreadId | null | 
               </CompanionState>
             ) : activeQuery.isPending ? (
               <CompanionState kind="loading">Loading changes...</CompanionState>
+            ) : manifest && manifest.length > 0 ? (
+              <CompanionDiffLayout
+                key={JSON.stringify(fileQueryKey)}
+                manifest={manifest}
+                loader={{
+                  key: fileQueryKey,
+                  immutable: Boolean(selectedCommit),
+                  load: loadFilePatch,
+                }}
+                options={{ split, wrap, theme: resolvedTheme, cwd }}
+              />
             ) : !renderable ? (
               <CompanionEmpty kind="diff" title="All clear">
                 {view === "branch"

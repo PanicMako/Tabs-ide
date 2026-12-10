@@ -36,8 +36,9 @@ export function useWorkspaceToolIndicator<Track extends HTMLElement>(
 
       const viewport = track.getBoundingClientRect();
       const bounds = tab.getBoundingClientRect();
-      if (bounds.left < viewport.left) track.scrollLeft += bounds.left - viewport.left;
-      else if (bounds.right > viewport.right) track.scrollLeft += bounds.right - viewport.right;
+      if (bounds.left < viewport.left || bounds.width > viewport.width) {
+        track.scrollLeft += bounds.left - viewport.left;
+      } else if (bounds.right > viewport.right) track.scrollLeft += bounds.right - viewport.right;
     };
 
     position();

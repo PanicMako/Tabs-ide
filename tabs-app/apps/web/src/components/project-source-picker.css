@@ -1,6 +1,6 @@
 [data-slot="command-dialog-viewport"]:has(.project-source-picker) {
+  --command-viewport-padding: 16px;
   justify-content: center;
-  padding-block: 16px;
 }
 
 .project-source-picker[data-slot="command-dialog-popup"] {

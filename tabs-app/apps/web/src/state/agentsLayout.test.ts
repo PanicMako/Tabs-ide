@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@tabs/contracts";
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   clampSplitRatio,
   clampSplitRatioForWidth,
@@ -43,6 +43,20 @@ describe("Agents Split-Thread Layout Model", () => {
   beforeEach(() => {
     useAgentsLayoutStore.getState().resetLayout("test-project");
     clearActiveAgentDrag();
+  });
+
+  it("does not notify layout subscribers when a thread update leaves the panes unchanged", () => {
+    const first = agentsLayoutActions.reconcile("test-project", [threadA, threadB], threadA);
+    const notify = vi.fn();
+    const unsubscribe = useAgentsLayoutStore.subscribe(notify);
+    try {
+      expect(agentsLayoutActions.reconcile("test-project", [threadA, threadB], threadA)).toBe(
+        first,
+      );
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("1. Normal single-click navigation replaces active pane or opens single thread", () => {

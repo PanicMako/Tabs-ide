@@ -928,6 +928,7 @@ export function ProjectWorkspaceSettingsSection({
   const setShowProjectTabIcons = useWorkspaceAppearanceStore((s) => s.setShowProjectTabIcons);
   const projectTabIconOverrides = useWorkspaceAppearanceStore((s) => s.projectTabIconOverrides);
   const setProjectTabIconOverride = useWorkspaceAppearanceStore((s) => s.setProjectTabIconOverride);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
 
   if (!activeProjectId || !activeProject || !projectSettings) {
     return (
@@ -939,16 +940,15 @@ export function ProjectWorkspaceSettingsSection({
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
             <div>
-              <CardTitle className="text-sm font-semibold">Project Icons in Window Tabs</CardTitle>
+              <CardTitle className="text-sm font-semibold">Project Icons</CardTitle>
               <CardDescription className="text-xs text-muted-foreground">
-                Display project logos and icons next to project names in the top titlebar tabs by
-                default across all projects (off by default).
+                Show project icons beside project names in tabs, Agents, and project lists.
               </CardDescription>
             </div>
             <Switch
               checked={showProjectTabIcons}
               onCheckedChange={setShowProjectTabIcons}
-              aria-label="Toggle project icons in window tabs"
+              aria-label="Toggle project icons for all projects by default"
             />
           </CardHeader>
         </Card>
@@ -965,11 +965,8 @@ export function ProjectWorkspaceSettingsSection({
   }
 
   const projectId = activeProjectId;
-  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const hasProjectIconOverride = projectTabIconOverrides[activeProject.id] !== undefined;
-  const isProjectIconVisibleInTabs = hasProjectIconOverride
-    ? projectTabIconOverrides[activeProject.id]!
-    : showProjectTabIcons;
+  const isProjectIconVisible = projectTabIconOverrides[activeProject.id] ?? showProjectTabIcons;
 
   const handleSelectIcon = async (icon: ProjectIconOverride) => {
     try {
@@ -1319,10 +1316,9 @@ export function ProjectWorkspaceSettingsSection({
 
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-semibold">Project Icons in Window Tabs</CardTitle>
+              <CardTitle className="text-sm font-semibold">Project Icons</CardTitle>
               <CardDescription className="text-xs text-muted-foreground">
-                Configure whether project logos and icons appear next to project names in the top
-                titlebar tabs.
+                Show project icons beside project names in tabs, Agents, and project lists.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 pt-0">
@@ -1390,7 +1386,7 @@ export function ProjectWorkspaceSettingsSection({
                       </Button>
                     )}
                     <Switch
-                      checked={isProjectIconVisibleInTabs}
+                      checked={isProjectIconVisible}
                       onCheckedChange={(checked) =>
                         setProjectTabIconOverride(activeProject.id, checked)
                       }

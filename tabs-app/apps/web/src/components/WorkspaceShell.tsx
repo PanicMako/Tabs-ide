@@ -143,6 +143,9 @@ import {
   parseLoopbackUrlPort,
 } from "../browser/browserTargetResolver";
 import { connectedEnvironmentApi } from "../connection/environmentApiRegistry";
+import { preloadThreadProjection } from "../connection/threadProjectionSubscriptions";
+import { threadFindNavigationState } from "../lib/threadFindNavigation";
+import { useThreadHistorySearch } from "../hooks/useThreadHistorySearch";
 import { useDiscoveredPortsState } from "../portDiscoveryState";
 import {
   type ProjectToolKind,
@@ -256,6 +259,7 @@ import {
   Activity,
   Fragment,
   type ReactNode,
+  useContext,
   Suspense,
   lazy,
   useCallback,
@@ -371,7 +375,12 @@ import { useServerConfig } from "../state/settings";
 import { Badge } from "./ui/badge";
 import { resetZoom, zoomIn, zoomOut } from "../state/zoom";
 import { Button } from "./ui/button";
-import { isCommandPaletteOpen, useOpenAddProjectCommandPalette } from "../commandPaletteContext";
+import {
+  CommandPaletteModeContext,
+  IssueIntakeContext,
+  isCommandPaletteOpen,
+  useOpenAddProjectCommandPalette,
+} from "../commandPaletteContext";
 import { WorkspaceWelcomeScreen } from "./WorkspaceWelcomeScreen";
 import { WorkspaceTourHost } from "./tour/WorkspaceTourHost";
 import { readTourProjectTool, useGuidedTourStore } from "../stores/guidedTourStore";
@@ -436,6 +445,7 @@ import {
   EMPTY_PROJECT_CODE_TOOL_STATE,
   EMPTY_PROJECT_GIT_TOOL_STATE,
   createDefaultProjectWorkspaceSettings,
+  reconcileRememberedThreads,
   resolveProjectTools,
   useWorkspaceShellStore,
 } from "../workspaceShellStore";
@@ -463,7 +473,7 @@ import { Spinner } from "./ui/spinner";
 import { AgentPhysicalInputIndicator } from "./chat/AgentPhysicalInputIndicator";
 import { NotificationHistoryPanel } from "./NotificationHistoryPanel";
 import { resolveTabActivityIndicator } from "../lib/tabActivityIndicator";
-import { ProjectFavicon } from "./ProjectFavicon";
+import { WorkspaceProjectFavicon } from "./ProjectFavicon";
 import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 import { isSnoozed, isSettled } from "../state/threadLifecycle";
 import { resolveSnoozePresets } from "../state/snoozePresets";
@@ -1485,9 +1495,6 @@ export function ProjectTabs(props: {
     ),
   ];
 
-  const showProjectTabIcons = useWorkspaceAppearanceStore((s) => s.showProjectTabIcons);
-  const projectTabIconOverrides = useWorkspaceAppearanceStore((s) => s.projectTabIconOverrides);
-
   return (
     <div
       data-slot="workspace-tabbar"
@@ -1519,7 +1526,6 @@ export function ProjectTabs(props: {
               const activityIndicator = !active
                 ? resolveTabActivityIndicator(projectThreads)
                 : null;
-              const isTabIconVisible = projectTabIconOverrides[project.id] ?? showProjectTabIcons;
               return (
                 <div
                   key={project.id}
@@ -1546,20 +1552,11 @@ export function ProjectTabs(props: {
                           aria-current={active ? "page" : undefined}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 truncate"
                         >
-                          {isTabIconVisible && (
-                            <span className="flex size-4 shrink-0 items-center justify-center rounded overflow-hidden">
-                              <ProjectFavicon
-                                project={{
-                                  workspaceRoot: project.cwd,
-                                  title: project.name,
-                                  faviconPath: project.faviconPath,
-                                  projectIcon: project.projectIcon,
-                                  environmentId: project.environmentId,
-                                }}
-                                className="size-3.5"
-                              />
-                            </span>
-                          )}
+                          <WorkspaceProjectFavicon
+                            project={project}
+                            className="size-3.5"
+                            frameClassName="flex size-4 shrink-0 items-center justify-center rounded overflow-hidden"
+                          />
                           <span
                             className={cn(
                               "min-w-0 flex-1 truncate text-left leading-normal pb-0.5 tracking-tight",
@@ -1823,7 +1820,9 @@ export function ProjectToolBar(props: {
                       (tool.icon ?? toolIcon(tool.kind))
                     )}
                   </span>
-                  <span>{t(tool.label)}</span>
+                  <span className="max-w-48 truncate" title={t(tool.label)}>
+                    {t(tool.label)}
+                  </span>
                   {toolActivityIndicator && (
                     <span
                       className={cn(
@@ -2002,12 +2001,21 @@ function AgentsSidebarDisclosure(props: {
   );
 }
 
+const threadWakeTimeFormat = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+const threadLastWorkedFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
 function AgentsThreadList(props: {
   active: boolean;
   project: Project;
   threads: ReadonlyArray<Thread>;
   activeThreadId: ThreadId | null;
-  onSelectThread: (threadId: ThreadId) => void;
+  onSelectThread: (threadId: ThreadId, find?: ReturnType<typeof threadFindNavigationState>) => void;
   onOpenThreadToSide?: (threadId: ThreadId) => void;
   onCreateThread: () => void;
   onDeleteThread: (thread: Thread, checkoutId?: string) => Promise<void>;
@@ -2184,11 +2192,9 @@ function AgentsThreadList(props: {
       return next;
     });
   }, []);
-  const olderHistory = useOlderSettledThreads(
-    props.project.environmentId,
-    props.project.id,
-    threadSearch,
-  );
+  const olderHistory = useOlderSettledThreads(props.project.environmentId, props.project.id);
+  const [selectedSearchThread, setSelectedSearchThread] = useState<ThreadId | null>(null);
+  const searchListId = useId();
   const [openThreadMenuId, setOpenThreadMenuId] = useState<ThreadId | null>(null);
   const [draggedPinnedThreadId, setDraggedPinnedThreadId] = useState<ThreadId | null>(null);
   const [renamingThreadId, setRenamingThreadId] = useState<ThreadId | null>(null);
@@ -2409,6 +2415,11 @@ function AgentsThreadList(props: {
   );
   const [agentsState, setAgentsState] = useProjectAgentsState(projectKey);
   const view = agentsState.threadListView;
+  const historySearch = useThreadHistorySearch(
+    props.active && props.project.environmentId ? [props.project.environmentId] : [],
+    threadSearch,
+    { projectId: props.project.id, archived: view === "archived" },
+  );
   const setView = useCallback(
     (v: "current" | "archived" | ((prev: "current" | "archived") => "current" | "archived")) => {
       setAgentsState((prev) => ({
@@ -2484,7 +2495,10 @@ function AgentsThreadList(props: {
     });
   }, []);
 
-  const activeThreads = props.threads.filter((thread) => thread.archivedAt === null);
+  const activeThreads = useMemo(
+    () => props.threads.filter((thread) => thread.archivedAt === null),
+    [props.threads],
+  );
   const archivedThreads = props.threads.filter((thread) => thread.archivedAt !== null);
   const normalizedThreadSearch = threadSearch.trim().toLocaleLowerCase();
   const projectFolderLayout =
@@ -2517,6 +2531,38 @@ function AgentsThreadList(props: {
   };
   const searchedActiveThreads = activeThreads.filter(matchesThreadSearch);
   const searchedArchivedThreads = archivedThreads.filter(matchesThreadSearch);
+  const titleHits = new Map<ThreadId, string>();
+  if (normalizedThreadSearch) {
+    for (const thread of view === "archived" ? searchedArchivedThreads : searchedActiveThreads) {
+      titleHits.set(thread.id, thread.title);
+    }
+    for (const { match } of historySearch.titles) titleHits.set(match.threadId, match.title);
+  }
+  const messageHits = new Map(
+    historySearch.matches.map(
+      ({ environmentId, match }) => [match.threadId, { environmentId, match }] as const,
+    ),
+  );
+  for (const { match } of messageHits.values()) {
+    if (!titleHits.has(match.threadId))
+      titleHits.set(match.threadId, match.threadTitle ?? t("Conversation"));
+  }
+  const searchHits = Array.from(titleHits, ([threadId, title]) => ({
+    threadId,
+    title,
+    result: messageHits.get(threadId),
+  }));
+  const searchIndex = searchHits.findIndex(({ threadId }) => threadId === selectedSearchThread);
+  const openSearchHit = (index: number) => {
+    const hit = searchHits[index];
+    if (!hit) return;
+    const find = hit.result
+      ? threadFindNavigationState(hit.result.environmentId, hit.result.match, historySearch.query)
+      : undefined;
+    setThreadSearch("");
+    setSelectedSearchThread(null);
+    props.onSelectThread(hit.threadId, find);
+  };
   const threadSections = useMemo(() => {
     if (view === "archived") {
       return [{ name: "archived" as const, threads: searchedArchivedThreads }];
@@ -2645,7 +2691,17 @@ function AgentsThreadList(props: {
   ).length;
   const snoozedCount = activeThreads.filter((thread) => isSnoozed(thread, lifecycleNow)).length;
   const settledCount = loadedSettledCount + olderHistory.unloaded;
-  const actionableCount = activeThreads.length - loadedSettledCount - snoozedCount;
+  const actionableCount = useMemo(() => {
+    const { listed } = splitSidebarHelpers(activeThreads);
+    const actionable = listed.filter(
+      (thread) =>
+        !isSnoozed(thread, lifecycleNow) &&
+        !isSettled(thread, thread.updatedAt ?? thread.createdAt),
+    );
+    // The badge counts top-level tasks in Active. Nested threads follow their lead's view.
+    const tree = buildThreadTree([{ name: "active", threads: actionable }], listed, new Set());
+    return tree.filter((entry) => entry.kind === "thread" && entry.depth === 0).length;
+  }, [activeThreads, lifecycleNow]);
   const searchedSettledCount = searchedActiveThreads.filter((thread) =>
     isSettled(thread, thread.updatedAt ?? thread.createdAt),
   ).length;
@@ -2765,7 +2821,7 @@ function AgentsThreadList(props: {
   ]);
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1">
+    <div data-agents-workspace className="relative flex h-full min-h-0 min-w-0 flex-1">
       {overlayMode && !overlayShown ? (
         // An invisible strip along the left edge: reaching it brings the sidebar over the chat.
         <div
@@ -2872,7 +2928,10 @@ function AgentsThreadList(props: {
                   {t("Collapse sidebar")}
                 </TooltipPopup>
               </Tooltip>
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm">
+              <div
+                data-slot="agents-project-breadcrumb"
+                className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm"
+              >
                 <span className="shrink-0 font-medium text-muted-foreground/80">{t("Agents")}</span>
                 <span
                   className="shrink-0 select-none font-normal text-muted-foreground/40"
@@ -2880,16 +2939,7 @@ function AgentsThreadList(props: {
                 >
                   /
                 </span>
-                <ProjectFavicon
-                  project={{
-                    workspaceRoot: props.project.cwd,
-                    title: props.project.name,
-                    faviconPath: props.project.faviconPath,
-                    projectIcon: props.project.projectIcon,
-                    environmentId: props.project.environmentId,
-                  }}
-                  className="size-4 shrink-0"
-                />
+                <WorkspaceProjectFavicon project={props.project} className="size-4 shrink-0" />
                 <span
                   className="truncate font-semibold tracking-tight text-foreground"
                   title={props.project.name}
@@ -3048,11 +3098,43 @@ function AgentsThreadList(props: {
                 autoCorrect="off"
                 spellCheck="false"
                 value={threadSearch}
-                onChange={(event) => setThreadSearch(event.currentTarget.value)}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls={normalizedThreadSearch ? searchListId : undefined}
+                aria-expanded={Boolean(normalizedThreadSearch)}
+                aria-activedescendant={
+                  searchHits[searchIndex] ? `${searchListId}-${searchIndex}` : undefined
+                }
+                onChange={(event) => {
+                  setSelectedSearchThread(null);
+                  setThreadSearch(event.currentTarget.value);
+                }}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === "Escape") {
                     setThreadSearch("");
+                    setSelectedSearchThread(null);
                     event.currentTarget.blur();
+                  } else if (
+                    searchHits.length > 0 &&
+                    (event.key === "ArrowDown" || event.key === "ArrowUp")
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const step = event.key === "ArrowDown" ? 1 : -1;
+                    const next =
+                      searchIndex < 0
+                        ? step > 0
+                          ? 0
+                          : searchHits.length - 1
+                        : (searchIndex + step + searchHits.length) % searchHits.length;
+                    setSelectedSearchThread(searchHits[next]!.threadId);
+                    document
+                      .getElementById(`${searchListId}-${next}`)
+                      ?.scrollIntoView({ block: "nearest" });
+                  } else if (searchHits.length > 0 && event.key === "Enter") {
+                    event.preventDefault();
+                    openSearchHit(searchIndex < 0 ? 0 : searchIndex);
                   }
                 }}
                 aria-label={t("Search tasks")}
@@ -3063,7 +3145,10 @@ function AgentsThreadList(props: {
                 <button
                   type="button"
                   aria-label={t("Clear task search")}
-                  onClick={() => setThreadSearch("")}
+                  onClick={() => {
+                    setThreadSearch("");
+                    setSelectedSearchThread(null);
+                  }}
                   className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <XIcon aria-hidden="true" className="size-3" />
@@ -3071,9 +3156,9 @@ function AgentsThreadList(props: {
               ) : null}
               <span className="sr-only" aria-live="polite">
                 {normalizedThreadSearch
-                  ? visibleThreads.length === 1
-                    ? t("{count} matching task", { count: visibleThreads.length })
-                    : t("{count} matching tasks", { count: visibleThreads.length })
+                  ? searchHits.length === 1
+                    ? t("{count} matching task", { count: searchHits.length })
+                    : t("{count} matching tasks", { count: searchHits.length })
                   : ""}
               </span>
             </div>
@@ -3083,7 +3168,46 @@ function AgentsThreadList(props: {
         {/* ── Thread list ── */}
         <ScrollArea hideScrollbars className="min-h-0 flex-1">
           <div className={cn("space-y-0.5", collapsed ? "p-1.5" : "px-2 pb-2")}>
-            {showSnoozedView && !collapsed && !projectFolderLayout && (
+            {normalizedThreadSearch ? (
+              <>
+                <div id={searchListId} role="listbox" aria-label={t("Matching tasks")}>
+                  {searchHits.map(({ threadId, title, result }, index) => (
+                    <div
+                      key={threadId}
+                      id={`${searchListId}-${index}`}
+                      role="option"
+                      aria-selected={searchIndex === index}
+                      onPointerMove={() => setSelectedSearchThread(threadId)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => openSearchHit(index)}
+                      className={cn(
+                        "min-w-0 cursor-pointer rounded-lg px-2.5 py-2 text-sm hover:bg-accent/40",
+                        searchIndex === index && "bg-accent/40",
+                      )}
+                    >
+                      <div className="truncate font-medium">{overmindDisplayTitle(title)}</div>
+                      {result && (
+                        <div className="line-clamp-2 text-xs text-muted-foreground">
+                          {result.match.snippet}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {historySearch.pending ? (
+                  <p role="status" className="p-2 text-xs text-muted-foreground">
+                    {t("Searching conversations…")}
+                  </p>
+                ) : historySearch.failed ? (
+                  <p role="status" className="p-2 text-xs text-muted-foreground">
+                    {t("Conversation history is unavailable.")}
+                  </p>
+                ) : searchHits.length === 0 ? (
+                  <p className="p-2 text-xs text-muted-foreground">{t("No matching tasks.")}</p>
+                ) : null}
+              </>
+            ) : null}
+            {!normalizedThreadSearch && showSnoozedView && !collapsed && !projectFolderLayout && (
               <div className="mb-2 flex items-center justify-between border-b border-border/50 px-1 pb-2 pt-1">
                 <button
                   type="button"
@@ -3099,11 +3223,11 @@ function AgentsThreadList(props: {
               </div>
             )}
             {normalizedThreadSearch &&
-              visibleThreads.length === 0 &&
-              !olderHistory.hasMore &&
-              !olderHistory.loading &&
-              !olderHistory.countsPending &&
-              !collapsed && (
+              searchHits.length === 0 &&
+              !historySearch.pending &&
+              !historySearch.failed &&
+              !collapsed &&
+              searchedActionableCount + searchedSettledCount + searchedArchivedCount > 0 && (
                 <div className="rounded-xl border border-dashed border-border/60 p-4 text-center text-xs text-muted-foreground/75 space-y-2.5">
                   <p>
                     No tasks match “{threadSearch.trim()}” in{" "}
@@ -3183,13 +3307,7 @@ function AgentsThreadList(props: {
                 </div>
               )}
 
-            {normalizedThreadSearch &&
-              (olderHistory.loading || olderHistory.hasMore || olderHistory.countsPending) && (
-                <p role="status" className="p-2 text-xs text-muted-foreground">
-                  {t("Searching older tasks…")}
-                </p>
-              )}
-            {sidebarItems.map((entry) => {
+            {(!normalizedThreadSearch ? sidebarItems : []).map((entry) => {
               if (entry.kind === "disclosure") {
                 const { section } = entry;
                 if (section === "active") {
@@ -3267,6 +3385,11 @@ function AgentsThreadList(props: {
               }
               const lastChild = entry.lastChild;
               const active = props.activeThreadId === thread.id;
+              const prepareSelection = (event: React.PointerEvent<HTMLButtonElement>) => {
+                if (active || event.button !== 0 || !props.project.environmentId) return;
+                const api = connectedEnvironmentApi(props.project.environmentId);
+                if (api) preloadThreadProjection(api, thread.id, props.project.environmentId);
+              };
               const pathMark = threadPathMark(thread.id);
               const helpers = sidebarHelpers.get(thread.id) ?? [];
               const workingHelpers = helpers.filter(
@@ -3314,17 +3437,11 @@ function AgentsThreadList(props: {
               const wakeLabel =
                 lifecycleEntry.snoozedUntil == null
                   ? null
-                  : new Intl.DateTimeFormat(undefined, {
-                      hour: "numeric",
-                      minute: "2-digit",
-                    }).format(new Date(lifecycleEntry.snoozedUntil));
+                  : threadWakeTimeFormat.format(new Date(lifecycleEntry.snoozedUntil));
               const lastWorkedDate = new Date(thread.updatedAt ?? thread.createdAt);
               const lastWorkedLabel = Number.isNaN(lastWorkedDate.getTime())
                 ? "Unknown"
-                : new Intl.DateTimeFormat(undefined, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }).format(lastWorkedDate);
+                : threadLastWorkedFormat.format(lastWorkedDate);
               const accessibleState =
                 section === "settled"
                   ? "settled"
@@ -3502,6 +3619,7 @@ function AgentsThreadList(props: {
                             <button
                               type="button"
                               aria-label={`${thread.title}, ${accessibleState}, ${props.project.name}`}
+                              onPointerDown={prepareSelection}
                               onClick={(event) => {
                                 if (event.altKey || event.metaKey || event.ctrlKey) {
                                   props.onOpenThreadToSide?.(thread.id);
@@ -3651,6 +3769,7 @@ function AgentsThreadList(props: {
                               render={
                                 <button
                                   type="button"
+                                  onPointerDown={prepareSelection}
                                   onClick={(event) => {
                                     if (event.altKey || event.metaKey || event.ctrlKey) {
                                       props.onOpenThreadToSide?.(thread.id);
@@ -4130,10 +4249,9 @@ function AgentsThreadList(props: {
                 </Fragment>
               );
             })}
-            {view === "current" &&
-              (projectFolderLayout
-                ? settledShelfOpen
-                : showSettledView || normalizedThreadSearch) &&
+            {!normalizedThreadSearch &&
+              view === "current" &&
+              (projectFolderLayout ? settledShelfOpen : showSettledView) &&
               (olderHistory.hasMore || olderHistory.loading || olderHistory.error) && (
                 <div className="p-2">
                   {olderHistory.error && (
@@ -11748,6 +11866,7 @@ function ServerTool(props: {
   renderDockTerminal: DockWorkspaceProps["renderTerminal"];
   onDockPreview: (preset: DockPreset) => void;
   onDockAddToAgent: (text: string) => Promise<void>;
+  onAskAgentForPresets?: (() => void) | undefined;
   project: Project;
   projectSettings: ProjectWorkspaceSettings;
   onOpenSettings: () => void;
@@ -12149,6 +12268,7 @@ function ServerTool(props: {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <DockWorkspace
+        project={props.project}
         scope={projectUiStateKey(props.project.environmentId, props.project.id)}
         projectName={props.project.name}
         cwd={props.project.cwd}
@@ -12196,6 +12316,7 @@ function ServerTool(props: {
         }
         canInspectPreview={Boolean(window.desktopBridge?.pickBrowserElement)}
         onAddToAgent={props.onDockAddToAgent}
+        onAskAgentForPresets={props.onAskAgentForPresets}
         onRunCommand={(command) => {
           props.onRevealTerminal();
           props.onRunCommand(command);
@@ -12688,6 +12809,7 @@ export function WorkspaceShell(props: {
   const threadsHydrated = useAtomValue(threadsHydratedAtom);
   const embeddedMode = useMemo(() => resolveEmbeddedWorkspaceMode(), []);
   const embeddedProjectCreateRequestedRef = useRef<string | null>(null);
+  const syncedProjects = useRef<typeof projects | null>(null);
 
   useEffect(() => {
     // Wait for the server read model to actually arrive before syncing. Until
@@ -12699,7 +12821,15 @@ export function WorkspaceShell(props: {
     if (!threadsHydrated) {
       return;
     }
+    const remembered = useWorkspaceShellStore.getState().session.rememberedThreadIdByProjectId;
+    if (
+      syncedProjects.current === projects &&
+      reconcileRememberedThreads(remembered, projects, threads) === remembered
+    ) {
+      return;
+    }
     syncProjects(projects, threads);
+    syncedProjects.current = projects;
   }, [projects, syncProjects, threads, threadsHydrated]);
 
   useEffect(() => {
@@ -12823,11 +12953,16 @@ export function WorkspaceShell(props: {
       return;
     }
 
-    rememberThread(routeProjectId, routeThreadId);
     if (workspaceState.session.activeProjectId !== routeProjectId) {
       openProjectSurface(routeProjectId, "agents", routeThreadId);
     } else {
-      setActiveTool(routeProjectId, "agents");
+      const { session } = useWorkspaceShellStore.getState();
+      if (session.rememberedThreadIdByProjectId[routeProjectId] !== routeThreadId) {
+        rememberThread(routeProjectId, routeThreadId);
+      }
+      if (session.activeToolIdByProjectId[routeProjectId] !== "agents") {
+        setActiveTool(routeProjectId, "agents");
+      }
     }
   }, [
     activePendingTabId,
@@ -13351,6 +13486,8 @@ export function WorkspaceShell(props: {
   ensureProjectForWorkspaceRootRef.current = ensureProjectForWorkspaceRoot;
 
   const openProjectSourcePalette = useOpenAddProjectCommandPalette();
+  const openPaletteMode = useContext(CommandPaletteModeContext);
+  const openIssueIntake = useContext(IssueIntakeContext);
   const handleClonedRepository = useCallback(
     async (clonedPath: string, environmentId: string | null) => {
       const projectId = await ensureProjectForWorkspaceRoot(clonedPath, environmentId);
@@ -14692,6 +14829,19 @@ export function WorkspaceShell(props: {
           workspaceShellActions.setBrowserCurrentUrl(activeProject.id, preset.previewUrl);
           setActiveTool(activeProject.id, "browser");
         }}
+        onAskAgentForPresets={
+          activeProject.environmentId
+            ? () => {
+                void handleNewThread(activeProject.id, {
+                  environmentId: activeProject.environmentId,
+                  envMode: "local",
+                  initialPrompt: "@dock add presets",
+                }).catch(() => {
+                  toastManager.add({ type: "error", title: "Could not open a preset draft" });
+                });
+              }
+            : undefined
+        }
         onDockAddToAgent={async (text) => {
           const draftActions = activeProject.environmentId
             ? createScopedComposerDraftActions(activeProject.environmentId)
@@ -15017,25 +15167,34 @@ export function WorkspaceShell(props: {
     Boolean(embeddedMode.workspaceRoot) &&
     (!activeProject || activeProject.cwd !== embeddedMode.workspaceRoot || !activeProjectSettings);
 
+  const agentsProjectId = activeProject?.id;
+  const agentsEnvironmentId = activeProject?.environmentId;
+  const agentsThreads = useMemo(
+    () =>
+      sortProjectThreads(
+        tagVisibleThreads.filter(
+          (thread) =>
+            thread.projectId === agentsProjectId && thread.environmentId === agentsEnvironmentId,
+        ),
+      ),
+    [agentsEnvironmentId, agentsProjectId, tagVisibleThreads],
+  );
   const agentsTool = activeProject ? (
     <AgentsThreadList
       active={activeTool?.kind === "agents" && !isSettingsShown}
       project={activeProject}
-      threads={sortProjectThreads(
-        tagVisibleThreads.filter(
-          (thread) =>
-            thread.projectId === activeProject.id &&
-            thread.environmentId === activeProject.environmentId,
-        ),
-      )}
+      threads={agentsThreads}
       activeThreadId={routeEnvironmentId === activeProject.environmentId ? routeThreadId : null}
-      onSelectThread={(threadId) => {
+      onSelectThread={(threadId, find) => {
         if (!activeProject.environmentId) return;
         const pKey = projectUiStateKey(activeProject.environmentId, activeProject.id);
-        agentsLayoutActions.openInActivePane(pKey, threadId);
+        if (agentsLayoutActions.getLayout(pKey).paneThreadIds.length > 1) {
+          agentsLayoutActions.openInActivePane(pKey, threadId);
+        }
         void navigate({
           to: "/$environmentId/$threadId",
           params: { environmentId: activeProject.environmentId, threadId },
+          ...(find ? { state: find } : {}),
         });
       }}
       onOpenThreadToSide={(threadId) => {
@@ -15368,6 +15527,14 @@ export function WorkspaceShell(props: {
   };
 
   const quickActionDisabled = (id: QuickActionId): string | undefined => {
+    if ((id === "issue-intake" || id === "issues") && !activeProject?.environmentId)
+      return "Open a project first";
+    if (id === "issue-intake" && !openIssueIntake) return "Issue intake is unavailable here";
+    if (
+      (id === "command-palette" || id === "find-files" || id === "search-project") &&
+      !openPaletteMode
+    )
+      return "Command Palette is unavailable here";
     if (
       (id === "attach-surface" ||
         id === "attach-open-browser" ||
@@ -15405,7 +15572,8 @@ export function WorkspaceShell(props: {
         "search",
         "code",
         "git",
-        "issues",
+        "find-files",
+        "search-project",
         "extension-tool",
       ].includes(id) &&
       !activeProject
@@ -15885,6 +16053,14 @@ export function WorkspaceShell(props: {
         navigate,
         id === "usage" ? "usage" : id === "customize" ? "quick-actions" : "maintenance",
       );
+    } else if (id === "open-settings" || id === "keybindings") {
+      goToSettings(navigate, id === "keybindings" ? "keybindings" : "general");
+    } else if (id === "command-palette" || id === "find-files" || id === "search-project") {
+      openPaletteMode?.(
+        id === "find-files" ? "files" : id === "search-project" ? "content" : "command",
+      );
+    } else if (id === "issue-intake" && activeIssuesProject) {
+      openIssueIntake?.(activeIssuesProject);
     } else if (id === "popout") {
       await window.desktopBridge!.openPopoutWindow!({
         url: `/${encodeURIComponent(routeEnvironmentId!)}/${encodeURIComponent(routeThreadId!)}?conversationPopout=true`,

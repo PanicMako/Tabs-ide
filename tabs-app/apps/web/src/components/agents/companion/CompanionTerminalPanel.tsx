@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useId, useMemo, useRef, useState } from "react";
 import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { CompanionEmpty } from "./CompanionChrome";
 import { useSettings } from "~/hooks/useSettings";
@@ -10,7 +10,15 @@ import { environmentApi } from "~/connection/environmentApiRegistry";
 import { toastManager } from "~/components/ui/toast";
 import { projectScriptRuntimeEnv } from "~/projectScripts";
 import ThreadTerminalDrawer from "~/components/ThreadTerminalDrawer";
-import { RotateCcwIcon, SquareSplitHorizontalIcon, SquareSplitVerticalIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  RotateCcwIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
+} from "lucide-react";
+import { AgentCommandsPanel } from "~/components/chat/AgentCommands";
+import { useWorkspaceAppearanceStore } from "~/stores/workspaceAppearanceStore";
+import { useT } from "~/i18n/I18nProvider";
 import { MAX_TERMINALS_PER_GROUP, type TerminalSplitDirection } from "~/types";
 import { SurfaceSubTabs, type SubTab } from "./designs/shared";
 import { showCustomConfirm } from "~/lib/customConfirm";
@@ -25,12 +33,23 @@ function createTerminalId(): string {
 export interface CompanionTerminalPanelProps {
   threadId?: ThreadId | null | undefined;
   environmentId?: EnvironmentId | null | undefined;
+  visible?: boolean;
+  agentCommandsAvailable?: boolean;
 }
 
 export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
   threadId,
   environmentId,
+  visible = true,
+  agentCommandsAvailable = false,
 }: CompanionTerminalPanelProps) {
+  const t = useT();
+  const [showCommands, setShowCommands] = useState(false);
+  const commandsRegionId = useId();
+  const commandsTrigger = useRef<HTMLButtonElement>(null);
+  const commandLocation = useWorkspaceAppearanceStore((state) => state.agentCommandLocation);
+  const hasCommands = agentCommandsAvailable && commandLocation !== "dock";
+  const commandsOpen = hasCommands && showCommands;
   const target = useActiveProjectTarget(threadId, environmentId);
   const confirmTerminalClose = useSettings((settings) => settings.confirmTerminalClose);
   const effectiveThreadId = threadId ?? target?.threadId ?? null;
@@ -52,6 +71,7 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
       if (!effectiveThreadId || !terminalState || hasReachedSplitLimit) return;
       const terminalId = createTerminalId();
       terminalActions.split(effectiveThreadId, terminalId, direction);
+      setShowCommands(false);
       setFocusRequestId((n) => n + 1);
     },
     [effectiveThreadId, hasReachedSplitLimit, terminalState],
@@ -61,6 +81,7 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
     if (!effectiveThreadId || !terminalState) return;
     const terminalId = createTerminalId();
     terminalActions.new(effectiveThreadId, terminalId);
+    setShowCommands(false);
     setFocusRequestId((n) => n + 1);
   }, [effectiveThreadId, terminalState]);
 
@@ -68,6 +89,7 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
     (terminalId: string) => {
       if (!effectiveThreadId) return;
       terminalActions.setActive(effectiveThreadId, terminalId);
+      setShowCommands(false);
     },
     [effectiveThreadId],
   );
@@ -107,6 +129,7 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
           });
           terminalActions.close(effectiveThreadId, terminalId);
           terminalActions.new(effectiveThreadId, createTerminalId());
+          setShowCommands(false);
           setFocusRequestId((n) => n + 1);
         })
         .catch((error: unknown) =>
@@ -189,6 +212,20 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
         newLabel="New terminal"
         actions={
           <>
+            {hasCommands && (
+              <button
+                type="button"
+                ref={commandsTrigger}
+                className="cd-icon aria-pressed:bg-muted"
+                aria-label={t("Agent commands")}
+                title={t("Agent commands")}
+                aria-pressed={commandsOpen}
+                aria-controls={commandsOpen && visible ? commandsRegionId : undefined}
+                onClick={() => setShowCommands((open) => !open)}
+              >
+                <ActivityIcon aria-hidden="true" size={14} />
+              </button>
+            )}
             <button
               type="button"
               className="cd-icon"
@@ -221,37 +258,63 @@ export const CompanionTerminalPanel = memo(function CompanionTerminalPanel({
           </>
         }
       />
-      <ThreadTerminalDrawer
-        environmentId={target.environmentId}
-        runtimeEnv={runtimeEnv}
-        threadId={effectiveThreadId}
-        cwd={target.cwd}
-        variant="embedded"
-        height={400}
-        showControls={false}
-        terminalIds={terminalState.terminalIds}
-        activeTerminalId={terminalState.activeTerminalId}
-        terminalGroups={terminalState.terminalGroups}
-        activeTerminalGroupId={terminalState.activeTerminalGroupId}
-        focusRequestId={focusRequestId}
-        onSplitTerminal={handleSplit}
-        onNewTerminal={handleNew}
-        onActiveTerminalChange={handleActiveChange}
-        onCloseTerminal={handleClose}
-        onKillTerminal={handleKill}
-        onHeightChange={() => {}}
-        onAddTerminalContext={(selection) => {
-          const composerId = target.environmentId
-            ? scopedComposerThreadId(target.environmentId, effectiveThreadId)
-            : effectiveThreadId;
-          useComposerDraftStore.getState().addTerminalContext(composerId, {
-            id: crypto.randomUUID(),
-            threadId: composerId,
-            createdAt: new Date().toISOString(),
-            ...selection,
-          });
-        }}
-      />
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div
+          className={
+            commandsOpen ? "invisible flex min-h-0 min-w-0 flex-1" : "flex min-h-0 min-w-0 flex-1"
+          }
+          inert={commandsOpen}
+        >
+          <ThreadTerminalDrawer
+            environmentId={target.environmentId}
+            runtimeEnv={runtimeEnv}
+            threadId={effectiveThreadId}
+            cwd={target.cwd}
+            variant="embedded"
+            height={400}
+            showControls={false}
+            terminalIds={terminalState.terminalIds}
+            activeTerminalId={terminalState.activeTerminalId}
+            terminalGroups={terminalState.terminalGroups}
+            activeTerminalGroupId={terminalState.activeTerminalGroupId}
+            focusRequestId={focusRequestId}
+            onSplitTerminal={handleSplit}
+            onNewTerminal={handleNew}
+            onActiveTerminalChange={handleActiveChange}
+            onCloseTerminal={handleClose}
+            onKillTerminal={handleKill}
+            onHeightChange={() => {}}
+            onAddTerminalContext={(selection) => {
+              const composerId = target.environmentId
+                ? scopedComposerThreadId(target.environmentId, effectiveThreadId)
+                : effectiveThreadId;
+              useComposerDraftStore.getState().addTerminalContext(composerId, {
+                id: crypto.randomUUID(),
+                threadId: composerId,
+                createdAt: new Date().toISOString(),
+                ...selection,
+              });
+            }}
+          />
+        </div>
+        {commandsOpen && visible && (
+          <div
+            id={commandsRegionId}
+            className="absolute inset-0 flex min-h-0 min-w-0 flex-col"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.defaultPrevented) return;
+              event.stopPropagation();
+              setShowCommands(false);
+              commandsTrigger.current?.focus();
+            }}
+          >
+            <AgentCommandsPanel
+              threadId={effectiveThreadId}
+              environmentId={target.environmentId ?? undefined}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 });

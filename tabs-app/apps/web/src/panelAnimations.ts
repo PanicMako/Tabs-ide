@@ -3,9 +3,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -166,13 +168,14 @@ export function usePanelPresence<T>(
   animated: boolean,
   scopeKey: string | null,
   durationMs: PanelAnimationDurationMs,
+  transitionTarget?: RefObject<HTMLElement | null>,
 ): { present: boolean; value: T | null } {
   const [present, setPresent] = useState(open);
   const retainedRef = useRef<{ scopeKey: string | null; value: T | null } | null>(
     open ? { scopeKey, value } : null,
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) retainedRef.current = { scopeKey, value };
   }, [open, scopeKey, value]);
 
@@ -186,9 +189,19 @@ export function usePanelPresence<T>(
       return;
     }
 
-    const timeout = window.setTimeout(() => setPresent(false), durationMs);
-    return () => window.clearTimeout(timeout);
-  }, [animated, durationMs, open]);
+    const target = transitionTarget?.current;
+    const finish = () => setPresent(false);
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === target && event.propertyName === "translate") finish();
+    };
+    target?.addEventListener("transitionend", onTransitionEnd);
+    // Keep the expanded dimensions until the transition ends, even when paint starts late.
+    const timeout = window.setTimeout(finish, target ? durationMs + 400 : durationMs);
+    return () => {
+      window.clearTimeout(timeout);
+      target?.removeEventListener("transitionend", onTransitionEnd);
+    };
+  }, [animated, durationMs, open, transitionTarget]);
 
   const retainedValue =
     retainedRef.current?.scopeKey === scopeKey ? retainedRef.current.value : null;

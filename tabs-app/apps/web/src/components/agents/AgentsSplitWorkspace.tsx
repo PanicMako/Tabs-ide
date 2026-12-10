@@ -1,9 +1,10 @@
 import { EnvironmentId, ThreadId, type ProjectId } from "@tabs/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Columns2Icon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import ChatView from "../ChatView";
+import { ThreadTerminalDrawerHost } from "../chat/RetainedThreadTerminalDrawer";
 import { threadsAtom, threadsHydratedAtom, projectsAtom } from "../../state/threads";
 import { useWorkspaceActiveProjectId } from "../../state/workspaceShell";
 import {
@@ -32,11 +33,12 @@ export interface AgentsSplitWorkspaceProps {
   environmentId: EnvironmentId;
   routeThreadId: ThreadId;
   diffOpen: boolean;
-  rightPanelOpen?: boolean | undefined;
+  routedRightPanelOpen?: boolean | undefined;
   onOpenDiff: () => void;
   onCloseDiff: () => void;
   onDiffThreadChange?: (threadId: ThreadId | null) => void;
   onToggleRightPanel?: (() => void) | undefined;
+  hideCompanionToggle?: boolean | undefined;
 }
 
 function unscopedDraftId(storedId: string, environmentPrefix: string): string {
@@ -48,15 +50,24 @@ function unscopedDraftId(storedId: string, environmentPrefix: string): string {
   }
 }
 
-export function AgentsSplitWorkspace({
+export function AgentsSplitWorkspace(props: AgentsSplitWorkspaceProps) {
+  return (
+    <ThreadTerminalDrawerHost>
+      <AgentsSplitWorkspaceContent {...props} />
+    </ThreadTerminalDrawerHost>
+  );
+}
+
+function AgentsSplitWorkspaceContent({
   environmentId,
   routeThreadId,
   diffOpen,
-  rightPanelOpen,
+  routedRightPanelOpen,
   onOpenDiff,
   onCloseDiff,
   onDiffThreadChange,
   onToggleRightPanel,
+  hideCompanionToggle,
 }: AgentsSplitWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -146,11 +157,14 @@ export function AgentsSplitWorkspace({
     return rawLayout;
   }, [rawLayout, routeThreadId]);
 
-  // Screen width observer for narrow layout fallback (< 600px)
+  const isSplitActive = layout.paneThreadIds.length >= 2;
+  // Only split panes use the measured width. Ordinary chats can resize in CSS.
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!isSplitActive) return;
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    setContainerWidth(el.clientWidth);
     const observer = new ResizeObserver(([entry]) => {
       if (entry?.contentRect) {
         setContainerWidth(entry.contentRect.width);
@@ -158,7 +172,7 @@ export function AgentsSplitWorkspace({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [isSplitActive]);
 
   const isNarrow = containerWidth === null || containerWidth < MIN_SPLIT_WORKSPACE_WIDTH;
 
@@ -358,7 +372,6 @@ export function AgentsSplitWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activatePane, layout.paneThreadIds]);
 
-  const isSplitActive = layout.paneThreadIds.length >= 2;
   const isMaximized = layout.maximizedThreadId !== null;
 
   const leftPaneId = layout.paneThreadIds[0] ?? routeThreadId;
@@ -382,7 +395,7 @@ export function AgentsSplitWorkspace({
 
   // ── Render Case 1: Single Pane (Default, exact preservation) ──
   if (!isSplitActive) {
-    const singleThreadId = layout.activeThreadId ?? routeThreadId;
+    const singleThreadId = routeThreadId;
     return (
       <div
         ref={containerRef}
@@ -401,8 +414,9 @@ export function AgentsSplitWorkspace({
           isActivePane={true}
           diffOpen={diffOpen}
           onToggleDiff={() => handleToggleDiffForPane(singleThreadId)}
-          rightPanelOpen={rightPanelOpen}
+          routedRightPanelOpen={routedRightPanelOpen}
           onToggleRightPanel={onToggleRightPanel}
+          hideCompanionToggle={hideCompanionToggle}
         />
         {dropPreviewSide && (
           <AgentsSplitDropOverlay
@@ -440,8 +454,9 @@ export function AgentsSplitWorkspace({
           onClosePane={() => handleClosePane(maxThreadId)}
           diffOpen={diffOpen && diffRequestThreadId === maxThreadId}
           onToggleDiff={() => handleToggleDiffForPane(maxThreadId)}
-          rightPanelOpen={rightPanelOpen}
+          routedRightPanelOpen={routedRightPanelOpen}
           onToggleRightPanel={onToggleRightPanel}
+          hideCompanionToggle={hideCompanionToggle}
         />
         {dropPreviewSide && (
           <AgentsSplitDropOverlay
@@ -511,8 +526,9 @@ export function AgentsSplitWorkspace({
             isSplitActive={false}
             diffOpen={diffOpen && diffRequestThreadId === activePaneId}
             onToggleDiff={() => handleToggleDiffForPane(activePaneId)}
-            rightPanelOpen={rightPanelOpen}
+            routedRightPanelOpen={routedRightPanelOpen}
             onToggleRightPanel={onToggleRightPanel}
+            hideCompanionToggle={hideCompanionToggle}
           />
         </div>
         {dropPreviewSide && (
@@ -562,8 +578,9 @@ export function AgentsSplitWorkspace({
           onActivatePane={() => activatePane(leftPaneId)}
           diffOpen={diffOpen && diffRequestThreadId === leftPaneId}
           onToggleDiff={() => handleToggleDiffForPane(leftPaneId)}
-          rightPanelOpen={rightPanelOpen}
+          routedRightPanelOpen={routedRightPanelOpen}
           onToggleRightPanel={onToggleRightPanel}
+          hideCompanionToggle={hideCompanionToggle}
         />
       </section>
 
@@ -595,8 +612,9 @@ export function AgentsSplitWorkspace({
             onActivatePane={() => activatePane(rightPaneId)}
             diffOpen={diffOpen && diffRequestThreadId === rightPaneId}
             onToggleDiff={() => handleToggleDiffForPane(rightPaneId)}
-            rightPanelOpen={rightPanelOpen}
+            routedRightPanelOpen={routedRightPanelOpen}
             onToggleRightPanel={onToggleRightPanel}
+            hideCompanionToggle={hideCompanionToggle}
           />
         </section>
       ) : null}
