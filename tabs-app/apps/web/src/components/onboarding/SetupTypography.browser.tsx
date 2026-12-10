@@ -1,11 +1,18 @@
 import "../../index.css";
 import "../../interface-study.css";
-import { expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { AppAtomRegistryProvider } from "../../state/atomRegistry";
 import { WelcomeOverview } from "./WelcomeOverview";
 import { AppIconStep, AppearanceStep } from "./PersonalizeSteps";
 import { WallpaperGalleryModal } from "./WallpaperGalleryModal";
+import { WelcomeWizard } from "./WelcomeWizard";
+
+vi.mock("../../env", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../env")>()),
+  isElectron: true,
+}));
 
 it("keeps every setup step on bundled KS Bistra/Pavot/Manrope pairing when app typography changes", async () => {
   const html = document.documentElement;
@@ -202,6 +209,63 @@ it("keeps all three setup cards within a narrow window with the thicker headings
     }
   } finally {
     await view.unmount();
+    await page.viewport(viewport.width, viewport.height);
+  }
+});
+
+it("keeps the wallpaper controls over setup in a short, zoomed window", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(470, 380);
+  vi.stubGlobal("desktopBridge", { getClientPlatform: () => "win32" });
+  const original = Object.getOwnPropertyDescriptor(navigator, "windowControlsOverlay");
+  const captionBottom = 55;
+  const overlay = Object.assign(new EventTarget(), {
+    visible: true,
+    getTitlebarAreaRect: () => ({ x: 0, y: 0, width: 320, height: captionBottom }),
+  });
+  Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <div className="fixed inset-0 z-[9990] flex h-screen w-screen bg-background">
+        <WelcomeWizard />
+      </div>
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const wallpaper = page.getByRole("button", { name: "Wallpaper", exact: true });
+    await wallpaper.click();
+    const closeGallery = page.getByRole("button", { name: "Close gallery" });
+    await expect.element(closeGallery).toBeVisible();
+    const gallery = page.getByRole("dialog", { name: "Wallpaper Gallery" }).element();
+    await expect
+      .poll(() => gallery.getBoundingClientRect().top)
+      .toBeGreaterThanOrEqual(captionBottom);
+    await expect
+      .poll(() => {
+        const button = closeGallery.element();
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })
+      .toBe(true);
+    await page.getByRole("button", { name: "Add Custom", exact: true }).click();
+    await expect.element(page.getByRole("heading", { name: "Add custom wallpaper" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(closeGallery).toBeVisible();
+    await closeGallery.click();
+    await expect.element(wallpaper).toHaveFocus();
+
+    await page.getByRole("button", { name: "Make it yours" }).click();
+    await page.getByRole("button", { name: "Choose appearance", exact: true }).click();
+    await expect.element(page.getByRole("button", { name: "Enter Tabs" })).toBeVisible();
+    await page.getByRole("button", { name: "Back to previous setup step" }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Choose appearance", exact: true }))
+      .toBeVisible();
+  } finally {
+    await view.unmount();
+    if (original) Object.defineProperty(navigator, "windowControlsOverlay", original);
+    else Reflect.deleteProperty(navigator, "windowControlsOverlay");
+    vi.unstubAllGlobals();
     await page.viewport(viewport.width, viewport.height);
   }
 });

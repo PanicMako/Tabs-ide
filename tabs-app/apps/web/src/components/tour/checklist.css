@@ -10,6 +10,12 @@
   font-family: var(--font-sans);
 }
 
+.tour-checklist-head,
+.tour-checklist-bar,
+.tour-checklist-foot {
+  flex-shrink: 0;
+}
+
 .tour-checklist-head {
   display: flex;
   align-items: flex-start;
@@ -60,6 +66,7 @@
   margin: 0;
   padding: 0 6px 4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
 

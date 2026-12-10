@@ -66,7 +66,7 @@ function createMockWindow() {
       }),
     },
     webContents: {
-      getZoomFactor: vi.fn(() => 1.25),
+      getZoomFactor: vi.fn(() => 1),
       focus: vi.fn(),
       isFocused: vi.fn(() => true),
       isDestroyed: vi.fn(() => false),
@@ -233,14 +233,55 @@ describe("NotificationOverlayManager", () => {
     ]);
     manager.handleReportBounds({ width: 300, height: 80 });
 
-    // Resize window from 1200 to 1600
+    // Resize the window and change the app's page zoom.
     (mockWindow.getContentSize as ReturnType<typeof vi.fn>).mockReturnValue([1600, 900]);
+    (mockWindow.webContents.getZoomFactor as ReturnType<typeof vi.fn>).mockReturnValue(1.25);
     mockWindow.emit("resize");
 
     const view = manager.getOverlayView() as unknown as MockWebContentsViewInstance;
-    // x = 1600 - 300 - 16 = 1284
-    expect(view.bounds.x).toBe(1284);
+    expect(view.bounds).toEqual({ x: 1209, y: 56, width: 375, height: 100 });
     expect(view.webContents.setZoomFactor).toHaveBeenCalledWith(1.25);
+  });
+
+  it("recalculates the overlay on zoom without requiring a window resize", () => {
+    const mockWindow = createMockWindow();
+    const manager = new NotificationOverlayManager({
+      getWindow: () => mockWindow,
+      stackCoordinator: new NativeViewStackCoordinator({ getWindow: () => mockWindow }),
+    });
+    manager.setToasts([{ id: "toast", type: "info", title: "Saved", createdAt: 0 }]);
+    manager.handleReportBounds({ width: 380, height: 120 });
+    const mockZoom = mockWindow.webContents.getZoomFactor as ReturnType<typeof vi.fn>;
+    const view = manager.getOverlayView() as unknown as MockWebContentsViewInstance;
+
+    mockZoom.mockReturnValue(0.85);
+    manager.syncZoomFactor();
+    expect(view.bounds).toEqual({ x: 861, y: 56, width: 323, height: 102 });
+    expect(view.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.85);
+
+    mockZoom.mockReturnValue(1.5);
+    manager.syncZoomFactor();
+    expect(view.bounds).toEqual({ x: 614, y: 56, width: 570, height: 180 });
+    expect(view.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.5);
+  });
+
+  it("keeps a zoomed toast stack within the window and expands it when space returns", () => {
+    const mockWindow = createMockWindow();
+    const mockSize = mockWindow.getContentSize as ReturnType<typeof vi.fn>;
+    mockSize.mockReturnValue([340, 240]);
+    (mockWindow.webContents.getZoomFactor as ReturnType<typeof vi.fn>).mockReturnValue(1.5);
+    const manager = new NotificationOverlayManager({
+      getWindow: () => mockWindow,
+      stackCoordinator: new NativeViewStackCoordinator({ getWindow: () => mockWindow }),
+    });
+    manager.setToasts([{ id: "toast", type: "info", title: "Saved", createdAt: 0 }]);
+    manager.handleReportBounds({ width: 384, height: 200 });
+    const view = manager.getOverlayView() as unknown as MockWebContentsViewInstance;
+    expect(view.bounds).toEqual({ x: 16, y: 56, width: 308, height: 168 });
+
+    mockSize.mockReturnValue([1200, 800]);
+    mockWindow.emit("resize");
+    expect(view.bounds).toEqual({ x: 608, y: 56, width: 576, height: 300 });
   });
 
   it("handles interactive actions, invokes callback, and restores active focus", () => {

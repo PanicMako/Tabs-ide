@@ -50,6 +50,15 @@
   );
 }
 
+.setup-dialog-viewport {
+  --setup-dialog-top: max(1rem, var(--setup-caption-bottom, 0px));
+  padding-block-start: var(--setup-dialog-top);
+}
+
+.setup-dialog-viewport > [data-slot="dialog-popup"] {
+  max-height: min(820px, calc(100dvh - 1rem - var(--setup-dialog-top)));
+}
+
 .setup-typography .setup-welcome-headline {
   font-size: clamp(38px, 5vw, 58px);
   line-height: 1.12;

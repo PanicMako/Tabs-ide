@@ -98,6 +98,7 @@ export function WallpaperImportDialog({
       <DialogPopup
         bottomStickOnMobile={false}
         finalFocus={finalFocus}
+        viewportClassName={setupTypography ? "setup-dialog-viewport" : ""}
         backdropClassName="backdrop-blur-none"
         className={cn("overflow-y-auto bg-background", setupTypography && "setup-typography")}
       >

@@ -1,4 +1,4 @@
-import { normalizeSplashLoaderStyle } from "@tabs/contracts/settings";
+import { DEFAULT_SPLASH_LOADER_STYLE, normalizeSplashLoaderStyle } from "@tabs/contracts/settings";
 import type { SplashScreenProps } from "./components/SplashScreen";
 
 export function readFirstPaintSplashSettings(storage: Pick<Storage, "getItem">): SplashScreenProps {
@@ -16,6 +16,6 @@ export function readFirstPaintSplashSettings(storage: Pick<Storage, "getItem">):
           : "system",
     };
   } catch {
-    return { loader: "solari", palette: "mono", theme: "system" };
+    return { loader: DEFAULT_SPLASH_LOADER_STYLE, palette: "mono", theme: "system" };
   }
 }

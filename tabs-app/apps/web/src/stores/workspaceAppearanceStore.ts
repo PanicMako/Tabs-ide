@@ -2,9 +2,13 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createMemoryStorage } from "~/lib/storage";
 
+type AgentCommandLocation = "both" | "dock" | "agents";
+
 interface WorkspaceAppearanceState {
   readonly showProjectTabIcons: boolean;
   readonly projectTabIconOverrides: Record<string, boolean>;
+  readonly agentCommandLocation: AgentCommandLocation;
+  setAgentCommandLocation: (location: AgentCommandLocation) => void;
   /**
    * "overlay": the Agents sidebar is hidden (no rail) and slides over the chat when the pointer
    * reaches the left edge. "docked": it sits beside the chat, collapsible to a rail.
@@ -17,6 +21,16 @@ interface WorkspaceAppearanceState {
   isProjectTabIconVisible: (projectId?: string | null) => boolean;
 }
 
+export function projectIconIsVisible(
+  state: Pick<WorkspaceAppearanceState, "showProjectTabIcons" | "projectTabIconOverrides">,
+  projectId?: string | null,
+): boolean {
+  return (
+    (projectId ? state.projectTabIconOverrides?.[projectId] : undefined) ??
+    state.showProjectTabIcons
+  );
+}
+
 const safeStorage = typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
 
 export const useWorkspaceAppearanceStore = create<WorkspaceAppearanceState>()(
@@ -24,6 +38,8 @@ export const useWorkspaceAppearanceStore = create<WorkspaceAppearanceState>()(
     (set, get) => ({
       showProjectTabIcons: false,
       projectTabIconOverrides: {},
+      agentCommandLocation: "both",
+      setAgentCommandLocation: (agentCommandLocation) => set({ agentCommandLocation }),
       agentsSidebarMode: "docked",
       setAgentsSidebarMode: (agentsSidebarMode) => set({ agentsSidebarMode }),
       setShowProjectTabIcons: (showProjectTabIcons) => set({ showProjectTabIcons }),
@@ -39,12 +55,7 @@ export const useWorkspaceAppearanceStore = create<WorkspaceAppearanceState>()(
           }
           return { projectTabIconOverrides: overrides };
         }),
-      isProjectTabIconVisible: (projectId?: string | null) => {
-        if (!projectId) return get().showProjectTabIcons;
-        const overrides = get().projectTabIconOverrides ?? {};
-        const override = overrides[projectId];
-        return override !== undefined ? override : get().showProjectTabIcons;
-      },
+      isProjectTabIconVisible: (projectId) => projectIconIsVisible(get(), projectId),
     }),
     {
       name: "tabs_workspace_appearance_v1",

@@ -133,20 +133,24 @@ export function useNativeMirror(
       tagControls(node);
       const rect = node.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const zoom = cssZoom();
       const bounds = {
-        x: rect.left * zoom,
-        y: rect.top * zoom,
-        width: rect.width * zoom,
-        height: rect.height * zoom,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
       };
       const head = readOverlayHead();
       const root = readRootAttributes();
       const rootKey = JSON.stringify(root);
       const html = node.outerHTML;
-      const boundsKey = [bounds.x, bounds.y, bounds.width, bounds.height]
-        .map((value) => Math.round(value))
-        .join(",");
+      // Page zoom can change the native bounds even if the measured CSS rect is unchanged.
+      const boundsKey = [
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        window.devicePixelRatio,
+      ].join(",");
       if (
         head.key === sentHead.current &&
         html === lastHtml &&
@@ -203,6 +207,7 @@ export function useNativeMirror(
     const resize = new ResizeObserver(schedule);
     resize.observe(node);
     window.addEventListener("resize", schedule);
+    window.addEventListener("tabs-zoom-change", schedule);
     return () => {
       disposed = true;
       window.clearTimeout(fallback);
@@ -211,6 +216,7 @@ export function useNativeMirror(
       rootObserver.disconnect();
       resize.disconnect();
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("tabs-zoom-change", schedule);
     };
   }, [nodeRef, nodeKey]);
 

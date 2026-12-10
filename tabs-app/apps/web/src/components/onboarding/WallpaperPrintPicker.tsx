@@ -39,8 +39,8 @@ export function WallpaperPrintStrengthControl({
       value={`${value}`}
       onValueChange={(option) => onChange(Number(option) as WallpaperPrintStrength)}
       size="sm"
-      className={cn("w-full", className)}
-      itemClassName="min-w-0 flex-1 px-1.5"
+      className={cn("w-full flex-wrap", className)}
+      itemClassName="min-w-max flex-auto px-1.5!"
     />
   );
 }

@@ -124,6 +124,7 @@ export function WallpaperGalleryModal({
         showCloseButton={false}
         bottomStickOnMobile={false}
         initialFocus={heading}
+        viewportClassName={setupTypography ? "setup-dialog-viewport" : ""}
         backdropClassName="bg-black/50 backdrop-blur-none"
         className={cn(
           "wallpaper-gallery max-w-6xl overflow-hidden bg-background",

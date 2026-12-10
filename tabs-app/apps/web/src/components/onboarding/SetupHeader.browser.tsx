@@ -6,6 +6,8 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SetupHeader } from "./SetupHeader";
 
+vi.mock("../../env", () => ({ isElectron: true }));
+
 it("exposes three labelled actions and supports music toggling by keyboard", async () => {
   const wallpaper = vi.fn();
   const skip = vi.fn();
@@ -121,3 +123,68 @@ it("disables all setup header actions during launch or skip", async () => {
     await view.unmount();
   }
 });
+
+it.each([
+  { platform: "win32", left: 0, right: 162, height: 43 },
+  { platform: "darwin", left: 96, right: 0, height: 50 },
+  { platform: "linux", left: 0, right: 0, height: 0 },
+])(
+  "centers and insets the setup banner at every caption size on $platform",
+  async ({ platform, left, right, height }) => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const original = Object.getOwnPropertyDescriptor(navigator, "windowControlsOverlay");
+    const overlay = Object.assign(new EventTarget(), {
+      visible: height > 0,
+      getTitlebarAreaRect: () => ({
+        x: left,
+        y: 0,
+        width: window.innerWidth - left - right,
+        height,
+      }),
+    });
+    Object.defineProperty(navigator, "windowControlsOverlay", {
+      value: overlay,
+      configurable: true,
+    });
+    vi.stubGlobal("desktopBridge", {
+      getClientPlatform: () => platform,
+      getWindowFullscreen: () => false,
+    });
+
+    await page.viewport(1440, 800);
+    const view = await render(
+      <SetupHeader
+        logoSrc="/onboarding/app-icon-system.png"
+        musicPlaying
+        onToggleMusic={() => {}}
+        onWallpaper={() => {}}
+        onSkip={() => {}}
+      />,
+    );
+    try {
+      const header = page.getByRole("banner", { name: "Setup controls" }).element();
+      const wrapper = header.parentElement!;
+      const checkLayout = async (width: number, expectedTop: number) => {
+        await page.viewport(width, 800);
+        overlay.dispatchEvent(new Event("geometrychange"));
+        await expect
+          .poll(() => header.getBoundingClientRect().top - wrapper.getBoundingClientRect().top)
+          .toBe(expectedTop);
+        const bounds = header.getBoundingClientRect();
+        expect(bounds.left + bounds.width / 2).toBeCloseTo(width / 2);
+        expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+      };
+
+      await checkLayout(1440, 16);
+      await checkLayout(1024, height ? height + 8 : 16);
+      await checkLayout(560, height ? height + 8 : 12);
+      await checkLayout(1440, 16);
+    } finally {
+      await view.unmount();
+      await page.viewport(viewport.width, viewport.height);
+      if (original) Object.defineProperty(navigator, "windowControlsOverlay", original);
+      else Reflect.deleteProperty(navigator, "windowControlsOverlay");
+      vi.unstubAllGlobals();
+    }
+  },
+);

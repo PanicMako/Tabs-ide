@@ -14,11 +14,11 @@ it("uses persisted loader appearance without loading the settings or router grap
   ).toEqual({ loader: "solari", palette: "block", theme: "light" });
 });
 
-it.each(["{invalid", "null", "42"])(
-  "keeps the airport defaults for invalid optional appearance: %s",
+it.each([null, "{invalid", "null", "42", '{"splashLoaderStyle":"unknown"}'])(
+  "uses the mascot for missing or invalid startup appearance: %s",
   (value) => {
     expect(readFirstPaintSplashSettings({ getItem: () => value })).toEqual({
-      loader: "solari",
+      loader: "mascot",
       palette: "mono",
       theme: "system",
     });

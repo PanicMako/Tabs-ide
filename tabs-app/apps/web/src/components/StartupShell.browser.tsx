@@ -7,6 +7,10 @@ import { activateStartupSplash, updateStartupSplash } from "../lib/startupSplash
 import type { ReactNode } from "react";
 
 it("paints the airport loader before imports finish, then raises the workspace once every card lands", async () => {
+  window.localStorage.setItem(
+    "tabs:client-settings:v1",
+    JSON.stringify({ splashLoaderStyle: "solari" }),
+  );
   const release = activateStartupSplash();
   let resolve!: (app: ReactNode) => void;
   const pending = new Promise<ReactNode>((done) => {
@@ -40,20 +44,18 @@ it("paints the airport loader before imports finish, then raises the workspace o
   } finally {
     await view.unmount();
     release();
+    window.localStorage.removeItem("tabs:client-settings:v1");
   }
 });
 
-it("brings the workspace up from the bottom after the mascot lands", async () => {
-  window.localStorage.setItem(
-    "tabs:client-settings:v1",
-    JSON.stringify({ splashLoaderStyle: "mascot" }),
-  );
+it("brings the workspace up from the bottom after the default mascot lands", async () => {
   const release = activateStartupSplash();
   const view = await render(
     <StartupShell loadApplication={async () => <button>Workspace loaded</button>} />,
   );
   try {
     const curtain = document.querySelector<HTMLElement>('[aria-label="Starting Tabs"]')!;
+    expect(curtain.querySelector(".grid-cols-4")).toBeNull();
     const workspace = page.getByRole("button", { name: "Workspace loaded" });
     await expect.element(workspace).toBeInTheDocument();
     const layer = workspace.element().parentElement!;
@@ -70,7 +72,6 @@ it("brings the workspace up from the bottom after the mascot lands", async () =>
   } finally {
     await view.unmount();
     release();
-    window.localStorage.removeItem("tabs:client-settings:v1");
   }
 });
 

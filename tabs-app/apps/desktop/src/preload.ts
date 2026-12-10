@@ -735,6 +735,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   notifyStartupPaint: () => ipcRenderer.send("desktop:startup-painted"),
+  notifyWorkspaceReady: () => ipcRenderer.send("desktop:workspace-ready"),
   notifyReadyToExit: () => {
     ipcRenderer.send(APP_READY_TO_EXIT_CHANNEL);
     return Promise.resolve();

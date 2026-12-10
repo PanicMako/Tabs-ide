@@ -55,7 +55,9 @@
         background: transparent !important;
         color: var(--fg);
         font-family: var(--font-family);
-        overflow: hidden;
+        overflow: hidden auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
         user-select: none;
         -webkit-user-select: none;
       }
@@ -878,7 +880,8 @@
             }
 
             const rect = container.getBoundingClientRect();
-            const width = Math.ceil(rect.width) || 380;
+            // Report the intended width so a narrowed overlay can expand after a resize.
+            const width = parseFloat(getComputedStyle(container).maxWidth) || 380;
             const height = Math.ceil(rect.height) || 60;
             window.notificationOverlayBridge?.reportBounds({ width, height });
           });

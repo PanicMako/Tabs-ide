@@ -199,9 +199,9 @@ export class NotificationOverlayManager {
     });
 
     view.webContents.on("did-finish-load", () => {
+      this.syncZoomFactor();
       this.syncThemeToOverlay();
       this.syncToastsToOverlay();
-      this.syncZoomFactor();
     });
 
     // Attach to coordinator as topmost layer
@@ -211,7 +211,6 @@ export class NotificationOverlayManager {
     // Track window resize to recalculate bounds
     this.windowResizeHandler = () => {
       this.syncZoomFactor();
-      this.updateBounds();
     };
     window.on("resize", this.windowResizeHandler);
 
@@ -319,14 +318,16 @@ export class NotificationOverlayManager {
     }
 
     const [windowWidth = 0, windowHeight = 0] = window.getContentSize();
+    const zoom = window.webContents.getZoomFactor();
     const HEADER_OFFSET = 56;
     const MARGIN_RIGHT = 16;
     const MARGIN_BOTTOM = 16;
 
-    const maxWidth = Math.min(420, Math.max(100, windowWidth - MARGIN_RIGHT * 2));
-    const width = Math.max(0, Math.min(maxWidth, Math.round(this.lastReportedSize.width)));
+    // The overlay reports CSS dimensions. Electron view bounds use DIPs.
+    const maxWidth = Math.max(0, Math.min(Math.ceil(420 * zoom), windowWidth - MARGIN_RIGHT * 2));
+    const width = Math.min(maxWidth, Math.ceil(this.lastReportedSize.width * zoom));
     const maxHeight = Math.max(0, windowHeight - HEADER_OFFSET - MARGIN_BOTTOM);
-    const height = Math.max(0, Math.min(maxHeight, Math.round(this.lastReportedSize.height)));
+    const height = Math.min(maxHeight, Math.ceil(this.lastReportedSize.height * zoom));
 
     const x = Math.max(0, windowWidth - width - MARGIN_RIGHT);
     const y = HEADER_OFFSET;
@@ -334,7 +335,7 @@ export class NotificationOverlayManager {
     const bounds: Rectangle = { x, y, width, height };
     this.overlayView.setBounds(bounds);
     try {
-      this.overlayView.setVisible(true);
+      this.overlayView.setVisible(width > 0 && height > 0);
     } catch {}
 
     this.stackCoordinator.ensureTopmost();
@@ -349,8 +350,11 @@ export class NotificationOverlayManager {
 
     try {
       const zoom = window.webContents.getZoomFactor();
-      this.overlayView.webContents.setZoomFactor(zoom);
+      if (this.overlayView.webContents.getZoomFactor() !== zoom) {
+        this.overlayView.webContents.setZoomFactor(zoom);
+      }
     } catch {}
+    this.updateBounds();
   }
 
   private syncToastsToOverlay(): void {

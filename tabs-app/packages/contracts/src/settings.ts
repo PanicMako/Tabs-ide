@@ -174,13 +174,13 @@ export const DEFAULT_REDUCED_MOTION_MODE: ReducedMotionMode = "system";
  */
 export const SplashLoaderStyle = Schema.Literals(["mascot", "solari", "glass"]);
 export type SplashLoaderStyle = typeof SplashLoaderStyle.Type;
-export const DEFAULT_SPLASH_LOADER_STYLE: SplashLoaderStyle = "solari";
+export const DEFAULT_SPLASH_LOADER_STYLE = "mascot" satisfies SplashLoaderStyle;
 export function normalizeSplashLoaderStyle(value: unknown): "mascot" | "solari" {
   return value === "solari"
     ? "solari"
     : value === "mascot" || value === "glass"
       ? "mascot"
-      : "solari";
+      : DEFAULT_SPLASH_LOADER_STYLE;
 }
 
 export const SplashLoaderPalette = Schema.Literals(["block", "mono"]);
@@ -195,7 +195,7 @@ export const SplashMinimumHoldSeconds = Schema.Literals([0, 1, 2, 3]);
 export type SplashMinimumHoldSeconds = typeof SplashMinimumHoldSeconds.Type;
 export const DEFAULT_SPLASH_MINIMUM_HOLD_SECONDS: SplashMinimumHoldSeconds = 2;
 
-export const DEFAULT_CLOSE_LOADER_STYLE: SplashLoaderStyle = "solari";
+export const DEFAULT_CLOSE_LOADER_STYLE: SplashLoaderStyle = DEFAULT_SPLASH_LOADER_STYLE;
 export const DEFAULT_CLOSE_LOADER_PALETTE: SplashLoaderPalette = "mono";
 export const DEFAULT_CLOSE_LOADER_THEME: SplashLoaderTheme = "system";
 

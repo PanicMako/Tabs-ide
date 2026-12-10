@@ -85,6 +85,7 @@ export class TourChecklistOverlay {
   private window: BrowserWindow | null = null;
   private loading: Promise<void> | null = null;
   private pageUrl: string | null = null;
+  private syncRevision = 0;
 
   constructor(
     private readonly getWindow: () => BrowserWindow | null,
@@ -95,6 +96,7 @@ export class TourChecklistOverlay {
 
   public async sync(raw: unknown): Promise<boolean> {
     if (raw === null) {
+      this.syncRevision++;
       this.view?.setVisible(false);
       return true;
     }
@@ -123,6 +125,7 @@ export class TourChecklistOverlay {
       this.loading = view.webContents.loadURL(pageUrl);
     }
     const loading = this.loading;
+    const revision = ++this.syncRevision;
     try {
       await loading;
     } catch {
@@ -130,7 +133,26 @@ export class TourChecklistOverlay {
       return false;
     }
     const view = this.view;
-    if (this.loading !== loading || !view || view.webContents.isDestroyed()) return true;
+    if (
+      this.syncRevision !== revision ||
+      this.loading !== loading ||
+      !view ||
+      view.webContents.isDestroyed()
+    )
+      return true;
+    const [width = 0, height = 0] = window.getContentSize();
+    if (width <= 0 || height <= 0) return false;
+    // Renderer bounds are CSS pixels, while Electron positions child views in DIPs.
+    const zoom = window.webContents.getZoomFactor();
+    if (view.webContents.getZoomFactor() !== zoom) view.webContents.setZoomFactor(zoom);
+    const viewWidth = Math.min(width, Math.ceil(state.bounds.width * zoom));
+    const viewHeight = Math.min(height, Math.ceil(state.bounds.height * zoom));
+    view.setBounds({
+      x: Math.max(0, Math.min(Math.round(state.bounds.x * zoom), width - viewWidth)),
+      y: Math.max(0, Math.min(Math.round(state.bounds.y * zoom), height - viewHeight)),
+      width: viewWidth,
+      height: viewHeight,
+    });
     if (state.head || state.html !== undefined || state.rootAttributes) {
       view.webContents.send(TOUR_CHECKLIST_CONTENT_CHANNEL, {
         head: state.head,
@@ -138,15 +160,6 @@ export class TourChecklistOverlay {
         rootAttributes: state.rootAttributes,
       });
     }
-    const [width = 0, height = 0] = window.getContentSize();
-    const x = Math.round(Math.max(0, Math.min(state.bounds.x, width - 1)));
-    const y = Math.round(Math.max(0, Math.min(state.bounds.y, height - 1)));
-    view.setBounds({
-      x,
-      y,
-      width: Math.max(1, Math.min(Math.ceil(state.bounds.width), width - x)),
-      height: Math.max(1, Math.min(Math.ceil(state.bounds.height), height - y)),
-    });
     view.setVisible(true);
     this.coordinator.ensureTopmost();
     return true;
@@ -157,7 +170,11 @@ export class TourChecklistOverlay {
     const view = this.view;
     const event = readTourChecklistEvent(raw);
     if (!event || !view || sender !== view.webContents || !window || window.isDestroyed()) return;
-    window.webContents.send(TOUR_CHECKLIST_EVENT_CHANNEL, event);
+    const zoom = window.webContents.getZoomFactor();
+    // Screen pointer deltas are in DIPs. The page moves the checklist in CSS pixels.
+    const rendererEvent =
+      event.type === "drag" ? { ...event, dx: event.dx / zoom, dy: event.dy / zoom } : event;
+    window.webContents.send(TOUR_CHECKLIST_EVENT_CHANNEL, rendererEvent);
     // Keep typing going to whatever had focus (Code, Browser, the app) after a click.
     if (event.type !== "drag" || event.phase === "end")
       this.coordinator.restoreLastFocusedWebContents();

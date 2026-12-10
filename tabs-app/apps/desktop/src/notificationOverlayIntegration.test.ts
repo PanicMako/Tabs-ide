@@ -309,7 +309,7 @@ describe("Notification Overlay Integration & Behavior Suite", () => {
     mockWindow.emit("resize");
 
     const view = getMockOverlayView()!;
-    expect(view.bounds.x).toBe(1600 - 380 - 16);
+    expect(view.bounds).toEqual({ x: 1014, y: 56, width: 570, height: 150 });
     expect(view.webContents.setZoomFactor).toHaveBeenCalledWith(1.5);
   });
 

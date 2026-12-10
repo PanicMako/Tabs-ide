@@ -5,7 +5,14 @@ import {
 } from "../../hooks/useTheme";
 import { useAtomValue } from "@effect/atom-react";
 import { DEFAULT_MODEL, type DesktopCodeHostState } from "@tabs/contracts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import gsap from "gsap";
 
 import { useCompleteOnboarding } from "../../onboarding/firstRun";
@@ -15,10 +22,11 @@ import { makeAppModelSelection } from "../../modelSelection";
 import { basenameOfPath } from "../../vscode-icons";
 import { readModelStateAtom } from "../../state/readModel";
 import { updateClientSettings } from "../../state/settings";
-import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
 import { afterStartupPaint } from "../../lib/afterStartupPaint";
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
 import { APP_VERSION } from "../../branding";
 import { MOTION_EASE } from "../../lib/motion";
+import { ScopedPortalContext } from "../../lib/scopedPortal";
 import { useSurfaceMotionSettings } from "../../panelAnimations";
 import { ClaudeAI, OpenRouterIcon, OpenAI, OpenCodeIcon } from "../Icons";
 import {
@@ -591,6 +599,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
     return getInitialWallpaper().url;
   });
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [isMusicPlaying, setIsMusicPlaying] = useState(true);
   const [isLaunching, setIsLaunching] = useState(false);
   const [isSkipping, setIsSkipping] = useState(false);
@@ -600,6 +609,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   const [copiedCommand, setCopiedCommand] = useState(false);
   const [projectStatus, setProjectStatus] = useState<SetupProjectStatus>({ kind: "idle" });
   const motion = useSurfaceMotionSettings();
+  const setupTitlebar = useWindowControlsInset(0);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const shownStepRef = useRef<number | null>(null);
@@ -1267,28 +1277,36 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       ? "/onboarding/app-icon-light.png"
       : "/onboarding/app-icon-dark.png";
 
-  const titlebar = useWindowControlsInset(0, 44);
-
   return (
-    <div className="setup-typography relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden overflow-y-auto bg-black text-white select-none antialiased">
+    <div
+      ref={setPortalContainer}
+      className="setup-typography relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden overflow-y-auto bg-black text-white select-none antialiased"
+      style={
+        {
+          "--setup-caption-bottom": `${setupTitlebar.style.minHeight ?? 0}px`,
+        } as CSSProperties
+      }
+    >
       {/* Fullscreen Hyperspace Warp Speed Canvas Transition */}
       <HalftoneDissolveOverlay active={isLaunching} />
 
       {/* Full Visual Wallpaper Gallery Modal — bright/light scenes only for wizard */}
-      <WallpaperGalleryModal
-        setupTypography
-        isOpen={isGalleryOpen}
-        activeWallpaperUrl={selectedWallpaper}
-        wallpapers={BRIGHT_WALLPAPERS}
-        onSelectWallpaper={(wp) => {
-          setSelectedWallpaper(wp.url);
-          saveWallpaperPreference(wp.url);
-        }}
-        onClose={() => setIsGalleryOpen(false)}
-        onPlaySound={() => {
-          void playClick();
-        }}
-      />
+      <ScopedPortalContext.Provider value={portalContainer ?? undefined}>
+        <WallpaperGalleryModal
+          setupTypography
+          isOpen={isGalleryOpen}
+          activeWallpaperUrl={selectedWallpaper}
+          wallpapers={BRIGHT_WALLPAPERS}
+          onSelectWallpaper={(wp) => {
+            setSelectedWallpaper(wp.url);
+            saveWallpaperPreference(wp.url);
+          }}
+          onClose={() => setIsGalleryOpen(false)}
+          onPlaySound={() => {
+            void playClick();
+          }}
+        />
+      </ScopedPortalContext.Provider>
 
       {/* Hand-Painted Anime Background Wallpaper */}
       <div
@@ -1324,21 +1342,18 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       ────────────────────────────────────────────────────────────────────── */}
       <AnimatedHalftoneCanvas isLaunching={isLaunching} isSkipping={isSkipping} />
 
-      <div className="drag-region relative z-40 flex w-full shrink-0" style={titlebar.style}>
-        <SetupHeader
-          logoSrc={currentLogoSrc}
-          musicPlaying={isMusicPlaying}
-          disabled={isLaunching || isSkipping}
-          onToggleMusic={toggleMusic}
-          onWallpaper={() => setIsGalleryOpen(true)}
-          onSkip={handleSkip}
-          className={cn(
-            "no-drag",
-            isLaunching && "-translate-y-16 opacity-0 pointer-events-none",
-            isSkipping && "-translate-y-10 opacity-0 pointer-events-none",
-          )}
-        />
-      </div>
+      <SetupHeader
+        logoSrc={currentLogoSrc}
+        musicPlaying={isMusicPlaying}
+        disabled={isLaunching || isSkipping}
+        onToggleMusic={toggleMusic}
+        onWallpaper={() => setIsGalleryOpen(true)}
+        onSkip={handleSkip}
+        className={cn(
+          isLaunching && "-translate-y-16 opacity-0 pointer-events-none",
+          isSkipping && "-translate-y-10 opacity-0 pointer-events-none",
+        )}
+      />
 
       {/* Main: Card carousel — card 0 = welcome, card 1 = icon, card 2 = theme */}
       <main

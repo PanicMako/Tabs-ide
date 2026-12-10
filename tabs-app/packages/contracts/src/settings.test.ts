@@ -23,6 +23,20 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+describe("startup and close animation defaults", () => {
+  it("uses Tabs Mascot when the animation styles are absent", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      splashLoaderStyle: "mascot",
+      closeLoaderStyle: "mascot",
+    });
+  });
+
+  it("honors an explicitly saved Solari Grid choice", () => {
+    const saved = { splashLoaderStyle: "solari", closeLoaderStyle: "solari" };
+    expect(decodeClientSettings(saved)).toMatchObject(saved);
+  });
+});
+
 describe("ServerSettings response streaming", () => {
   it("defaults to immediate token delivery", () => {
     expect(decodeServerSettings({}).responseStreamingMode).toBe("token");

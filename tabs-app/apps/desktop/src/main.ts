@@ -42,6 +42,13 @@ import {
   writeBackendBootstrap,
 } from "./backendBootstrap";
 import { waitForBackendListener } from "./backendReadiness";
+import {
+  lastWorkingReleaseUrl,
+  parseStartupRecoveryAction,
+  startupRecoveryPage,
+  startupRecoveryUpdateVersion,
+  TABS_RELEASES_URL,
+} from "./startupRecovery";
 import { createStartupWindowReveal } from "./startupWindowReveal";
 import { officialExchangeTrust } from "./officialExchangeTrust";
 import { fetchExchangeListingAsset } from "./exchangeListingAsset";
@@ -628,6 +635,12 @@ const DESKTOP_UPDATE_CHANNEL = DESKTOP_UPDATE_ALLOW_PRERELEASE ? "beta" : "lates
 type DesktopUpdateErrorContext = DesktopUpdateState["errorContext"];
 
 let mainWindow: BrowserWindow | null = null;
+let startupRecoveryWindow: BrowserWindow | null = null;
+let startupRecoveryDetails: string | null = null;
+let startupRecoveryPageHtml = "";
+let applyingStartupRecoveryUpdate = false;
+let lastStartedVersion: string | null = null;
+let recordedWorkingVersion = false;
 let sshEnvironmentBridgePromise: Promise<SshEnvironmentBridge> | null = null;
 let hostSuspended = false;
 
@@ -1508,13 +1521,108 @@ function handleFatalStartupError(stage: string, error: unknown): void {
     error instanceof Error && typeof error.stack === "string" ? `\n${error.stack}` : "";
   writeDesktopLogHeader(`fatal startup error stage=${stage} message=${message}`);
   console.error(`[desktop] fatal startup error (${stage})`, error);
-  if (!isQuitting) {
-    isQuitting = true;
-    dialog.showErrorBox("Tabs failed to start", `Stage: ${stage}\n${message}${detail}`);
-  }
+  if (isQuitting) return;
+  const failure = `Stage: ${stage}\n${message}${detail}`;
+  backendStartupError ??= failure;
   stopBackend();
-  restoreStdIoCapture?.();
-  app.quit();
+  if (app.isReady()) {
+    showStartupRecovery(failure);
+  } else {
+    isQuittingConfirmed = true;
+    app.quit();
+  }
+}
+
+function refreshStartupRecovery(): void {
+  const window = startupRecoveryWindow;
+  if (!window || window.isDestroyed() || startupRecoveryDetails === null) return;
+  const page = startupRecoveryPage({
+    details: startupRecoveryDetails,
+    update: updateState,
+    lastStartedVersion,
+    applyingUpdate: applyingStartupRecoveryUpdate,
+  });
+  if (page === startupRecoveryPageHtml) return;
+  startupRecoveryPageHtml = page;
+  void window
+    .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`)
+    .catch((error) => console.warn("[desktop] Could not display startup recovery:", error));
+}
+
+function showStartupRecovery(reason: string): void {
+  if (isQuitting || startupRecoveryWindow) return;
+  startupRecoveryDetails = `${reason.slice(0, 20_000)}\n\nLogs: ${LOG_DIR}`;
+  try {
+    lastStartedVersion = FS.readFileSync(
+      Path.join(app.getPath("userData"), "last-started-version"),
+      "utf8",
+    ).trim();
+  } catch {
+    lastStartedVersion = null;
+  }
+  const window = new BrowserWindow({
+    title: "Tabs startup recovery",
+    width: 640,
+    height: 460,
+    minWidth: 340,
+    minHeight: 330,
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  startupRecoveryWindow = window;
+  window.once("ready-to-show", () => window.show());
+  window.once("closed", () => {
+    startupRecoveryWindow = null;
+    startupRecoveryPageHtml = "";
+    if (
+      !recordedWorkingVersion &&
+      (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())
+    ) {
+      isQuittingConfirmed = true;
+      app.quit();
+    }
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    const action = parseStartupRecoveryAction(url);
+    if (action === "copy") {
+      clipboard.writeText(
+        `Tabs ${app.getVersion()} (${process.platform} ${process.arch})\n${startupRecoveryDetails}`,
+      );
+    } else if (action === "releases" || action === "reinstall") {
+      const releaseUrl =
+        action === "reinstall"
+          ? lastWorkingReleaseUrl(lastStartedVersion, app.getVersion())
+          : TABS_RELEASES_URL;
+      if (releaseUrl)
+        void shell
+          .openExternal(releaseUrl)
+          .catch((error) => console.warn("[desktop] Could not open the release page:", error));
+    } else if (action === "quit") {
+      isQuittingConfirmed = true;
+      app.quit();
+    } else if (
+      action === "update" &&
+      startupRecoveryUpdateVersion(updateState) &&
+      !applyingStartupRecoveryUpdate
+    ) {
+      applyingStartupRecoveryUpdate = true;
+      refreshStartupRecovery();
+      void (async () => {
+        try {
+          if (updateState.status === "downloaded" || (await downloadAvailableUpdate()).completed) {
+            await installDownloadedUpdate();
+          }
+        } finally {
+          applyingStartupRecoveryUpdate = false;
+          refreshStartupRecovery();
+        }
+      })().catch((error) => console.warn("[desktop] Recovery update failed:", error));
+    }
+  });
+  refreshStartupRecovery();
+  void checkForUpdates("startup-recovery");
 }
 
 function getDesktopAssetContentType(pathname: string): string {
@@ -2273,6 +2381,7 @@ function emitUpdateState(): void {
 function setUpdateState(patch: Partial<DesktopUpdateState>): void {
   updateState = { ...updateState, ...patch };
   emitUpdateState();
+  refreshStartupRecovery();
 }
 
 function normalizeUpdateReleaseNotes(
@@ -2725,6 +2834,7 @@ function scheduleBackendRestart(reason: string): void {
   if (isQuitting || restartTimer || backendStartupError) return;
   if (restartAttempt >= 5) {
     backendStartupError = `Tabs could not start its workspace server after repeated attempts (${reason}). Your saved data has been preserved. Quit and reopen Tabs after resolving the error. Diagnostic logs: ${LOG_DIR}`;
+    if (app.isReady() && !recordedWorkingVersion) showStartupRecovery(backendStartupError);
     return;
   }
 
@@ -4032,6 +4142,7 @@ function registerIpcHandlers(): void {
     if (typeof rawFactor === "number" && Number.isFinite(rawFactor) && rawFactor > 0) {
       if (!event.sender.isDestroyed()) {
         event.sender.setZoomFactor(desktopZoomFactor(process.platform, rawFactor));
+        if (event.sender === mainWindow?.webContents) notificationOverlayManager.syncZoomFactor();
       }
     }
   });
@@ -5873,6 +5984,10 @@ function createTabsWindow(): BrowserWindow {
     // never waits for this timeout; it reveals the actual animation immediately.
     startupRecovery = setTimeout(() => {
       if (window.isDestroyed() || window.isVisible()) return;
+      if (window === mainWindow && app.isPackaged) {
+        showStartupRecovery("The workspace did not render its first frame.");
+        return;
+      }
       void window.webContents
         .executeJavaScript(`(() => {
         const root = document.getElementById('root');
@@ -5888,9 +6003,28 @@ function createTabsWindow(): BrowserWindow {
     }, 10_000);
   });
   const startupIpc = window.webContents.ipc;
+  const onWorkspaceReady = (event: Electron.IpcMainEvent) => {
+    if (
+      !isTrustedTabsSender(event) ||
+      window !== mainWindow ||
+      recordedWorkingVersion ||
+      backendStartupError
+    )
+      return;
+    recordedWorkingVersion = true;
+    startupRecoveryWindow?.close();
+    if (!app.isPackaged) return;
+    const file = Path.join(app.getPath("userData"), "last-started-version");
+    void FS.promises
+      .writeFile(`${file}.new`, app.getVersion(), "utf8")
+      .then(() => FS.promises.rename(`${file}.new`, file))
+      .catch((error) => console.warn("[desktop] Could not remember the working version:", error));
+  };
+  startupIpc.on("desktop:workspace-ready", onWorkspaceReady);
   startupIpc.on("desktop:startup-painted", onStartupPaint);
   window.once("closed", () => {
     startupIpc.removeListener("desktop:startup-painted", onStartupPaint);
+    startupIpc.removeListener("desktop:workspace-ready", onWorkspaceReady);
     clearTimeout(startupRecovery);
   });
 
@@ -5922,7 +6056,11 @@ function createTabsWindow(): BrowserWindow {
 
   window.webContents.on(
     "did-fail-load",
-    (_event, _errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+    (_event, errorCode, description, _validatedURL, isMainFrame) => {
+      if (isMainFrame && errorCode !== -3 && window === mainWindow && !recordedWorkingVersion) {
+        showStartupRecovery(`The workspace could not load: ${description}`);
+        return;
+      }
       if (isMainFrame && !window.isVisible()) {
         window.show();
       }
