@@ -74,7 +74,7 @@ export function AuditPanel({
 
   return (
     <div
-      className="flex h-full w-full overflow-hidden font-sans text-foreground"
+      className="relative isolate flex min-h-0 w-full flex-1 overflow-hidden font-sans text-foreground @max-[520px]/review:flex-col"
       style={{ backgroundColor: "var(--bg-base)", color: "var(--fg)" }}
     >
       {/* 1. Left Chronology Rail (Persistent Audit History Timeline) */}
@@ -88,23 +88,27 @@ export function AuditPanel({
       />
 
       {/* 2. Main Center Workspace Reading Surface */}
-      <main className="flex-1 flex flex-col h-full overflow-y-auto">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Slim top bar: just cwd context + model picker */}
-        <div className="flex items-center justify-between border-b border-border px-8 py-2.5 shrink-0">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-8 py-2.5 @max-[520px]/review:px-3">
           <span className="text-[11px] font-mono text-muted-foreground truncate max-w-sm">
             {cwd}
           </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[11px] text-muted-foreground font-sans">AI Model:</span>
-            <GitModelPicker selection={state.modelSelection} onSelect={setModelSelection} />
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <span className="shrink-0 text-[11px] text-muted-foreground font-sans">AI Model:</span>
+            <GitModelPicker
+              className="min-w-0 [&_[data-slot=input-control]]:min-w-0"
+              selection={state.modelSelection}
+              onSelect={setModelSelection}
+            />
           </div>
         </div>
 
         {/* Workspace body */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {/* Config panel state: vertically centered in the available space */}
           {(state.status === "idle" || state.status === "error") && !state.scanResult ? (
-            <div className="w-full px-12 py-10 space-y-6">
+            <div className="w-full px-12 py-10 space-y-6 @max-[520px]/review:px-3">
               <div className="w-full">
                 {/* Error banner */}
                 {state.status === "error" && (
@@ -156,7 +160,7 @@ export function AuditPanel({
             </div>
           ) : (
             /* Results / progress state: normal top-anchored flow */
-            <div className="px-8 py-6">
+            <div className="px-8 py-6 @max-[520px]/review:px-3">
               <div className="max-w-3xl w-full mx-auto space-y-6">
                 {isRunning && (
                   <AuditProgressView

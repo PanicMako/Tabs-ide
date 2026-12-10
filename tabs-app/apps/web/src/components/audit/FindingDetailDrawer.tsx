@@ -29,12 +29,12 @@ export function FindingDetailDrawer({
   return (
     <div
       ref={motionRef}
-      className="fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l border-border shadow-2xl flex flex-col text-foreground"
+      className="absolute inset-y-0 right-0 z-50 w-full max-w-lg border-l border-border shadow-2xl flex flex-col text-foreground"
       style={{ backgroundColor: "var(--bg-base)" }}
     >
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-border bg-muted/40">
-        <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 p-4 border-b border-border bg-muted/40">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Badge variant="outline" className="text-xs uppercase font-bold border-border">
             {finding.severity}
           </Badge>
@@ -43,18 +43,20 @@ export function FindingDetailDrawer({
           </Badge>
         </div>
         <button
+          type="button"
+          aria-label="Close finding details"
           onClick={onClose}
-          className="text-muted-foreground hover:text-foreground text-sm font-semibold p-1 cursor-pointer"
+          className="shrink-0 text-muted-foreground hover:text-foreground text-sm font-semibold p-1 cursor-pointer"
         >
           ✕
         </button>
       </div>
 
       {/* Content Body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
         <div>
           <h2 className="text-lg font-semibold text-foreground">{finding.title}</h2>
-          <p className="text-xs font-mono text-muted-foreground mt-1">
+          <p className="text-xs font-mono text-muted-foreground mt-1 wrap-anywhere">
             {finding.filePath}:{finding.startLine}-{finding.endLine}
           </p>
         </div>
@@ -139,7 +141,7 @@ export function FindingDetailDrawer({
       </div>
 
       {/* Footer Action Bar */}
-      <div className="p-4 border-t border-border bg-muted/40 flex items-center justify-between gap-2">
+      <div className="p-4 border-t border-border bg-muted/40 flex shrink-0 flex-wrap items-center justify-between gap-2">
         <Button
           variant="outline"
           onClick={() => onOpenAskAIDrawer(finding.id)}
@@ -147,7 +149,7 @@ export function FindingDetailDrawer({
         >
           Ask AI About Finding
         </Button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onMarkFalsePositive && (
             <Button
               variant="outline"

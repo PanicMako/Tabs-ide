@@ -34,7 +34,7 @@ export function AuditHistorySidebar({
 
   return (
     <aside
-      className="w-56 shrink-0 flex flex-col h-full border-r border-border text-foreground font-sans"
+      className="w-56 shrink-0 flex flex-col h-full border-r border-border text-foreground font-sans @max-[520px]/review:h-auto @max-[520px]/review:max-h-28 @max-[520px]/review:w-full @max-[520px]/review:border-r-0 @max-[520px]/review:border-b"
       style={{ backgroundColor: "var(--bg-base)" }}
     >
       {/* Sidebar Header */}
@@ -78,7 +78,7 @@ export function AuditHistorySidebar({
 
         {/* Empty State */}
         {historyRecords.length === 0 && !isRunning && (
-          <div className="px-4 py-8 text-center space-y-2">
+          <div className="px-4 py-8 text-center space-y-2 @max-[520px]/review:py-1">
             <History className="h-5 w-5 text-muted-foreground/30 mx-auto" />
             <p className="text-[11px] text-muted-foreground leading-relaxed font-sans">
               No reviews yet

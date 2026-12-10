@@ -75,7 +75,7 @@ export function FindingsTableView({
             placeholder="Search findings, files, rules..."
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
-            className="w-64 text-xs bg-background border-border text-foreground font-sans"
+            className="w-64 max-w-full text-xs bg-background border-border text-foreground font-sans"
           />
 
           {/* Custom App Select Dropdown: Severity */}
@@ -206,7 +206,7 @@ export function FindingsTableView({
               >
                 {/* Finding Header */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Badge
                       variant="outline"
                       className={`text-[10px] uppercase font-bold px-2 py-0.5 ${sevBadgeClass}`}
@@ -219,7 +219,9 @@ export function FindingsTableView({
                     >
                       {finding.category}
                     </Badge>
-                    <h3 className="text-sm font-semibold text-foreground">{finding.title}</h3>
+                    <h3 className="wrap-anywhere text-sm font-semibold text-foreground">
+                      {finding.title}
+                    </h3>
                   </div>
 
                   <span
@@ -236,7 +238,7 @@ export function FindingsTableView({
                 </div>
 
                 {/* File Location */}
-                <div className="text-xs font-mono text-muted-foreground">
+                <div className="wrap-anywhere text-xs font-mono text-muted-foreground">
                   {finding.filePath}:{finding.startLine}-{finding.endLine} • {finding.sourceTool}
                 </div>
 

@@ -40,12 +40,12 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
   return (
     <div
       ref={motionRef}
-      className="fixed inset-y-0 right-0 z-50 w-full max-w-md border-l border-border shadow-2xl flex flex-col text-foreground"
+      className="absolute inset-y-0 right-0 z-50 w-full max-w-md border-l border-border shadow-2xl flex flex-col text-foreground"
       style={{ backgroundColor: "var(--bg-base)" }}
     >
       {/* Header */}
-      <div className="p-4 bg-purple-500/10 border-b border-purple-500/30 flex items-center justify-between">
-        <div>
+      <div className="p-4 bg-purple-500/10 border-b border-purple-500/30 flex shrink-0 items-center justify-between gap-2">
+        <div className="min-w-0">
           <h3 className="text-sm font-semibold text-purple-700 dark:text-purple-300">
             Ask AI: Audit Context Assistant
           </h3>
@@ -56,15 +56,17 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
           )}
         </div>
         <button
+          type="button"
+          aria-label="Close audit chat"
           onClick={onClose}
-          className="text-muted-foreground hover:text-foreground text-sm font-bold cursor-pointer"
+          className="shrink-0 text-muted-foreground hover:text-foreground text-sm font-bold cursor-pointer"
         >
           ✕
         </button>
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-3">
         {messages.length === 0 ? (
           <div className="text-xs text-muted-foreground italic p-4 text-center border border-dashed border-border rounded-lg">
             Ask follow-up questions about this finding, such as:
@@ -102,7 +104,7 @@ export function AuditAskAIChat({ selectedFinding, isOpen, onClose }: AuditAskAIC
               <div className="font-semibold text-[10px] text-muted-foreground uppercase mb-1">
                 {m.sender}
               </div>
-              <div className="whitespace-pre-wrap font-mono">{m.text}</div>
+              <div className="whitespace-pre-wrap wrap-anywhere font-mono">{m.text}</div>
             </div>
           ))
         )}
