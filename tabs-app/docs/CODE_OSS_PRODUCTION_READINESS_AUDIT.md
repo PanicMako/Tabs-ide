@@ -2,6 +2,14 @@
 
 Date: 2026-09-09
 
+## VS Code 1.150.0 sync
+
+- The embedded runtime moves from `fd90a6deb021003d28f232fd2199a70348aa3d28` to `c1c08d4bc39acf595a956a93846b9cd257d466af`. The three-way replay preserves Tabs' workbench patches and adopts the upstream file additions, moves, and removals.
+- Upstream removed `setWindowAgentsMode`. The Tabs adapter and contract test cover the remaining 125 methods. The updated Agents window `chatTip` source uses the existing string-handling path.
+- Copilot 0.78 uses the platform package declared by the root `@microsoft/copilot-sdk`. The desktop artifact and CI checks verify the bundled extension and that platform runtime. Tabs bundles `dotenv` and `source-map-support` into the extension because the upstream built-in packaging step omits the external packages.
+- The Electron bootstrap and preload code are unchanged upstream. The patched webview retains both the upstream size preservation on release and Tabs' embedded corner handling.
+- macOS arm64 validation covered client compilation, built-in extensions and media, the native-host contract, focused Code-OSS tests, and the signed app bundle inside the local DMG and updater ZIP. A desktop cold start and the Windows and Linux installer checks remain release gates.
+
 ## VS Code 1.149.0 sync
 
 - The embedded runtime moves from upstream `661626d0e72f97806550790a98fb87116c9db825` to `fd90a6deb021003d28f232fd2199a70348aa3d28`. The three-way replay carries all 69 fork paths. The two merges that needed manual resolution preserve both the Tabs browser container and the upstream full-page capture gate, and retain both sets of stylelint theme variables.

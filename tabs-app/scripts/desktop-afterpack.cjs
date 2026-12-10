@@ -51,6 +51,11 @@ module.exports = async function afterPack(context) {
     (context.packager && context.packager.info && context.packager.info.projectDir) ||
     process.cwd();
   const sourceRuntimeDir = path.join(projectDir, "apps", "desktop", "resources", "tabs-code-oss");
+  const copilotPaths = require("./code-oss-copilot-paths.json");
+  const copilotDependencies = copilotPaths.map((marker) => {
+    const directory = marker.startsWith("node_modules/") ? "node_modules" : "extensions/copilot";
+    return [directory, marker.slice(directory.length + 1)];
+  });
   const requiredDependencies = [
     ["node_modules", "minimist/index.js"],
     ["extensions/node_modules", "typescript/lib/typescript.js"],
@@ -63,9 +68,7 @@ module.exports = async function afterPack(context) {
         ? "@vscode/fs-copyfile/build/Release/vscode_fs.node"
         : "@vscode/fs-copyfile/lib/native.js",
     ],
-    // Since Code-OSS 1.148 Copilot bundles its SDKs into dist/ and ships only
-    // the external @github/copilot runtime in node_modules.
-    ["extensions/copilot/node_modules", "@github/copilot/package.json"],
+    ...copilotDependencies,
   ];
   for (const [directory, marker] of requiredDependencies) {
     const source = path.join(sourceRuntimeDir, directory);

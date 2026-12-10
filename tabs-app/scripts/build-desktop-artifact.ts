@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { CODE_OSS_EXTENSION_MEDIA, verifyCodeOssExtensionMedia } from "./lib/code-oss-media.ts";
+import { codeOssCopilotPaths, verifyCodeOssCopilot } from "./verify-code-oss-copilot.ts";
 
 import { spawnSync } from "node:child_process";
 import { PROMPT_LINK_SCHEME } from "@tabs/shared/promptLinks";
@@ -584,7 +585,11 @@ export function readPackageMain(text: string): string | null {
   }
 }
 
-function getRequiredMacArtifactPaths(productName: string, thin = false): readonly string[] {
+function getRequiredMacArtifactPaths(
+  productName: string,
+  arch: typeof BuildArch.Type,
+  thin = false,
+): readonly string[] {
   const appRoot = `${productName}.app`;
   const appLevel = [
     join(appRoot, "Contents", "MacOS", productName),
@@ -608,6 +613,7 @@ function getRequiredMacArtifactPaths(productName: string, thin = false): readonl
   return [
     ...appLevel,
     ...CODE_OSS_EXTENSION_MEDIA.map((entry) => join(codeOss, "extensions", entry)),
+    ...codeOssCopilotPaths("mac", arch).map((entry) => join(codeOss, entry)),
     join(codeOss, "out", "vs", "code", "electron-browser", "workbench", "workbench-dev.html"),
     join(codeOss, "out", "vs", "base", "parts", "sandbox", "electron-browser", "preload.js"),
     join(codeOss, "out-build", "nls.messages.json"),
@@ -635,7 +641,6 @@ function getRequiredMacArtifactPaths(productName: string, thin = false): readonl
       "Release",
       "vscode_fs.node",
     ),
-    join(codeOss, "extensions", "copilot", "node_modules", "@github", "copilot", "package.json"),
   ];
 }
 
@@ -665,8 +670,9 @@ const assertRequiredPaths = Effect.fn("assertRequiredPaths")(function* (
 const validateMacDmgContents = Effect.fn("validateMacDmgContents")(function* (
   dmgPath: string,
   productName: string,
+  arch: typeof BuildArch.Type,
 ) {
-  const requiredPaths = getRequiredMacArtifactPaths(productName);
+  const requiredPaths = getRequiredMacArtifactPaths(productName, arch);
 
   const attachResult = yield* Effect.sync(() =>
     spawnSync("hdiutil", ["attach", "-readonly", "-nobrowse", "-noverify", dmgPath], {
@@ -847,7 +853,7 @@ const createMacDmgFromZip = Effect.fn("createMacDmgFromZip")(function* (input: {
 
   yield* assertRequiredPaths(
     dmgRoot,
-    getRequiredMacArtifactPaths(input.productName, input.thin),
+    getRequiredMacArtifactPaths(input.productName, input.arch, input.thin),
     "Extracted mac ZIP",
   );
 
@@ -881,7 +887,7 @@ const createMacDmgFromZip = Effect.fn("createMacDmgFromZip")(function* (input: {
   );
   yield* assertRequiredPaths(
     zipValidationRoot,
-    getRequiredMacArtifactPaths(input.productName, input.thin),
+    getRequiredMacArtifactPaths(input.productName, input.arch, input.thin),
     "Regenerated macOS updater ZIP",
   );
 
@@ -930,7 +936,7 @@ const createMacDmgFromZip = Effect.fn("createMacDmgFromZip")(function* (input: {
   );
   // The smoke test runs the bundled server; thin builds don't bundle it.
   if (!input.thin) {
-    yield* validateMacDmgContents(dmgPath, input.productName);
+    yield* validateMacDmgContents(dmgPath, input.productName, input.arch);
   }
 });
 
@@ -1116,6 +1122,7 @@ const stageVsCodeRuntime = Effect.fn("stageVsCodeRuntime")(function* (
   repoRoot: string,
   stageResourcesDir: string,
   platform: typeof BuildPlatform.Type,
+  arch: typeof BuildArch.Type,
   thinRequested = false,
 ) {
   const path = yield* Path.Path;
@@ -1457,7 +1464,10 @@ const stageVsCodeRuntime = Effect.fn("stageVsCodeRuntime")(function* (
   }
 
   yield* Effect.try({
-    try: () => verifyCodeOssExtensionMedia(path.join(vsCodeDestDir, "extensions")),
+    try: () => {
+      verifyCodeOssExtensionMedia(path.join(vsCodeDestDir, "extensions"));
+      verifyCodeOssCopilot(vsCodeDestDir, platform, arch);
+    },
     catch: (cause) => new BuildScriptError({ message: String(cause) }),
   });
   return true;
@@ -1669,6 +1679,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     repoRoot,
     stageResourcesDir,
     options.platform,
+    options.arch,
     options.thin,
   );
   yield* stageAppleSpeech({
@@ -1757,6 +1768,10 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     yield* fs.copyFile(
       path.join(repoRoot, "scripts", "lib", "windows-app-payload.cjs"),
       path.join(afterPackDestDir, "windows-app-payload.cjs"),
+    );
+    yield* fs.writeFileString(
+      path.join(afterPackDestDir, "code-oss-copilot-paths.json"),
+      JSON.stringify(codeOssCopilotPaths(options.platform, options.arch)),
     );
     afterPackHookStaged = true;
   } else {

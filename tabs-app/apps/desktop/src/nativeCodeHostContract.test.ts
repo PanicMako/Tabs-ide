@@ -50,16 +50,16 @@ describe("embedded Code native-host contract", () => {
     const handled = collectHandledCommands(implementation);
     const missing = [...methods].filter((method) => !handled.has(method));
 
-    expect(methods.size).toBe(126);
+    expect(methods.size).toBe(125);
     expect(missing).toEqual([]);
   });
 
-  it("handles the window mode notification added in VS Code 1.149.0", () => {
+  it("drops the window mode notification removed in VS Code 1.150.0", () => {
     const mainSource = readFileSync(
       Path.join(import.meta.dirname, "nativeCodeHostMain.ts"),
       "utf8",
     );
-    expect(mainSource).toContain('command === "setWindowAgentsMode"');
+    expect(collectHandledCommands(mainSource)).not.toContain("setWindowAgentsMode");
   });
 
   it("registers the command names added in VS Code 1.148.0", () => {

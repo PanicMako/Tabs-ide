@@ -35,7 +35,7 @@ customization.
 
 Updates are performed on a dedicated branch (`chore/sync-vscode-<version>`) in the main checkout, never in a separate git worktree (worktrees copy the whole repository and exhaust the disk):
 
-1. **Pin exact upstream revision:** Verify the tag, full commit SHA, and release notes from `https://github.com/microsoft/vscode`. The 1.149.0 sync uses `fd90a6deb021003d28f232fd2199a70348aa3d28`, with 1.148.0 at `661626d0e72f97806550790a98fb87116c9db825` as its base.
+1. **Pin exact upstream revision:** Verify the tag, full commit SHA, and release notes from `https://github.com/microsoft/vscode`. The 1.150.0 sync uses `c1c08d4bc39acf595a956a93846b9cd257d466af`, with 1.149.0 at `fd90a6deb021003d28f232fd2199a70348aa3d28` as its base.
 2. **Export reviewed fork delta:** Re-derive all Tabs additions, modifications, file modes, and binary assets against the exact upstream release that shipped in the previous embedded runtime. Exclude generated outputs, build caches, and dependencies. Refresh `vscode-main/` from that tag if the local snapshot is older.
 3. **Refresh comparison snapshot:** Extract the pristine upstream source into `vscode-main/` for clean diffing.
 4. **Refresh patched runtime:** Unpack the pristine upstream source into `tabs-code-oss/`, purge files removed upstream (`git diff --no-renames --diff-filter=D`), and semantically replay the reviewed Tabs fork patches.
@@ -108,7 +108,7 @@ checks, and launches an isolated Electron instance with a registered temporary
 project. It checks the native backend, real editor contents, Tabs radius CSS,
 and a real integrated terminal command. It also exercises Markdown source,
 Editor and Preview, rendered notebook output, and a local page in the
-Integrated Browser. The 1.149 native contract inventory covers 126 method names. Runtime checks
+Integrated Browser. The 1.150 native contract inventory covers 125 method names. Runtime checks
 exercise selected methods. The extension host receives its project identity
 from its registered workbench window, and the control broker rejects anonymous
 connections. The smoke test removes its temporary profile and workspace.

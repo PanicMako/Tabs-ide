@@ -1403,10 +1403,6 @@ export async function createNativeCodeHostMainBackend(
         embeddedWindow?.win.setDocumentEdited(Boolean(args[1]));
         return undefined;
       }
-      if (command === "setWindowAgentsMode") {
-        // Tabs restores its own Code and Agents surfaces. A Code view does not own the outer window mode.
-        return undefined;
-      }
       if (command === "setApplicationBadge") {
         const badge = args[1] as
           | { count?: number; description?: string; iconDataURL?: string }

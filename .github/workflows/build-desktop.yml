@@ -150,8 +150,8 @@ jobs:
   # Linux runner takes about 4. The result is cached by the git tree hash of
   # tabs-code-oss, so a build whose Code-OSS sources are unchanged skips the
   # install and compile. Bump the `-v1` salt when the compile commands change.
-  # Built-in extensions stay per platform: .build/extensions carries
-  # platform-specific packages (such as @github/copilot-<os>-<arch>).
+  # Built-in extensions stay per platform: .build/extensions carries native
+  # extension dependencies such as the Git extension's fs-copyfile.
   compile_workbench:
     name: Compile · Code-OSS workbench (once, all platforms)
     needs: plan
@@ -481,6 +481,13 @@ jobs:
             echo "::error::Code-OSS root node_modules is not a hoisted layout"
             exit 1
           }
+          # pnpm installs the host SDK prebuild. Also stage the lockfile-pinned
+          # target SDK when building the Intel installer on an arm64 runner.
+          node --experimental-strip-types --input-type=module - "${{ matrix.platform }}" "${{ matrix.arch }}" <<'NODE'
+          import { ensureCopilotPlatformPackage } from './build/lib/copilot.ts';
+          const [platform, arch] = process.argv.slice(2);
+          ensureCopilotPlatformPackage(platform === 'mac' ? 'darwin' : platform === 'win' ? 'win32' : platform, arch);
+          NODE
           # Remove cpu-features (optional dependency of ssh2) which fails to compile
           # against modern Electron/V8 due to nan pointer tagging deprecation.
           rm -rf node_modules/cpu-features
@@ -595,7 +602,7 @@ jobs:
           test -s "$extract_root/squashfs-root/resources/tabs-code-oss/node_modules/minimist/index.js"
           test -s "$extract_root/squashfs-root/resources/tabs-code-oss/extensions/node_modules/typescript/lib/typescript.js"
           test -s "$extract_root/squashfs-root/resources/tabs-code-oss/extensions/git/node_modules/@vscode/fs-copyfile/lib/native.js"
-          test -s "$extract_root/squashfs-root/resources/tabs-code-oss/extensions/copilot/node_modules/@github/copilot/package.json"
+          bun tabs-app/scripts/verify-code-oss-copilot.ts "$extract_root/squashfs-root/resources/tabs-code-oss" linux "${{ matrix.arch }}"
           bun tabs-app/scripts/verify-code-oss-media.ts "$extract_root/squashfs-root/resources/tabs-code-oss/extensions"
           grep -Eq '^provider:[[:space:]]*github[[:space:]]*$' "$extract_root/squashfs-root/resources/app-update.yml"
 
@@ -627,7 +634,8 @@ jobs:
           if (-not (Test-Path (Join-Path $runtimeRoot "node_modules/minimist/index.js") -PathType Leaf)) { throw "Code OSS runtime dependencies are missing from Windows installer." }
           if (-not (Test-Path (Join-Path $runtimeRoot "extensions/node_modules/typescript/lib/typescript.js") -PathType Leaf)) { throw "TypeScript extension runtime is missing from Windows installer." }
           if (-not (Test-Path (Join-Path $runtimeRoot "extensions/git/node_modules/@vscode/fs-copyfile/lib/native.js") -PathType Leaf)) { throw "Git extension runtime is missing from Windows installer." }
-          if (-not (Test-Path (Join-Path $runtimeRoot "extensions/copilot/node_modules/@github/copilot/package.json") -PathType Leaf)) { throw "Copilot extension runtime is missing from Windows installer." }
+          & bun tabs-app/scripts/verify-code-oss-copilot.ts $runtimeRoot win "${{ matrix.arch }}"
+          if ($LASTEXITCODE -ne 0) { throw "Copilot runtime is incomplete in Windows installer." }
           $updateConfig = Join-Path $appRoot "resources/app-update.yml"
           if (-not (Test-Path $updateConfig -PathType Leaf)) { throw "Packaged app-update.yml is missing." }
           if (-not (Select-String $updateConfig -Pattern '^provider:\s*github\s*$' -Quiet)) { throw "Packaged updater is not configured for GitHub." }
