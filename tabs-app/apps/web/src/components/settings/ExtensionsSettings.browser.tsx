@@ -98,16 +98,10 @@ const samplePreparedInstall: DesktopPreparedExchangeInstall = {
 };
 
 const installedFixtures = [sampleExtension];
-const projectFixtures = [{ id: "project-a", name: "Alpha Project" }];
-
-vi.mock("@effect/atom-react", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    useAtomValue: () => projectFixtures,
-  };
+vi.mock("~/state/threads", async () => {
+  const { Atom } = await import("@tabs/client-runtime/state");
+  return { projectsAtom: Atom.make([{ id: "project-a", name: "Alpha Project" }]) };
 });
-vi.mock("~/state/threads", () => ({ projectsAtom: Symbol("projects") }));
 vi.mock("~/state/extensions", () => ({
   useInstalledExtensions: () => installedFixtures,
   refreshExtensions: async () => {},

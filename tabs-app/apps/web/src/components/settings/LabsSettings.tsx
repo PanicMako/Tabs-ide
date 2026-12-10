@@ -67,6 +67,7 @@ function SidebarDensitySettings() {
   return (
     <>
       <SettingsRow
+        searchId="boring-sidebar"
         title={t("Boring sidebar")}
         description={t(
           "Use compact rows in the project folder, with pinned threads above it and Snoozed and Wrapped below.",
@@ -100,7 +101,11 @@ function SidebarDensitySettings() {
   );
 }
 
-export default function LabsSettings() {
+export default function LabsSettings({
+  revealPane,
+}: {
+  revealPane?: "wallpapers" | "extensions" | "voice" | "agent-theme" | undefined;
+} = {}) {
   const t = useT();
   const capabilities = useServerConfig()?.environment.capabilities;
   const supportsAgentFeedback = capabilities?.agentFeedback === true;
@@ -126,7 +131,7 @@ export default function LabsSettings() {
   const { updateSettings } = useUpdateSettings();
   const [experiment, setExperiment] = useState<
     "wallpapers" | "extensions" | "voice" | "agent-theme" | null
-  >(null);
+  >(revealPane ?? null);
   const voiceInputEnabled = useSettings((settings) => settings.voiceInputEnabled);
   const sessionSearchEnabled = useSettings((settings) => settings.sessionSearchEnabled);
   const promptSuggestionsEnabled = useSettings((settings) => settings.promptSuggestionsEnabled);
@@ -210,6 +215,7 @@ export default function LabsSettings() {
           />
         )}
         <SettingsRow
+          searchId="interface-study"
           title="Interface study"
           description={
             settingsOnly
@@ -275,6 +281,7 @@ export default function LabsSettings() {
         <FastWorktreeCheckoutRow />
         <SidebarDensitySettings />
         <SettingsRow
+          searchId="agent-wallpapers"
           title="Agent wallpapers"
           description="Anime backgrounds behind your agent chats, with print styles (ASCII, dither, braille and more), light and dark readability, and per-thread overrides."
           status={
@@ -315,6 +322,7 @@ export default function LabsSettings() {
           }
         />
         <SettingsRow
+          searchId="idle-project-browsers"
           title="Rest idle project browsers"
           description="Projects you have not looked at for a while give back their browser's memory, from half an hour up to a week. The page returns to where it was when you switch back. Popped-out, recording and agent-controlled pages are never rested."
           control={
@@ -342,6 +350,7 @@ export default function LabsSettings() {
           }
         />
         <SettingsRow
+          searchId="voice-input"
           title="Voice input"
           description="Dictate into the composer with an on-device speech model. Audio stays on this machine."
           control={
@@ -359,6 +368,7 @@ export default function LabsSettings() {
           }
         />
         <SettingsRow
+          searchId="suggest-next-prompt"
           title="Suggest next prompt"
           description="Show a predicted follow-up in the empty composer after a Claude or Codex turn. Press Tab to use it or Escape to dismiss it. Each suggestion uses an extra cached request. Requires Codex 0.165 or later. Claude applies changes when its session restarts."
           control={
@@ -372,6 +382,7 @@ export default function LabsSettings() {
           }
         />
         <SettingsRow
+          searchId="session-search"
           title="Session search"
           description="Search past Claude Code, Codex, Gemini and OpenCode sessions on this machine from the command palette or Quick Actions. The index is built in the background the first time you open it."
           control={

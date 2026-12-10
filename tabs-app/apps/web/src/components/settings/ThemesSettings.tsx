@@ -922,7 +922,11 @@ export function ThemesSettings() {
 
       <BrandIdentitySettings />
 
-      <SettingsSection title="Theme collection" className="theme-collection-section">
+      <SettingsSection
+        searchId="theme-collection"
+        title="Theme collection"
+        className="theme-collection-section"
+      >
         <ThemePickerGrid
           activeTheme={theme}
           activeResolvedThemeId={activeThemeId}
@@ -975,6 +979,7 @@ export function ThemesSettings() {
       </SettingsSection>
 
       <SettingsSection
+        searchId="typography"
         title="Typography & Fonts"
         className="typography-reel-section"
         headerAction={
@@ -1334,6 +1339,7 @@ export function ThemesSettings() {
       </SettingsSection>
 
       <SettingsSection
+        searchId="toolbar-style"
         title="Toolbar Style"
         description="Preview how the active tool looks in your current theme."
         contentClassName="toolbar-style-panel"

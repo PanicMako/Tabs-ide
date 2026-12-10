@@ -260,10 +260,39 @@ it("keeps secondary actions in one More group without page navigation or duplica
   expect(document.querySelectorAll(".qa-radial-surface button")).toHaveLength(
     QUICK_ACTIONS.length + 1,
   );
-  expect(document.querySelector('[data-testid="qa-curved-scroll"]')).toBeNull();
+  expect(document.querySelector('[data-testid="qa-curved-scroll"]')).not.toBeNull();
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   await page.getByRole("button", { name: /Usage & limits/ }).click();
   expect(execute).toHaveBeenCalledWith("usage", "");
+});
+
+it("opens Quick Actions groups from More and when pinned to the wheel", async () => {
+  const execute = vi.fn(async () => {});
+  const find = QUICK_ACTIONS.find((action) => action.id === "find-open")!;
+  await render(
+    <LauncherSurface
+      design="compass"
+      actions={[find, ...QUICK_ACTIONS.filter((action) => action !== find)]}
+      execute={execute}
+      disabled={() => undefined}
+      preview
+    />,
+  );
+  await page.getByRole("button", { name: "Find & open", exact: true }).click();
+  const commandPalette = page.getByRole("button", { name: "Command Palette", exact: true });
+  await expect.element(commandPalette).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(execute).toHaveBeenLastCalledWith("command-palette", "");
+  await page.getByRole("button", { name: "More actions" }).click();
+  const issues = page.getByRole("button", { name: "Issues", exact: true });
+  await issues.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(issues).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  const intake = page.getByRole("button", { name: "Start from an issue", exact: true });
+  await expect.element(intake).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(execute).toHaveBeenLastCalledWith("issue-intake", "");
 });
 it("rotates keyboard focus and opens More sub-options", async () => {
   const execute = vi.fn(async () => {});

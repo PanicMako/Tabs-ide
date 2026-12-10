@@ -48,7 +48,7 @@ import { filterExchangeListings } from "~/lib/exchangeDiscovery";
 import { SettingsSection, SettingsSectionHeader } from "./SettingsLayout";
 import { RegistryConnectionCard, type RegistryConnection } from "./RegistryConnectionCard";
 import { ExtensionChoice, ExtensionCheckbox, ExtensionSwitch } from "./ExtensionChoice";
-import { ProjectFavicon } from "../ProjectFavicon";
+import { WorkspaceProjectFavicon } from "../ProjectFavicon";
 import {
   ExtensionMarketplace,
   ExtensionLogo,
@@ -1413,18 +1413,11 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                     key={project.id}
                                     className="installed-project-row flex items-center gap-3 text-sm"
                                   >
-                                    <span className="installed-project-avatar" aria-hidden="true">
-                                      <ProjectFavicon
-                                        project={{
-                                          workspaceRoot: project.cwd ?? "",
-                                          title: project.title ?? project.name,
-                                          faviconPath: project.faviconPath,
-                                          projectIcon: project.projectIcon,
-                                          environmentId: project.environmentId,
-                                        }}
-                                        className="size-4"
-                                      />
-                                    </span>
+                                    <WorkspaceProjectFavicon
+                                      project={project}
+                                      className="size-4"
+                                      frameClassName="installed-project-avatar"
+                                    />
                                     <span className="installed-project-name flex-1">
                                       {project.name}
                                     </span>
@@ -1697,21 +1690,11 @@ export default function ExtensionsSettings({ onBack }: { onBack?: () => void } =
                                     <div key={project.id} className="p-3.5 space-y-3">
                                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                         <div className="flex items-center gap-3 min-w-0">
-                                          <span
-                                            className="installed-project-avatar"
-                                            aria-hidden="true"
-                                          >
-                                            <ProjectFavicon
-                                              project={{
-                                                workspaceRoot: project.cwd ?? "",
-                                                title: project.title ?? project.name,
-                                                faviconPath: project.faviconPath,
-                                                projectIcon: project.projectIcon,
-                                                environmentId: project.environmentId,
-                                              }}
-                                              className="size-4"
-                                            />
-                                          </span>
+                                          <WorkspaceProjectFavicon
+                                            project={project}
+                                            className="size-4"
+                                            frameClassName="installed-project-avatar"
+                                          />
                                           <div className="min-w-0">
                                             <span className="font-medium text-sm text-foreground truncate block">
                                               {project.name}

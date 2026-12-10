@@ -6,6 +6,7 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 import "../command-palette.css";
 import { useGsapSurface } from "~/hooks/useGsapSurface";
+import { useWindowControlsInset } from "~/hooks/useWindowControlsInset";
 import {
   Autocomplete,
   AutocompleteCollection,
@@ -44,16 +45,16 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
   );
 }
 
-function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.Viewport.Props) {
+function CommandDialogViewport({ children }: React.PropsWithChildren) {
+  const { style: caption } = useWindowControlsInset(0);
   return (
     <CommandDialogPrimitive.Viewport
-      className={cn(
-        "fixed inset-0 z-50 flex flex-col items-center px-4 py-[max(--spacing(4),4vh)] sm:py-[10vh]",
-        className,
-      )}
+      className="fixed inset-0 z-50 flex flex-col items-center px-4"
       data-slot="command-dialog-viewport"
-      {...props}
-    />
+      style={{ "--command-caption-bottom": `${caption.minHeight ?? 0}px` } as React.CSSProperties}
+    >
+      {children}
+    </CommandDialogPrimitive.Viewport>
   );
 }
 

@@ -104,6 +104,7 @@ export interface CommandPaletteUiState {
 export type CommandPaletteUiAction =
   | { readonly _tag: "SetOpen"; readonly open: boolean }
   | { readonly _tag: "ToggleMode"; readonly mode: SearchOverlayMode }
+  | { readonly _tag: "OpenMode"; readonly mode: SearchOverlayMode }
   | { readonly _tag: "OpenAddProject"; readonly workspace?: WorkspaceProjectSourceActions }
   | { readonly _tag: "OpenWithQuery"; readonly query: string }
   | { readonly _tag: "ClearOpenIntent" };
@@ -121,6 +122,8 @@ export function reduceCommandPaletteUiState(
       return state.open && state.mode === action.mode
         ? { ...state, open: false, openIntent: null }
         : { open: true, mode: action.mode, openIntent: null };
+    case "OpenMode":
+      return { open: true, mode: action.mode, openIntent: null };
     case "OpenAddProject":
       return {
         open: true,

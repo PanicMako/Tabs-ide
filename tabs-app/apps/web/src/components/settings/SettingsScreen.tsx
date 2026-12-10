@@ -8,7 +8,8 @@ import { usePanelAnimationSettings, useSurfaceMotionSettings } from "~/panelAnim
 import { playScreenEnter, type ScreenPart } from "~/lib/motion";
 import { navigateUrgently } from "~/lib/urgentNavigation";
 import { settingsReturnHref } from "~/lib/settingsReturn";
-import { closeSettingsLayer, useSettingsLayerStore } from "~/lib/settingsLayerStore";
+import { closeSettingsLayer, goToSetting, useSettingsLayerStore } from "~/lib/settingsLayerStore";
+import { findSettingElement, type SettingSearchEntry } from "~/components/settings/settingsSearch";
 import { useGsapEnter } from "~/hooks/useGsapSurface";
 import {
   lazy,
@@ -19,6 +20,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -235,7 +237,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
   const { updateSettings } = useUpdateSettings();
   const queryClient = useQueryClient();
 
-  const titlebar = useWindowControlsInset(20, 48);
+  const titlebar = useWindowControlsInset(20);
 
   const isPopout = isPopoutMode();
 
@@ -244,6 +246,9 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
   // As a layer, the URL still belongs to the workspace underneath; the page lives in app state.
   const routeSearch = layer ? "" : urlSearch;
   const layerSection = useSettingsLayerStore((state) => state.section);
+  const layerReveal = useSettingsLayerStore((state) => state.reveal);
+  const routeReveal = useRouterState({ select: (state) => state.location.state.settingsReveal });
+  const reveal = layer ? layerReveal : routeReveal;
   const requestedSection = layer
     ? layerSection
     : (new URLSearchParams(routeSearch).get("section") ??
@@ -273,6 +278,42 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     },
     [activeSettingsSection, setActiveSettingsSection],
   );
+  const selectSetting = useCallback(
+    (entry: SettingSearchEntry) => {
+      updateSettingsViewState({ activeSection: entry.section });
+      goToSetting(navigate, entry, layer);
+    },
+    [layer, navigate, updateSettingsViewState],
+  );
+
+  useEffect(() => {
+    const root = shellRef.current;
+    if (!root || !reveal || loadedSettingsSection !== activeSettingsSection) return;
+    let setting: HTMLElement | null = null;
+    const revealSetting = () => {
+      setting = findSettingElement(root, reveal.id);
+      if (!setting) return false;
+      for (
+        let parent = setting.parentElement;
+        parent && parent !== root;
+        parent = parent.parentElement
+      ) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+      }
+      setting.dataset.settingRevealed = "";
+      setting.scrollIntoView({ block: "center", inline: "nearest" });
+      setting.focus({ preventScroll: true });
+      return true;
+    };
+    const observer = new MutationObserver(() => {
+      if (revealSetting()) observer.disconnect();
+    });
+    if (!revealSetting()) observer.observe(root, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      if (setting) delete setting.dataset.settingRevealed;
+    };
+  }, [activeSettingsSection, loadedSettingsSection, reveal]);
 
   // Settings eases in when it opens (see SETTINGS_ENTRANCE).
   useLayoutEffect(() => {
@@ -693,8 +734,15 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
         {isElectron && (
           <div
             data-slot="settings-topbar"
-            className="settings-header-row drag-region flex min-h-[52px] min-w-0 shrink-0 flex-wrap items-center gap-y-1 border-b border-border px-5 py-1"
-            style={titlebar.style}
+            data-settings-desktop-titlebar=""
+            className="settings-header-row drag-region flex min-w-0 shrink-0 flex-wrap items-center gap-y-1 border-b border-border py-1"
+            style={
+              {
+                "--settings-caption-left": `${titlebar.style.paddingLeft}px`,
+                "--settings-caption-right": `${titlebar.style.paddingRight}px`,
+                "--settings-caption-height": `${titlebar.style.minHeight ?? 0}px`,
+              } as CSSProperties
+            }
           >
             <Button
               data-slot="settings-classic-back"
@@ -738,6 +786,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
             <SettingsNavigation
               activeSection={activeSettingsSection}
               onSelect={selectSettingsSection}
+              onSelectSetting={selectSetting}
               reducedMotion={iconMotion.reducedMotion}
               notificationBadge={<NotificationsBadge />}
             />
@@ -822,7 +871,9 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                       {activeSettingsSection === "diagnostics" ? <DiagnosticsSettings /> : null}
                       {activeSettingsSection === "about" ? <AboutSettings /> : null}
                       {activeSettingsSection === "devices" ? <DeviceSettings /> : null}
-                      {activeSettingsSection === "labs" ? <LabsSettings /> : null}
+                      {activeSettingsSection === "labs" ? (
+                        <LabsSettings key={reveal?.key ?? "labs"} revealPane={reveal?.pane} />
+                      ) : null}
                       {activeSettingsSection === "teammates" ? <TeammatesSettings /> : null}
                     </SettingsSurface>
                   )}

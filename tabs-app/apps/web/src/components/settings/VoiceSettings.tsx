@@ -235,6 +235,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
       <VoiceTranscriptionSettings />
       <SettingsSection title="Dictation">
         <SettingsRow
+          searchId="composer-microphone"
           title="Microphone in the composer"
           description="Shows a microphone next to Attach images. The shortcut also starts dictation."
           control={
@@ -280,6 +281,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           <MicrophoneOrderList order={order} devices={microphones} />
         </SettingsRow>
         <SettingsRow
+          searchId="microphone-test"
           title="Test your microphone"
           description="Records five seconds and plays them back. Nothing leaves this device."
           control={
@@ -291,6 +293,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           }
         />
         <SettingsRow
+          searchId="dictation-language"
           title={t("Dictation language")}
           description={t(
             usesAppleSpeech
@@ -501,6 +504,7 @@ export default function VoiceSettings({ onBack }: { onBack?: () => void } = {}) 
           }
         />
         <SettingsRow
+          searchId="custom-voice-words"
           title="Custom words"
           description="Names and terms dictation should spell right. Press Enter after each one."
         >

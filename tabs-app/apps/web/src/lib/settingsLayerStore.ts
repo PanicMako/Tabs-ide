@@ -1,4 +1,22 @@
 import { create } from "zustand";
+import type { SettingSearchEntry } from "../components/settings/settingsSearch";
+import { randomUUID } from "./utils";
+
+interface SettingsRevealRequest {
+  readonly key: string;
+  readonly id: string;
+  readonly pane?: SettingSearchEntry["pane"];
+}
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    settingsReveal?: SettingsRevealRequest;
+  }
+}
+
+export function settingsRevealRequest(entry: SettingSearchEntry): SettingsRevealRequest {
+  return { key: randomUUID(), id: entry.id, ...(entry.pane ? { pane: entry.pane } : {}) };
+}
 
 /**
  * Settings opened from inside the workspace is a layer over it rather than a route change.
@@ -17,7 +35,8 @@ export const useSettingsLayerStore = create<{
   mounted: boolean;
   /** The page to show when it opens; null keeps the last page the user viewed. */
   section: string | null;
-  openSettings: (section?: string | null) => void;
+  reveal: SettingsRevealRequest | null;
+  openSettings: (section?: string | null, reveal?: SettingsRevealRequest) => void;
   setSection: (section: string) => void;
   close: () => void;
 }>((set) => ({
@@ -25,10 +44,16 @@ export const useSettingsLayerStore = create<{
   hosted: false,
   mounted: false,
   section: null,
-  openSettings: (section = null) =>
-    set((state) => ({ open: true, mounted: true, section: section ?? state.section })),
-  setSection: (section) => set({ section }),
-  close: () => set({ open: false }),
+  reveal: null,
+  openSettings: (section = null, reveal) =>
+    set((state) => ({
+      open: true,
+      mounted: true,
+      section: section ?? state.section,
+      reveal: reveal ?? null,
+    })),
+  setSection: (section) => set({ section, reveal: null }),
+  close: () => set({ open: false, reveal: null }),
 }));
 
 export function openSettingsLayer(section?: string | null): void {
@@ -52,4 +77,25 @@ export function goToSettings(
     return;
   }
   void navigate(section ? { to: "/settings", search: { section } } : { to: "/settings" });
+}
+
+export function goToSetting(
+  navigate: (options: {
+    to: "/settings";
+    search: { section: string };
+    state: { settingsReveal: SettingsRevealRequest };
+  }) => unknown,
+  entry: SettingSearchEntry,
+  useLayer = useSettingsLayerStore.getState().hosted,
+): void {
+  const reveal = settingsRevealRequest(entry);
+  if (useLayer) {
+    useSettingsLayerStore.getState().openSettings(entry.section, reveal);
+    return;
+  }
+  void navigate({
+    to: "/settings",
+    search: { section: entry.section },
+    state: { settingsReveal: reveal },
+  });
 }

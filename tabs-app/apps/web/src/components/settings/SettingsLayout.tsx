@@ -96,6 +96,7 @@ export function SettingsSection({
   className,
   contentClassName,
   children,
+  searchId,
 }: {
   title: string;
   description?: ReactNode;
@@ -103,6 +104,7 @@ export function SettingsSection({
   className?: string;
   contentClassName?: string;
   children: ReactNode;
+  searchId?: string;
 }) {
   const { fontPreferences } = useTheme();
   const activeFontCombo = useMemo(() => getActiveFontCombo(fontPreferences), [fontPreferences]);
@@ -110,6 +112,9 @@ export function SettingsSection({
   return (
     <section
       data-slot="settings-section"
+      data-setting-id={searchId}
+      tabIndex={searchId ? -1 : undefined}
+      aria-label={searchId ? title : undefined}
       style={interfaceStudyAccent(title)}
       className={cn(
         "space-y-3",
@@ -140,6 +145,7 @@ export function SettingsRow({
   titleAccessory,
   control,
   children,
+  searchId,
 }: {
   title: string;
   description: string;
@@ -151,6 +157,7 @@ export function SettingsRow({
   control?: ReactNode;
   /** Content rendered full-width beneath the row (lists, editors, forms), inside the same row. */
   children?: ReactNode;
+  searchId?: string;
 }) {
   const titleId = useId();
   const policyId = useId();
@@ -158,15 +165,17 @@ export function SettingsRow({
     <div
       className="@container/settings-row border-t border-border px-4 py-4 first:border-t-0 sm:px-5"
       data-slot="settings-row"
-      role={managedPolicy ? "group" : undefined}
-      aria-labelledby={managedPolicy ? titleId : undefined}
+      data-setting-id={searchId}
+      tabIndex={searchId ? -1 : undefined}
+      role={managedPolicy || searchId ? "group" : undefined}
+      aria-labelledby={managedPolicy || searchId ? titleId : undefined}
       aria-describedby={managedPolicy ? policyId : undefined}
     >
       <div className="flex flex-col gap-3 @min-[30rem]/settings-row:flex-row @min-[30rem]/settings-row:flex-wrap @min-[30rem]/settings-row:items-center @min-[30rem]/settings-row:justify-between">
         <div className="min-w-0 flex-1 space-y-1 wrap-anywhere @min-[30rem]/settings-row:basis-48">
           <div className="flex min-h-5 flex-wrap items-center gap-1.5">
             <h3
-              id={managedPolicy ? titleId : undefined}
+              id={managedPolicy || searchId ? titleId : undefined}
               className="flex min-w-0 items-center gap-2 text-[14.5px] font-medium tracking-[0.035em] text-foreground"
               style={{
                 fontFamily: "var(--font-row, var(--font-sans))",

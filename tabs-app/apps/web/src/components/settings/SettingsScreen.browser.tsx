@@ -19,7 +19,7 @@ import { ws, http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { SETTINGS_NAV } from "./SettingsNavigation";
 import { applyTestColorScheme, resetTestColorScheme } from "../../test/colorScheme";
 
@@ -241,7 +241,7 @@ async function mountSettings() {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0;display:grid;overflow:hidden";
   document.body.append(host);
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/settings"] }));
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/settings?section=general"] }));
   const screen = await render(
     <AppAtomRegistryProvider>
       <RouterProvider router={router} />
@@ -282,6 +282,31 @@ describe("Settings screen in context", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     resetTestColorScheme();
+  });
+
+  it("opens and focuses an exact setting, including a control inside Labs", async () => {
+    const mounted = await mountSettings();
+    try {
+      const search = page.getByRole("combobox", { name: "Search settings" });
+      await search.fill("Reduced motion");
+      await expect.element(page.getByRole("option", { name: /Reduced motion/ })).toBeVisible();
+      await userEvent.keyboard("{ArrowDown}{Enter}");
+      await vi.waitFor(() => {
+        expect(
+          document.activeElement?.closest("[data-setting-id]")?.getAttribute("data-setting-id"),
+        ).toBe("reduced-motion");
+      });
+
+      await search.fill("Test your microphone");
+      await page.getByRole("option", { name: /Test your microphone/ }).click();
+      await vi.waitFor(() => {
+        expect(
+          document.activeElement?.closest("[data-setting-id]")?.getAttribute("data-setting-id"),
+        ).toBe("microphone-test");
+      });
+    } finally {
+      await mounted.cleanup();
+    }
   });
 
   it("switches Settings pages even while the animation clock is paused", async () => {

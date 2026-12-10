@@ -1,4 +1,6 @@
 import { createContext, use, type ReactNode } from "react";
+import type { IssueIntakeProject } from "./components/chat/IssueIntakeDialog";
+import type { SearchOverlayMode } from "./components/CommandPalette.logic";
 
 export interface WorkspaceProjectSourceActions {
   readonly openLocalProject: (initializeGit: boolean) => Promise<void>;
@@ -11,6 +13,12 @@ type OpenAddProject = (workspace?: WorkspaceProjectSourceActions) => void;
 const OpenAddProjectCommandPaletteContext = createContext<OpenAddProject | null>(null);
 export const CommandPaletteOpenContext = createContext(false);
 export const CommandPaletteFileSearchContext = createContext<(() => void) | undefined>(undefined);
+export const CommandPaletteModeContext = createContext<((mode: SearchOverlayMode) => void) | null>(
+  null,
+);
+export const IssueIntakeContext = createContext<((project: IssueIntakeProject) => void) | null>(
+  null,
+);
 
 export function OpenAddProjectCommandPaletteProvider(props: {
   readonly children: ReactNode;

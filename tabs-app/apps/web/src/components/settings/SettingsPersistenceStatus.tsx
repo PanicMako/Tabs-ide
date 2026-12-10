@@ -19,8 +19,8 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
         role="status"
         className={cn("flex items-center gap-2 text-xs", className)}
       >
-        <div className="flex items-center gap-1.5 text-destructive font-medium">
-          <span>{t("Failed to save")}</span>
+        <div className="flex min-w-0 items-center gap-1.5 text-destructive font-medium">
+          <span className="wrap-anywhere">{t("Failed to save")}</span>
           {persistence.retry && (
             <Button
               size="xs"
@@ -69,15 +69,16 @@ export function SettingsPersistenceStatus({ className }: { readonly className?: 
   // If any registered draft is dirty, display contextual section names and never an unqualified "Saved"
   if (isAnyDraftDirty) {
     const labels = dirtySources.map((s) => s.label || s.sourceId).join(", ");
+    const message = labels ? t("Unsaved changes ({labels})", { labels }) : t("Unsaved changes");
     return (
       <div
         aria-live="polite"
         aria-atomic="true"
         role="status"
-        className={cn("flex items-center gap-2 text-xs", className)}
+        className={cn("min-w-0 max-w-[min(14rem,100%)] text-xs", className)}
       >
-        <span className="text-amber-500 font-medium">
-          {labels ? t("Unsaved changes ({labels})", { labels }) : t("Unsaved changes")}
+        <span className="block truncate text-amber-500 font-medium" title={message}>
+          {message}
         </span>
       </div>
     );

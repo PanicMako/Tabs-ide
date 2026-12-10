@@ -68,6 +68,7 @@ export function SnoozePresetsSettings({
   );
   return (
     <SettingsRow
+      searchId="snooze-presets"
       title="Snooze presets"
       description="Set the wake times offered in the thread’s Snooze menu."
       control={

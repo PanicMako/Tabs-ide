@@ -4,6 +4,16 @@
  * + right-aligned meta / key hint. Hover and the highlighted item use an inset
  * control-radius background inside the shell-radius dialog.
  */
+[data-slot="command-dialog-viewport"] {
+  --command-viewport-padding: max(16px, 4vh);
+  padding-block: max(var(--command-viewport-padding), var(--command-caption-bottom))
+    var(--command-viewport-padding);
+}
+@media (min-width: 640px) {
+  [data-slot="command-dialog-viewport"] {
+    --command-viewport-padding: 10vh;
+  }
+}
 [data-slot="command-group-label"] {
   padding: 8px 10px 4px;
   font-family: var(--font-section, var(--font-display));

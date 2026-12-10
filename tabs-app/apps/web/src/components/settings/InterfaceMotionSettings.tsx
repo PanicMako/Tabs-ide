@@ -20,6 +20,7 @@ export function InterfaceMotionSettings() {
   return (
     <>
       <SettingsRow
+        searchId="panel-animations"
         title="Panel animations"
         description="How long panels take to slide open and closed. Off makes them snap."
         titleAccessory={<MotionDurationPreview durationMs={panelDurationField.value} />}
@@ -44,6 +45,7 @@ export function InterfaceMotionSettings() {
       />
 
       <SettingsRow
+        searchId="reduced-motion"
         title="Reduced motion"
         description="Control whether decorative animations and interface transitions are reduced or suppressed."
         resetAction={

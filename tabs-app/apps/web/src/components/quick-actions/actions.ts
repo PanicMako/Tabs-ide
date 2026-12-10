@@ -56,6 +56,20 @@ export const QUICK_ACTIONS = [
     icon: "book",
   },
   {
+    id: "find-open",
+    label: "Find & open",
+    detail: "Search commands, files or project contents, or open settings",
+    group: "Explore",
+    icon: "search",
+  },
+  {
+    id: "issue-actions",
+    label: "Issues",
+    detail: "Browse project issues or turn one into a plan draft",
+    group: "Workspace",
+    icon: "issues",
+  },
+  {
     id: "add-to-conversation",
     label: "Add to conversation",
     detail: "Attach a tab, device or selection to this conversation",
@@ -117,6 +131,48 @@ export const QUICK_ACTIONS = [
  * the ring or in More, and are not part of a saved arrangement.
  */
 export const INTERNAL_ACTIONS = [
+  {
+    id: "command-palette",
+    label: "Command Palette",
+    detail: "Search Tabs commands and actions",
+    group: "Explore",
+    icon: "search",
+  },
+  {
+    id: "find-files",
+    label: "Find files",
+    detail: "Open a project file by name",
+    group: "Explore",
+    icon: "code",
+  },
+  {
+    id: "search-project",
+    label: "Search project",
+    detail: "Search the contents of project files",
+    group: "Explore",
+    icon: "search",
+  },
+  {
+    id: "open-settings",
+    label: "Settings",
+    detail: "Open Tabs settings",
+    group: "Workspace",
+    icon: "settings",
+  },
+  {
+    id: "keybindings",
+    label: "Keybindings",
+    detail: "View and edit keyboard shortcuts",
+    group: "Workspace",
+    icon: "settings",
+  },
+  {
+    id: "issue-intake",
+    label: "Start from an issue",
+    detail: "Turn an issue link and acceptance criteria into a plan draft",
+    group: "Create",
+    icon: "issues",
+  },
   {
     id: "git",
     label: "Source control",
@@ -265,6 +321,8 @@ export const DRILL_ACTION_IDS: readonly string[] = [
   "agent-control",
   "source-control",
   "activity",
+  "find-open",
+  "issue-actions",
 ];
 /** Every built-in action, including the ones that only run from a parent's sub-options. */
 export const ALL_BUILT_IN_ACTIONS = [...QUICK_ACTIONS, ...INTERNAL_ACTIONS] as const;
@@ -589,6 +647,55 @@ export function blankBrowserStartUrl(preferences: BlankBrowserPreferences | unde
 
 export const DEFAULT_SUB_ACTIONS: readonly QuickSubAction[] = [
   {
+    id: "find-open-commands",
+    parentId: "find-open",
+    actionId: "command-palette",
+    label: "Command Palette",
+    query: "",
+  },
+  {
+    id: "find-open-files",
+    parentId: "find-open",
+    actionId: "find-files",
+    label: "Find files",
+    query: "",
+  },
+  {
+    id: "find-open-project",
+    parentId: "find-open",
+    actionId: "search-project",
+    label: "Search project",
+    query: "",
+  },
+  {
+    id: "find-open-settings",
+    parentId: "find-open",
+    actionId: "open-settings",
+    label: "Settings",
+    query: "",
+  },
+  {
+    id: "find-open-keybindings",
+    parentId: "find-open",
+    actionId: "keybindings",
+    label: "Keybindings",
+    query: "",
+  },
+  {
+    id: "issues-intake",
+    parentId: "issue-actions",
+    actionId: "issue-intake",
+    label: "Start from an issue",
+    query: "",
+  },
+  {
+    id: "issues-browse",
+    parentId: "issue-actions",
+    actionId: "issues",
+    label: "Browse project issues",
+    query: "",
+  },
+  {
     id: "attach-here",
     parentId: "add-to-conversation",
     actionId: "attach-surface",
@@ -745,8 +852,7 @@ export const DEFAULT_SUB_ACTIONS: readonly QuickSubAction[] = [
 ];
 
 /**
- * Saved sub-options come from before the Add to conversation and Agent control parents existed,
- * so their built-in options are added when none are saved for that parent.
+ * Older saved layouts inherit the built-in options for any group they do not have yet.
  */
 export function withBuiltInSubActions(
   saved: readonly QuickSubAction[] | undefined,

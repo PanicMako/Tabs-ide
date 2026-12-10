@@ -9,6 +9,7 @@ import { LauncherSurface, useQuickActions } from "../quick-actions/QuickActions"
 import {
   LAUNCHER_DESIGNS,
   DEFAULT_SUB_ACTIONS,
+  withBuiltInSubActions,
   normalizeLauncherDesign,
   QUICK_ACTIONS,
   orderedActions,
@@ -202,7 +203,7 @@ export default function QuickActionsSettings() {
         <QuickActionsArranger
           order={preferences.actionOrder}
           hidden={preferences.hiddenActions}
-          subActions={preferences.subActions ?? DEFAULT_SUB_ACTIONS}
+          subActions={withBuiltInSubActions(preferences.subActions)}
           customActions={preferences.customActions ?? []}
           onPatch={patch}
         />

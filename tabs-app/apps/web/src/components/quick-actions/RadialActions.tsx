@@ -100,6 +100,14 @@ export const QUICK_ACTION_ICONS: Record<QuickAction["icon"], RadialIconComponent
 };
 /** One or two words: labels sit on a ring and must never wrap. */
 const SHORT_LABELS: Record<QuickActionId, string> = {
+  "find-open": "Find",
+  "issue-actions": "Issues",
+  "command-palette": "Commands",
+  "find-files": "Files",
+  "search-project": "Find text",
+  "open-settings": "Settings",
+  keybindings: "Keys",
+  "issue-intake": "Issue draft",
   "source-control": "Source",
   activity: "Activity",
   "add-to-conversation": "Add",
@@ -349,13 +357,20 @@ export function RadialLauncher({
     !relayProblem &&
     Boolean(query.trim()) &&
     relayIntent?.type !== "empty";
+  const actionQuery = query.trim().toLowerCase();
   const matched =
     query.trim() && !searchTemplate
       ? relayQuery
         ? RELAY_ACTION
-        : actions.find((action) =>
-            `${action.label} ${action.detail}`.toLowerCase().includes(query.toLowerCase()),
-          )
+        : (actions.find((action) => action.label.toLowerCase() === actionQuery) ??
+          actions
+            .filter((action) => action.id === "find-open" || action.id === "issue-actions")
+            .flatMap((action) => subOptionsOf(action.id))
+            .find((option) => !option.query && option.label.toLowerCase() === actionQuery)
+            ?.action ??
+          actions.find((action) =>
+            `${action.label} ${action.detail}`.toLowerCase().includes(actionQuery),
+          ))
       : undefined;
   const highlighted = query.trim() ? (matched ?? SEARCH_ACTION) : (selectedSub ?? active);
   const activeAngle = (currentIndex * 360) / Math.max(nodes.length, 1);
@@ -462,6 +477,15 @@ export function RadialLauncher({
       return;
     }
     if (!action || !runId || busy || disabled(runId)) return;
+    if (!("custom" in action) && DRILL_ACTION_IDS.includes(runId)) {
+      const ringIndex = main.findIndex((entry) => entry.id === runId);
+      setSearching(false);
+      resetSearch();
+      setIndex(ringIndex < 0 ? main.length : ringIndex);
+      setExpanded(true);
+      drillInto(runId, ringIndex < 0);
+      return;
+    }
     await runAndClose(() =>
       runId === "relay" && relayQuery && relayProject && projectPicker && !("custom" in action)
         ? projectPicker.sendToRelay(target, relayProject)
@@ -485,12 +509,14 @@ export function RadialLauncher({
     }
     input.current?.focus();
   };
-  const drillInto = (parentId: string) => {
-    setMoreParent(parentId);
-    setSubIndex(0);
-    requestAnimationFrame(() =>
-      root.current?.querySelector<HTMLButtonElement>('[data-sub-index="0"]')?.focus(),
-    );
+  const drillInto = (parentId: string, inMore = true) => {
+    setMoreParent(inMore ? parentId : null);
+    const first = subOptionsOf(parentId).findIndex((entry) => !disabled(actionRunId(entry.action)));
+    setSubIndex(first);
+    requestAnimationFrame(() => {
+      const target = root.current?.querySelector<HTMLButtonElement>(`[data-sub-index="${first}"]`);
+      (target ?? root.current)?.focus();
+    });
   };
   const submitSearch = (customTemplate = searchTemplate) => {
     if (!canSubmit) return;
@@ -571,8 +597,14 @@ export function RadialLauncher({
             return;
           }
           if (moreParent) {
+            const parentIndex = more.findIndex((action) => action.id === moreParent);
             setMoreParent(null);
-            setSubIndex(-1);
+            setSubIndex(parentIndex);
+            requestAnimationFrame(() => {
+              root.current
+                ?.querySelector<HTMLButtonElement>(`[data-sub-index="${parentIndex}"]`)
+                ?.focus();
+            });
             return;
           }
           onClose?.();

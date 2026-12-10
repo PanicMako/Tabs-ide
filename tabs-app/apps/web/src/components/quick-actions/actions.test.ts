@@ -128,13 +128,13 @@ describe("quick actions", () => {
         "activity",
       ]),
     );
-    expect(actionZones([], []).more).toHaveLength(9);
+    expect(actionZones([], []).more).toHaveLength(QUICK_ACTIONS.length - 7);
     expect(zones.hidden).toEqual([]);
     // The removed ids still resolve for shortcuts and commands.
     expect(findBuiltInAction("device-my-turn")).toBeDefined();
     expect(findBuiltInAction("agent-stop-all")).toBeDefined();
   });
-  it("adds the two parents' sub-options to older saved sub-actions", () => {
+  it("adds the new groups and their sub-options to older saved layouts", () => {
     const saved = [DEFAULT_SUB_ACTIONS.find((entry) => entry.parentId === "search")!];
     const merged = withBuiltInSubActions(saved);
     expect(merged.filter((e) => e.parentId === "agent-control").map((e) => e.actionId)).toEqual([
@@ -149,6 +149,11 @@ describe("quick actions", () => {
       "usage",
     ]);
     expect(merged.filter((e) => e.parentId === "source-control")).toHaveLength(3);
+    expect(merged.filter((e) => e.parentId === "issue-actions").map((e) => e.actionId)).toEqual([
+      "issue-intake",
+      "issues",
+    ]);
+    expect(merged.filter((e) => e.parentId === "find-open")).toHaveLength(5);
     expect(withBuiltInSubActions(DEFAULT_SUB_ACTIONS)).toBe(DEFAULT_SUB_ACTIONS);
   });
   it("keeps grouped actions runnable and out of saved arrangements' ring and More", () => {

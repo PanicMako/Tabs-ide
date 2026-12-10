@@ -192,14 +192,25 @@ function AutocompleteValue({ ...props }: AutocompletePrimitive.Value.Props) {
   return <AutocompletePrimitive.Value data-slot="autocomplete-value" {...props} />;
 }
 
-function AutocompleteList({ className, ...props }: AutocompletePrimitive.List.Props) {
-  return (
+function AutocompleteList({
+  className,
+  externalScroll = false,
+  ...props
+}: AutocompletePrimitive.List.Props & {
+  externalScroll?: boolean;
+}) {
+  const list = (
+    <AutocompletePrimitive.List
+      className={cn("not-empty:scroll-py-1 not-empty:p-1 in-data-has-overflow-y:pe-3", className)}
+      data-slot="autocomplete-list"
+      {...props}
+    />
+  );
+  return externalScroll ? (
+    list
+  ) : (
     <ScrollArea scrollbarGutter scrollFade>
-      <AutocompletePrimitive.List
-        className={cn("not-empty:scroll-py-1 not-empty:p-1 in-data-has-overflow-y:pe-3", className)}
-        data-slot="autocomplete-list"
-        {...props}
-      />
+      {list}
     </ScrollArea>
   );
 }

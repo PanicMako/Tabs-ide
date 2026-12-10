@@ -208,6 +208,8 @@ export function GeneralSettings() {
   const agentsSidebarMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode);
   const setAgentsSidebarMode = useWorkspaceAppearanceStore((s) => s.setAgentsSidebarMode);
   const setShowProjectTabIcons = useWorkspaceAppearanceStore((s) => s.setShowProjectTabIcons);
+  const agentCommandLocation = useWorkspaceAppearanceStore((s) => s.agentCommandLocation);
+  const setAgentCommandLocation = useWorkspaceAppearanceStore((s) => s.setAgentCommandLocation);
 
   const [confirmBeforeQuit, setConfirmBeforeQuit] = useState(true);
   const [quitKeyMode, setQuitKeyMode] = useState<"dialog" | "hold" | "double-click">("dialog");
@@ -325,6 +327,7 @@ export function GeneralSettings() {
       {/* Group 1: Appearance & Interface */}
       <SettingsSection title={t("Appearance & Interface")}>
         <SettingsRow
+          searchId="zoom"
           title="Zoom & Scale"
           description="Drag the ruler or choose a percentage. Click the value to reset."
           resetAction={
@@ -337,6 +340,7 @@ export function GeneralSettings() {
 
         {isElectron ? (
           <SettingsRow
+            searchId="desktop-icon"
             title="Desktop icon"
             description="Choose a quick appearance. Find all five custom treatments in Themes."
             resetAction={
@@ -374,6 +378,7 @@ export function GeneralSettings() {
         ) : null}
 
         <SettingsRow
+          searchId="time-format"
           title={t("Time format")}
           description={t("System default follows your browser or OS clock preference.")}
           resetAction={
@@ -406,6 +411,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="diff-colors"
           title="Diff colors"
           description="Choose colors for additions and deletions across Git, pull requests, and file comparisons."
           resetAction={
@@ -463,6 +469,7 @@ export function GeneralSettings() {
 
         <InterfaceMotionSettings />
         <SettingsRow
+          searchId="reasoning-effort-display"
           title="Reasoning effort display"
           description="Show the selected reasoning level next to the model as a name or as bars."
           resetAction={
@@ -493,11 +500,13 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="thread-details"
           title={t("Thread details")}
           description={t("Choose what appears in the thread's workspace card.")}
           control={<WorkspaceDetailsMenu inSettings />}
         />
         <SettingsRow
+          searchId="subagent-placement"
           title="Open subagents and side chats in"
           description="Hold Command or Control, or middle-click a conversation, to use the other location."
           resetAction={
@@ -536,17 +545,19 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
-          title="Project logo in titlebar tabs"
-          description="Display each project's logo or icon next to its name in the top window tabs by default. Can be overridden per project in Workspace settings."
+          searchId="project-icons"
+          title="Project icons"
+          description="Show project icons beside project names in tabs, Agents, and project lists. Set individual project preferences in Workspace settings."
           control={
             <Switch
               checked={showProjectTabIcons}
               onCheckedChange={setShowProjectTabIcons}
-              aria-label="Toggle project logo in titlebar tabs"
+              aria-label="Toggle project icons for all projects by default"
             />
           }
         />
         <SettingsRow
+          searchId="agents-sidebar"
           title="Agents sidebar"
           description="Docked sits beside the chat and collapses to a slim rail. Overlay hides it completely and slides it over the chat when you move the pointer to the left edge."
           control={
@@ -564,6 +575,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="working-shelf"
           title={t("Working shelf")}
           description={t("Group running and monitoring conversations in the Agents sidebar.")}
           resetAction={
@@ -588,6 +600,36 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="agent-command-output"
+          title={t("Agent command output")}
+          description={t("Choose where to view commands and output from agent conversations.")}
+          control={
+            <Select
+              value={agentCommandLocation}
+              onValueChange={(value) => {
+                if (value === "both" || value === "dock" || value === "agents")
+                  setAgentCommandLocation(value);
+              }}
+            >
+              <SelectTrigger className="w-full sm:w-44" aria-label={t("Agent command output")}>
+                <SelectValue>
+                  {agentCommandLocation === "dock"
+                    ? t("Dock")
+                    : agentCommandLocation === "agents"
+                      ? t("Agents side panel")
+                      : t("Both")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end">
+                <SelectItem value="both">{t("Both")}</SelectItem>
+                <SelectItem value="dock">{t("Dock")}</SelectItem>
+                <SelectItem value="agents">{t("Agents side panel")}</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          searchId="language"
           title={t("Language")}
           description={t("System default follows your browser or OS language.")}
           resetAction={
@@ -632,6 +674,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="html-preview-width"
           title={t("HTML preview width")}
           description={t("Choose how much of the conversation pane inline HTML previews can use.")}
           resetAction={
@@ -663,6 +706,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="render-math"
           title="Render math"
           description="Typeset inline formulas, display equations, and fenced math blocks in chat messages."
           control={
@@ -678,6 +722,7 @@ export function GeneralSettings() {
       {/* Group 2: Assistant & Code Generation */}
       <SettingsSection title="Assistant & Code Generation">
         <SettingsRow
+          searchId="code-ai-provider"
           title="Code tool AI provider"
           description="Choose the AI assistant used within the embedded Code editor (Tabs Agent built-in side chat vs GitHub Copilot native chat). The standalone Agents tab always runs the Tabs agent."
           resetAction={
@@ -707,6 +752,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="assistant-output"
           title="Assistant output"
           managedPolicy={streamingPolicy}
           description="Show the first response text immediately. Turn off to wait for the complete response."
@@ -739,6 +785,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="always-create-tasks"
           title="Always create tasks"
           description="Synthesize task progress for providers that do not emit native task events."
           resetAction={
@@ -767,6 +814,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="text-generation-model"
           title="Text generation model"
           description="Configure the model used for text generation (commit messages, PR content etc.)"
           resetAction={
@@ -834,6 +882,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="fallback-model"
           title="Fallback model"
           description="Use this model for new conversations when the default model reaches its usage limit."
           resetAction={
@@ -889,6 +938,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="thread-title-instructions"
           title="Thread title instructions"
           description="Guide generated titles for new threads and when you regenerate a title."
           control={
@@ -907,6 +957,7 @@ export function GeneralSettings() {
       {/* Group 3: Diff & Display */}
       <SettingsSection title="Diff & Display">
         <SettingsRow
+          searchId="diff-line-wrapping"
           title="Diff line wrapping"
           description="Set the default wrap state when the diff panel opens. The in-panel wrap toggle only affects the current diff session."
           resetAction={
@@ -935,6 +986,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="colorize-permissions"
           title="Colorize permissions"
           description="Apply distinct semantic colors to the different permission levels in the composer."
           resetAction={
@@ -964,6 +1016,7 @@ export function GeneralSettings() {
       {/* Group 4: Workspace & Confirmations */}
       <SettingsSection title={t("Thread tags")}>
         <SettingsRow
+          searchId="hide-tagged-threads"
           title={t("Hide tagged threads")}
           description={t(
             "Hide matching threads from active lists, archived threads, and thread pickers.",
@@ -977,6 +1030,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="hidden-tags"
           title={t("Hidden tags")}
           description={t("Enter one tag per line.")}
           control={
@@ -1005,6 +1059,7 @@ export function GeneralSettings() {
 
       <SettingsSection title={t("Workspace & Confirmations")}>
         <SettingsRow
+          searchId="new-threads"
           title={t("New threads")}
           managedPolicy={workspaceModePolicy}
           description={t("Pick the default workspace mode for newly created draft threads.")}
@@ -1049,6 +1104,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="agent-cli"
           title={t("Agent CLI")}
           description={t(
             "Add a Chat / CLI switch to each thread so you can run the agent's own command-line tool (Claude Code, Codex and others) in place of the chat. Toggle a thread with ⌘⇧J.",
@@ -1079,6 +1135,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="archive-confirmation"
           title={t("Archive confirmation")}
           description={t(
             "Ask before archiving a thread. Archiving can always be undone from the toast that follows.",
@@ -1109,6 +1166,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="terminal-close-confirmation"
           title={t("Terminal close confirmation")}
           description={t("Ask before closing a terminal and ending its session.")}
           resetAction={
@@ -1137,6 +1195,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="unpin-confirmation"
           title={t("Unpin confirmation")}
           description={t("Ask before unpinning a thread.")}
           resetAction={
@@ -1165,6 +1224,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="delete-confirmation"
           title={t("Delete confirmation")}
           description={t("Ask before deleting a thread and its chat history.")}
           resetAction={
@@ -1193,6 +1253,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="confirm-tab-close"
           title={t("Confirm tab close")}
           description={t("Ask before closing a project tab (cmd/ctrl+W or the tab's × button).")}
           resetAction={
@@ -1221,6 +1282,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="confirm-quit"
           title={t("Confirm before quitting")}
           description={t(
             "Ask for confirmation when quitting the app (Cmd+Q / closing the window).",
@@ -1296,6 +1358,7 @@ export function GeneralSettings() {
 
       <SettingsSection title={t("Workflows")}>
         <SettingsRow
+          searchId="durable-workflows"
           title={t("Durable workflows")}
           description={t("Manage workflow scripts and track runs that can pause and resume.")}
           control={
@@ -1310,6 +1373,7 @@ export function GeneralSettings() {
         <EnvironmentTriageButton />
         <DataRecoverySettings />
         <SettingsRow
+          searchId="reload-code-oss"
           title={t("Reload Embedded Code OSS")}
           description={t(
             "If the embedded editor visual state becomes corrupted, click reload to recreate the editor view without restarting Tabs.",
@@ -1355,6 +1419,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="reload-browser-previews"
           title={t("Reload Embedded Browser Previews")}
           description={t(
             "If browser previews or custom embeds fail to synchronize, click reload to recreate the browser preview view.",
@@ -1400,6 +1465,7 @@ export function GeneralSettings() {
         />
 
         <SettingsRow
+          searchId="workspace-tour"
           title={t("Workspace Tour")}
           description={t(
             "A short getting-started checklist that ticks itself off as you try each part of Tabs.",
@@ -1418,6 +1484,7 @@ export function GeneralSettings() {
           }
         />
         <SettingsRow
+          searchId="first-run-wizard"
           title={t("First-Run Setup Wizard")}
           description={t(
             "Revisit the welcome wizard to review Tabs' core architecture (Code, Agents, Server, Git, Browser, Testing), check AI provider configuration, and setup workspaces.",

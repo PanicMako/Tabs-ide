@@ -77,6 +77,44 @@ nav.settings-navigation[data-slot="settings-nav"] button:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.settings-nav-search {
+  min-width: 0;
+  padding: 0 4px 10px;
+}
+.settings-nav-search input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--background);
+  font-size: 12px;
+}
+.settings-nav-search input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.settings-nav-search-option {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.settings-nav-search-option small {
+  color: var(--muted-foreground);
+}
+.settings-nav-search-option:hover,
+.settings-nav-search-option[aria-selected="true"] {
+  background: var(--accent);
+}
+[data-setting-revealed] {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
 nav.settings-navigation[data-slot="settings-nav"] button > svg:first-child {
   width: 18px;
   height: 18px;
@@ -84,14 +122,14 @@ nav.settings-navigation[data-slot="settings-nav"] button > svg:first-child {
 [data-settings-design="editorial"] nav.settings-navigation[data-slot="settings-nav"] {
   padding-inline-start: 12px;
 }
-@media (max-width: 760px) and (min-width: 561px) {
+@media (max-width: 760px) and (min-width: 521px) {
   nav.settings-navigation[data-slot="settings-nav"] {
     width: 196px;
     flex-basis: 196px;
     padding-inline-end: 12px;
   }
 }
-@media (max-width: 560px) {
+@media (max-width: 520px) {
   [data-slot="settings-columns"].settings-shell-columns {
     flex-direction: column;
     gap: 0;
@@ -102,7 +140,7 @@ nav.settings-navigation[data-slot="settings-nav"] button > svg:first-child {
     flex: 0 0 auto;
     gap: 20px;
     width: 100%;
-    max-height: 254px;
+    max-height: min(254px, 32dvh);
     --settings-nav-row: 32px;
     padding: 16px 0;
     overflow: auto;
@@ -110,6 +148,9 @@ nav.settings-navigation[data-slot="settings-nav"] button > svg:first-child {
     border-block-end: 1px solid var(--border);
   }
   .settings-navigation-group {
+    flex: 0 0 176px;
+  }
+  .settings-nav-search {
     flex: 0 0 176px;
   }
   .settings-navigation-group + .settings-navigation-group {

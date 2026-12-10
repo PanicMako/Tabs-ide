@@ -1,5 +1,7 @@
 import { type ResolvedKeybindingsConfig } from "@tabs/contracts";
 import { ChevronRightIcon } from "lucide-react";
+import { useLayoutEffect, useMemo, type RefObject } from "react";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { shortcutLabelForCommand } from "../keybindings";
 import {
   type CommandPaletteActionItem,
@@ -23,6 +25,11 @@ interface CommandPaletteResultsProps {
   isActionsOnly: boolean;
   neutralHighlight?: boolean;
   keybindings: ResolvedKeybindingsConfig;
+  virtual?: {
+    listId: string;
+    scroll: RefObject<HTMLDivElement | null>;
+    onHighlight: (value: string) => void;
+  };
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
 }
 
@@ -37,6 +44,7 @@ export function CommandPaletteResults(props: CommandPaletteResultsProps) {
       </div>
     );
   }
+  if (props.virtual) return <VirtualCommandPaletteResults {...props} virtual={props.virtual} />;
 
   return (
     <CommandList>
@@ -61,6 +69,88 @@ export function CommandPaletteResults(props: CommandPaletteResultsProps) {
           </CommandCollection>
         </CommandGroup>
       ))}
+    </CommandList>
+  );
+}
+
+function VirtualCommandPaletteResults({
+  groups,
+  keybindings,
+  highlightedItemValue,
+  onExecuteItem,
+  virtual,
+}: CommandPaletteResultsProps & { virtual: NonNullable<CommandPaletteResultsProps["virtual"]> }) {
+  const rows = useMemo(() => {
+    let optionIndex = 0;
+    return groups.flatMap((group) => [
+      { key: `group:${group.value}`, kind: "heading" as const, label: group.label, size: 28 },
+      ...group.items.map((item) => ({
+        key: `${group.value}:${item.value}`,
+        kind: "option" as const,
+        item,
+        size: item.description ? 46 : 34,
+        optionIndex: item.disabled ? undefined : optionIndex++,
+      })),
+    ]);
+  }, [groups]);
+  const optionCount = rows.reduce(
+    (count, row) => count + Number(row.kind === "option" && row.optionIndex !== undefined),
+    0,
+  );
+  const activeRow = rows.findIndex(
+    (row) => row.kind === "option" && row.item.value === highlightedItemValue,
+  );
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    estimateSize: (index) => rows[index]!.size,
+    getItemKey: (index) => rows[index]!.key,
+    getScrollElement: () => virtual.scroll.current,
+    overscan: 7,
+    initialRect: { width: 0, height: 360 },
+    rangeExtractor: (range: Range) => {
+      const visible = defaultRangeExtractor(range);
+      return activeRow >= 0 && !visible.includes(activeRow)
+        ? [...visible, activeRow].sort((a, b) => a - b)
+        : visible;
+    },
+  });
+  useLayoutEffect(() => {
+    if (activeRow >= 0) virtualizer.scrollToIndex(activeRow, { align: "auto" });
+  }, [activeRow, virtualizer]);
+
+  return (
+    <CommandList id={virtual.listId} externalScroll>
+      <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+        {virtualizer.getVirtualItems().map((virtualRow) => {
+          const row = rows[virtualRow.index]!;
+          return (
+            <div
+              key={row.key}
+              className="absolute inset-x-0"
+              style={{ top: virtualRow.start, height: virtualRow.size }}
+            >
+              {row.kind === "heading" ? (
+                <div data-slot="command-group-label" role="presentation">
+                  {row.label}
+                </div>
+              ) : row.optionIndex === undefined ? (
+                <DisabledCommandPaletteResultRow item={row.item} />
+              ) : (
+                <CommandPaletteResultRow
+                  index={row.optionIndex}
+                  optionCount={optionCount}
+                  item={row.item}
+                  keybindings={keybindings}
+                  isActive={highlightedItemValue === row.item.value}
+                  neutralHighlight={false}
+                  onHighlight={virtual.onHighlight}
+                  onExecuteItem={onExecuteItem}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
     </CommandList>
   );
 }
@@ -95,6 +185,9 @@ function CommandPaletteResultRow(props: {
   isActive: boolean;
   neutralHighlight: boolean;
   keybindings: ResolvedKeybindingsConfig;
+  index?: number;
+  optionCount?: number;
+  onHighlight?: (value: string) => void;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
 }) {
   const shortcutLabel = props.item.shortcutCommand
@@ -104,6 +197,10 @@ function CommandPaletteResultRow(props: {
   return (
     <CommandItem
       value={props.item.value}
+      index={props.index}
+      aria-selected={props.index === undefined ? undefined : props.isActive}
+      aria-posinset={props.index === undefined ? undefined : props.index + 1}
+      aria-setsize={props.optionCount}
       data-result-active={props.isActive && !props.neutralHighlight ? "" : undefined}
       className={cn(
         "cursor-pointer gap-2 hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
@@ -114,6 +211,7 @@ function CommandPaletteResultRow(props: {
       onMouseDown={(event) => {
         event.preventDefault();
       }}
+      onPointerMove={props.onHighlight ? () => props.onHighlight?.(props.item.value) : undefined}
       onClick={() => {
         props.onExecuteItem(props.item);
       }}

@@ -777,6 +777,7 @@ export function AnimationsSettings() {
               Interface
             </h3>
             <SettingsRow
+              searchId="slider-animations"
               title="Slider animations"
               description="Smoothly animate the model picker's reasoning-effort slider."
               resetAction={
@@ -806,6 +807,7 @@ export function AnimationsSettings() {
             />
 
             <SettingsRow
+              searchId="animated-slider-fill"
               title="Animated slider fill"
               description="Smoothly animate the fill color of sliders when value changes."
               resetAction={

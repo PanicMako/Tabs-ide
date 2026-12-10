@@ -11,15 +11,7 @@ const updateSettings = vi.hoisted(() => vi.fn());
 
 vi.mock("../../hooks/useSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
-  useSettings: () => ({
-    ...DEFAULT_UNIFIED_SETTINGS,
-    splashLoaderStyle: "solari",
-    splashLoaderPalette: "mono",
-    splashLoaderTheme: "system",
-    closeLoaderStyle: "solari",
-    closeLoaderPalette: "mono",
-    closeLoaderTheme: "system",
-  }),
+  useSettings: () => DEFAULT_UNIFIED_SETTINGS,
   useUpdateSettings: () => ({ updateSettings }),
   useDebouncedSettingsUpdate: () => vi.fn(),
 }));
@@ -27,6 +19,19 @@ vi.mock("../../state/settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/settings")>()),
   useServerConfig: () => null,
 }));
+
+it("selects Tabs Mascot by default for startup and close", async () => {
+  const view = await render(<AnimationsSettings />);
+  try {
+    const mascot = page.getByRole("button", { name: "Tabs Mascot", exact: true });
+    for (const tab of ["Startup", "Close"]) {
+      await page.getByRole("button", { name: tab, exact: true }).click();
+      await expect.element(mascot).toHaveAttribute("aria-pressed", "true");
+    }
+  } finally {
+    await view.unmount();
+  }
+});
 
 it("Auto uses the resolved dark theme and fills both animation previews at every width", async () => {
   const original = localStorage.getItem("tabs:theme");
@@ -160,6 +165,7 @@ it("shows the typeface list only for the Solari board", async () => {
 it("lists animation typefaces as one compact index", async () => {
   const view = await render(<AnimationsSettings />);
   try {
+    await page.getByRole("button", { name: "Solari Grid", exact: true }).click();
     const list = page.getByRole("radiogroup", { name: "Animation typeface" });
     await expect.element(list).toBeVisible();
     await expect

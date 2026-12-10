@@ -82,6 +82,16 @@
 [data-settings-design="editorial"] .settings-header-row {
   column-gap: 12px;
 }
+[data-slot="settings-topbar"][data-settings-desktop-titlebar] {
+  min-height: max(52px, var(--settings-caption-height));
+  padding-left: var(--settings-caption-left);
+  padding-right: var(--settings-caption-right);
+}
+/* The project strip already reserves the caption controls in classic workspace chrome. */
+[data-slot="workspace-tabbar"] ~ .workspace-content-host [data-settings-desktop-titlebar] {
+  min-height: 44px;
+  padding-inline: 20px;
+}
 [data-settings-design="editorial"]
   :is([data-slot="settings-classic-back"], [data-slot="settings-classic-label"]) {
   display: none;

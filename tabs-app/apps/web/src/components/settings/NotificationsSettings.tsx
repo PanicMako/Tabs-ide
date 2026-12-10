@@ -195,6 +195,7 @@ function OsNotificationsSection() {
   return (
     <>
       <SettingsRow
+        searchId="system-notifications"
         title="System notifications"
         description="Show OS-level desktop notifications when Tabs or agents require attention, even when Tabs is running in the background."
         control={
@@ -389,6 +390,7 @@ export function NotificationsSettings() {
       <SettingsSection title="Notification Settings">
         <OsNotificationsSection />
         <SettingsRow
+          searchId="auto-dismiss"
           title="Auto-dismiss"
           description="Success and info notifications automatically dismiss after 7 seconds. Errors and warnings stay until manually dismissed."
           control={
