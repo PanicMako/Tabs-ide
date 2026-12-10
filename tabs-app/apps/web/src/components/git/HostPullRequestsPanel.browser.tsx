@@ -404,8 +404,15 @@ it("pins a GitHub review to its loaded diff and blocks drafts after the head cha
     url: `https://${githubHost}/${repository}/pull/17`,
     headSha,
   });
-  const patch =
-    "diff --git a/component.ts b/component.ts\n--- a/component.ts\n+++ b/component.ts\n@@ -1 +1 @@\n-previous\n+next\n";
+  const added = Array.from({ length: 2_000 }, (_, index) => `+new line ${index + 1}`);
+  const patch = [
+    "diff --git a/component.ts b/component.ts",
+    "--- a/component.ts",
+    "+++ b/component.ts",
+    "@@ -1 +1,2000 @@",
+    "-previous",
+    ...added,
+  ].join("\n");
   const diff = vi.fn(async () => ({ patch, truncated: false, nextCursor: null }));
   const submitReview = vi.fn(async () => undefined);
   const api = {
@@ -443,7 +450,16 @@ it("pins a GitHub review to its loaded diff and blocks drafts after the head cha
   try {
     await page.getByRole("tab", { name: /Files/ }).click();
     await page.getByRole("button", { name: "Load changes" }).click();
+    await expect.element(page.getByText("component.ts", { exact: true })).toBeVisible();
+    const patchRegion = page.getByRole("region", { name: "Diff for component.ts" });
+    expect(patchRegion.query()).toBeNull();
     await page.getByText("component.ts", { exact: true }).click();
+    await expect.element(patchRegion.getByText("+new line 1", { exact: true })).toBeVisible();
+    expect(patchRegion.getByText("+new line 2000", { exact: true }).query()).toBeNull();
+    const viewport = patchRegion.element();
+    viewport.scrollTop = viewport.scrollHeight;
+    await expect.element(patchRegion.getByText("+new line 2000", { exact: true })).toBeVisible();
+    expect(patchRegion.getByText("+new line 1", { exact: true }).query()).toBeNull();
     expect(diff).toHaveBeenLastCalledWith({
       projectId,
       repository,

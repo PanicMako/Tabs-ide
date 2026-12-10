@@ -32,8 +32,9 @@ import {
 } from "./PullRequestFilterSearch";
 import { patchLineNumbers, splitPatchByFile, type PatchFile } from "./hostPatch";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ExternalLinkIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import { SimpleSelect } from "../ui/simple-select";
@@ -1168,42 +1169,14 @@ function HostPullRequestFiles({
         </p>
       ) : null}
       {shownFiles.map((file) => (
-        <Details key={file.path} className="rounded-md border border-border/70">
-          <Summary className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
-            <span className="truncate font-mono">{file.path}</span>
-            <span className="shrink-0 text-muted-foreground">
-              +{file.additions} −{file.deletions}
-            </span>
-          </Summary>
-          <pre className="max-h-96 overflow-auto border-t border-border/70 p-2 font-mono text-[11px] leading-snug">
-            {file.text.split("\n").map((line, index) => (
-              <div
-                key={index}
-                className={
-                  line.startsWith("+") && !line.startsWith("+++")
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : line.startsWith("-") && !line.startsWith("---")
-                      ? "text-red-600 dark:text-red-400"
-                      : line.startsWith("@@")
-                        ? "text-muted-foreground"
-                        : undefined
-                }
-              >
-                {line || " "}
-              </div>
-            ))}
-          </pre>
-          {canInline ? (
-            <InlineCommentForm
-              path={file.path}
-              shown={patchLineNumbers(file.text)}
-              onDraft={onDraft}
-              drafts={drafts.filter((draft) => draft.path === file.path)}
-              allDrafts={drafts}
-              onRemoveDraft={onRemoveDraft}
-            />
-          ) : null}
-        </Details>
+        <HostPullRequestFile
+          key={file.path}
+          file={file}
+          canInline={canInline}
+          drafts={drafts}
+          onDraft={onDraft}
+          onRemoveDraft={onRemoveDraft}
+        />
       ))}
       {failure ? <p className="text-destructive-foreground">{failure}</p> : null}
       {cursor !== null ? (
@@ -1211,6 +1184,111 @@ function HostPullRequestFiles({
           {loading ? "Loading…" : "Load more files"}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+function HostPullRequestFile({
+  file,
+  canInline,
+  drafts,
+  onDraft,
+  onRemoveDraft,
+}: {
+  file: PatchFile;
+  canInline: boolean;
+  drafts: ReadonlyArray<PullRequestReviewCommentDraft>;
+  onDraft: (draft: PullRequestReviewCommentDraft) => void;
+  onRemoveDraft: (index: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [visited, setVisited] = useState(false);
+  const shown = useMemo(
+    () => (visited && canInline ? patchLineNumbers(file.text) : null),
+    [canInline, file.text, visited],
+  );
+
+  return (
+    <Details
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setVisited(true);
+      }}
+      className="rounded-md border border-border/70"
+    >
+      <Summary className="flex cursor-pointer items-center justify-between gap-3 px-2 py-1.5">
+        <span className="truncate font-mono">{file.path}</span>
+        <span className="shrink-0 text-muted-foreground">
+          +{file.additions} −{file.deletions}
+        </span>
+      </Summary>
+      {open && <HostPatchLines file={file} />}
+      {shown && (
+        <InlineCommentForm
+          path={file.path}
+          shown={shown}
+          onDraft={onDraft}
+          drafts={drafts.filter((draft) => draft.path === file.path)}
+          allDrafts={drafts}
+          onRemoveDraft={onRemoveDraft}
+        />
+      )}
+    </Details>
+  );
+}
+
+const PATCH_ROW_HEIGHT = 16;
+const MAX_RENDERED_PATCH_LINES = 200;
+
+function HostPatchLines({ file }: { file: PatchFile }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => file.text.split("\n"), [file.text]);
+  const virtual = lines.length > MAX_RENDERED_PATCH_LINES;
+  const virtualizer = useVirtualizer({
+    enabled: virtual,
+    count: lines.length,
+    getScrollElement: () => viewport.current,
+    estimateSize: () => PATCH_ROW_HEIGHT,
+    overscan: 10,
+  });
+  const row = (index: number) => {
+    const line = lines[index]!;
+    const tone =
+      line.startsWith("+") && !line.startsWith("+++")
+        ? "text-emerald-600 dark:text-emerald-400"
+        : line.startsWith("-") && !line.startsWith("---")
+          ? "text-red-600 dark:text-red-400"
+          : line.startsWith("@@")
+            ? "text-muted-foreground"
+            : undefined;
+    return <span className={tone}>{line || " "}</span>;
+  };
+  return (
+    <div
+      ref={viewport}
+      role="region"
+      aria-label={`Diff for ${file.path}`}
+      tabIndex={0}
+      className="max-h-96 overflow-auto border-t border-border/70 font-mono text-[11px] leading-4 focus-visible:outline-1 focus-visible:outline-ring"
+    >
+      <pre className="min-w-max p-2">
+        {virtual ? (
+          <span className="relative block" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map(({ index, key, start }) => (
+              <span key={key} style={{ position: "absolute", top: start }}>
+                {row(index)}
+              </span>
+            ))}
+          </span>
+        ) : (
+          lines.map((_, index) => (
+            <span key={index} className="block">
+              {row(index)}
+            </span>
+          ))
+        )}
+      </pre>
     </div>
   );
 }

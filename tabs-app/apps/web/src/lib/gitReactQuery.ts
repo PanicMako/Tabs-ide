@@ -1,5 +1,5 @@
 import { type GitStackedAction } from "@tabs/contracts";
-import type { NativeApi } from "@tabs/contracts";
+import type { GitDiffInput, NativeApi } from "@tabs/contracts";
 import { mutationOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { environmentApi } from "../connection/environmentApiRegistry";
 import { readPullRequestSnapshot, writePullRequestSnapshot } from "./pullRequestSnapshot";
@@ -201,7 +201,12 @@ export function gitBranchReviewQueries(input: {
       queryFn: async () => {
         if (!cwd) throw new Error("Branch changes are unavailable.");
         const api = await environmentApi(environmentId);
-        const result = await api.review.getDiffPreview({ cwd, ...(baseRef ? { baseRef } : {}) });
+        const result = await api.review.getDiffPreview({
+          cwd,
+          filesOnly: true,
+          sourceKind: "branch-range",
+          ...(baseRef ? { baseRef } : {}),
+        });
         return result.sources.find((source) => source.kind === "branch-range") ?? null;
       },
       enabled: cwd !== null,
@@ -226,22 +231,28 @@ export function gitDiffQueryOptions(input: {
   cwd: string | null;
   path?: string | null;
   commit?: string | null;
+  filesOnly?: boolean;
+  file?: GitDiffInput["file"];
   environmentId?: string | undefined;
 }) {
   const isWorkingTreeDiff = !input.commit;
-  const hasTarget = Boolean(input.path) || Boolean(input.commit);
+  const hasTarget = Boolean(input.path) || Boolean(input.commit) || Boolean(input.file);
+  const key = scopedGitKey(input.environmentId, gitQueryKeys.diff(input));
   return queryOptions({
-    queryKey: scopedGitKey(input.environmentId, gitQueryKeys.diff(input)),
+    queryKey:
+      input.filesOnly || input.file ? [...key, input.filesOnly ?? false, input.file ?? null] : key,
     queryFn: async () => {
       const api = await environmentApi(input.environmentId);
       if (!input.cwd) throw new Error("Git diff is unavailable.");
-      if (!input.path && !input.commit) {
+      if (!hasTarget) {
         throw new Error("Git diff needs a file path or commit.");
       }
       return api.git.diff({
         cwd: input.cwd,
         ...(input.path ? { path: input.path } : {}),
         ...(input.commit ? { commit: input.commit } : {}),
+        ...(input.filesOnly ? { filesOnly: true } : {}),
+        ...(input.file ? { file: input.file } : {}),
       });
     },
     enabled: input.cwd !== null && hasTarget,

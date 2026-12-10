@@ -567,7 +567,13 @@ export function GitToolV2({
         role="tabpanel"
         aria-labelledby={`${panelIdPrefix}-tab-${panel}`}
         tabIndex={0}
-        className={panel === "prs" ? undefined : "git-page"}
+        className={
+          panel === "review"
+            ? "git-page @container/review flex h-full min-h-0 flex-col [&>[data-slot=settings-page-header]]:shrink-0"
+            : panel === "prs"
+              ? undefined
+              : "git-page"
+        }
       >
         {panel !== "prs" && (
           <SettingsSectionHeader
@@ -804,7 +810,11 @@ export function GitToolV2({
               onOpenSignIn={() => setModal("deviceAuth")}
             />
             <div className="git-content-scroll flex-1 overflow-y-auto px-6 py-5 custom-scrollbar">
-              <div className="git-content-width w-full max-w-[1400px] mx-auto">{renderPanel()}</div>
+              <div
+                className={`git-content-width mx-auto w-full max-w-[1400px] ${panel === "review" ? "h-full" : ""}`}
+              >
+                {renderPanel()}
+              </div>
             </div>
           </div>
         </div>

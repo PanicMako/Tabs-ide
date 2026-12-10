@@ -1533,6 +1533,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         if (Result.isFailure(result)) {
           assert.equal(result.failure.operation, "GitVcsDriver.getReviewDiffPreview.patch");
         }
+        const metadata = yield* driver.getReviewDiffPreview({ cwd, filesOnly: true });
+        const workingTree = metadata.sources.find((source) => source.kind === "working-tree");
+        assert.deepStrictEqual(workingTree?.files, [
+          { path: "README.md", previousPath: null, additions: 1, deletions: 1 },
+        ]);
+        assert.equal(workingTree?.diff, "");
       }),
     );
 

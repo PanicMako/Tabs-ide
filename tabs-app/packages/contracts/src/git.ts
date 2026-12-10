@@ -855,6 +855,13 @@ export const GitDiffInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   path: Schema.optional(TrimmedNonEmptyStringSchema),
   commit: Schema.optional(TrimmedNonEmptyStringSchema),
+  filesOnly: Schema.optionalKey(Schema.Boolean),
+  file: Schema.optionalKey(
+    Schema.Struct({
+      path: Schema.NonEmptyString,
+      previousPath: Schema.NullOr(Schema.NonEmptyString),
+    }),
+  ),
 });
 export const GitGenerateDiffSummaryTarget = Schema.Union([
   Schema.Struct({
@@ -1276,6 +1283,13 @@ export const GitDiffStats = Schema.Struct({
   insertions: NonNegativeInt,
   deletions: NonNegativeInt,
 });
+export const GitDiffFileStat = Schema.Struct({
+  path: Schema.String,
+  previousPath: Schema.NullOr(Schema.String),
+  additions: Schema.Number,
+  deletions: Schema.Number,
+});
+export type GitDiffFileStat = typeof GitDiffFileStat.Type;
 export const GitDiffResult = Schema.Struct({
   target: GitDiffTarget,
   path: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
@@ -1283,6 +1297,7 @@ export const GitDiffResult = Schema.Struct({
   title: TrimmedNonEmptyStringSchema,
   patch: Schema.String,
   stats: GitDiffStats,
+  files: Schema.optionalKey(Schema.Array(GitDiffFileStat)),
 });
 export const GitConflictSnapshotResult = Schema.Struct({
   path: TrimmedNonEmptyStringSchema,

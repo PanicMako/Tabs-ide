@@ -41,6 +41,7 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import type { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { runProcess } from "../../processRunner.ts";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
+import { literalDiffPathArguments, parseDiffNumstat } from "../diffNumstat.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 20_000_000;
@@ -1539,7 +1540,48 @@ export const makeGitCore = (options?: {
 
     const diff: GitCoreShape["diff"] = (input) =>
       Effect.gen(function* () {
-        const normalizedPath = input.path?.trim() || null;
+        const normalizedPath = input.file?.path ?? (input.path?.trim() || null);
+        const pathArgs = input.file
+          ? literalDiffPathArguments(input.file)
+          : normalizedPath
+            ? [normalizedPath]
+            : [];
+
+        if (input.filesOnly) {
+          const files = parseDiffNumstat(
+            yield* runGitStdout(
+              "GitCore.diff.files",
+              input.cwd,
+              input.commit
+                ? [
+                    "show",
+                    "--numstat",
+                    "-z",
+                    "--find-renames",
+                    "--diff-merges=first-parent",
+                    "--format=",
+                    "--end-of-options",
+                    input.commit,
+                    "--",
+                    ...pathArgs,
+                  ]
+                : ["diff", "--numstat", "-z", "--find-renames", "HEAD", "--", ...pathArgs],
+            ),
+          );
+          return {
+            target: input.commit ? ("commit" as const) : ("working_tree" as const),
+            path: normalizedPath,
+            commit: input.commit ?? null,
+            title: input.commit ? "Commit changes" : "Working tree",
+            patch: "",
+            files,
+            stats: {
+              filesChanged: files.length,
+              insertions: files.reduce((sum, file) => sum + file.additions, 0),
+              deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+            },
+          };
+        }
 
         if (input.commit) {
           const [patch, statsStdout, titleStdout] = yield* Effect.all(
@@ -1549,22 +1591,30 @@ export const makeGitCore = (options?: {
                 "--patch",
                 "--diff-merges=first-parent",
                 "--minimal",
+                ...(input.file
+                  ? ["--find-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]
+                  : []),
                 "--format=medium",
+                "--end-of-options",
                 input.commit,
-                ...(normalizedPath ? ["--", normalizedPath] : []),
+                "--",
+                ...pathArgs,
               ]),
               runGitStdout("GitCore.diff.commitStats", input.cwd, [
                 "show",
                 "--numstat",
                 "--diff-merges=first-parent",
                 "--format=",
+                "--end-of-options",
                 input.commit,
-                ...(normalizedPath ? ["--", normalizedPath] : []),
+                "--",
+                ...pathArgs,
               ]),
               runGitStdout("GitCore.diff.commitTitle", input.cwd, [
                 "show",
                 "-s",
                 `--format=%h${GIT_LOG_FIELD_SEPARATOR}%s`,
+                "--end-of-options",
                 input.commit,
               ]),
             ],
@@ -1592,13 +1642,15 @@ export const makeGitCore = (options?: {
           );
         }
 
-        const untrackedStdout = yield* runGitStdout("GitCore.diff.untracked", input.cwd, [
-          "ls-files",
-          "--others",
-          "--exclude-standard",
-          "--",
-          normalizedPath,
-        ]).pipe(Effect.catch(() => Effect.succeed("")));
+        const untrackedStdout = input.file
+          ? ""
+          : yield* runGitStdout("GitCore.diff.untracked", input.cwd, [
+              "ls-files",
+              "--others",
+              "--exclude-standard",
+              "--",
+              normalizedPath,
+            ]).pipe(Effect.catch(() => Effect.succeed("")));
         const isUntracked = untrackedStdout
           .split(/\r?\n/g)
           .map((line) => line.trim())
@@ -1630,16 +1682,17 @@ export const makeGitCore = (options?: {
                   "--patch",
                   "--minimal",
                   "--no-ext-diff",
+                  ...(input.file ? ["--find-renames", "--src-prefix=a/", "--dst-prefix=b/"] : []),
                   "HEAD",
                   "--",
-                  normalizedPath,
+                  ...pathArgs,
                 ]),
                 runGitStdout("GitCore.diff.workingTreeStats", input.cwd, [
                   "diff",
                   "--numstat",
                   "HEAD",
                   "--",
-                  normalizedPath,
+                  ...pathArgs,
                 ]),
               ],
               { concurrency: "unbounded" },

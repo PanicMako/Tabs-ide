@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../i18n/I18nProvider";
 import { isElectron } from "../../env";
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
 import {
   openLinkedPullRequestInCompanion,
   registerPullRequestLinkHost,
@@ -15,6 +16,7 @@ import { LinkedPullRequestPanel } from "./LinkedPullRequestPanel";
 
 export function PullRequestLinkHost() {
   const t = useT();
+  const { style: titlebarStyle } = useWindowControlsInset(0);
   const [target, setTarget] = useState<PullRequestLinkTarget | null>(null);
   useEffect(() => {
     if (!isElectron) return;
@@ -37,7 +39,10 @@ export function PullRequestLinkHost() {
         if (!open) setTarget(null);
       }}
     >
-      <SheetPopup className="w-[min(88vw,820px)] max-w-[820px]">
+      <SheetPopup
+        className="w-[min(88vw,820px)] max-w-[820px]"
+        style={{ marginTop: titlebarStyle.minHeight }}
+      >
         <SheetTitle className="sr-only">{t("Pull request details")}</SheetTitle>
         <div className="min-h-0 flex-1 overflow-auto pt-8">
           {target && <LinkedPullRequestPanel target={target} />}

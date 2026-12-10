@@ -1,17 +1,22 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { GitCommandError } from "./git.ts";
+import { GitCommandError, GitDiffFileStat } from "./git.ts";
 import { VcsError } from "./vcs.ts";
+
+export const ReviewDiffPreviewSourceKind = Schema.Literals(["working-tree", "branch-range"]);
+export type ReviewDiffPreviewSourceKind = typeof ReviewDiffPreviewSourceKind.Type;
 
 export const ReviewDiffPreviewInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   baseRef: Schema.optional(TrimmedNonEmptyString),
   ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
+  filesOnly: Schema.optionalKey(Schema.Boolean),
+  sourceKind: Schema.optionalKey(ReviewDiffPreviewSourceKind),
   file: Schema.optionalKey(
     Schema.Struct({
       path: Schema.NonEmptyString,
       previousPath: Schema.NullOr(Schema.NonEmptyString),
-      sourceKind: Schema.Literals(["working-tree", "branch-range"]),
+      sourceKind: ReviewDiffPreviewSourceKind,
     }),
   ),
 });
@@ -35,15 +40,7 @@ export const ReviewBranchCommitsResult = Schema.Struct({
 });
 export type ReviewBranchCommitsResult = typeof ReviewBranchCommitsResult.Type;
 
-export const ReviewDiffPreviewSourceKind = Schema.Literals(["working-tree", "branch-range"]);
-export type ReviewDiffPreviewSourceKind = typeof ReviewDiffPreviewSourceKind.Type;
-
-export const ReviewDiffFileStat = Schema.Struct({
-  path: Schema.String,
-  previousPath: Schema.NullOr(Schema.String),
-  additions: Schema.Number,
-  deletions: Schema.Number,
-});
+export const ReviewDiffFileStat = GitDiffFileStat;
 export type ReviewDiffFileStat = typeof ReviewDiffFileStat.Type;
 
 export const ReviewDiffPreviewSource = Schema.Struct({

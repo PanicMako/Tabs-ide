@@ -1241,6 +1241,31 @@ it.layer(TestLayer)("git integration", (it) => {
   });
 
   describe("GitCore", () => {
+    it.effect("lists working-tree and commit changes separately from a literal file patch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const core = yield* GitCore;
+        yield* initRepoWithCommit(cwd);
+        const renamed = "docs [new].md";
+        yield* git(cwd, ["mv", "README.md", renamed]);
+        yield* writeTextFile(path.join(cwd, "docs n.md"), "untracked content\n");
+        const files = yield* core.diff({ cwd, path: ".", filesOnly: true });
+        expect(files.patch).toBe("");
+        expect(files.files).toEqual([
+          { path: renamed, previousPath: "README.md", additions: 0, deletions: 0 },
+        ]);
+        const file = { path: renamed, previousPath: "README.md" };
+        const current = yield* core.diff({ cwd, file });
+        expect(current.patch).toContain(`rename to ${renamed}`);
+        expect(current.patch).not.toContain("docs n.md");
+        yield* git(cwd, ["commit", "-m", "Rename guide"]);
+        const commit = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const revision = yield* core.diff({ cwd, commit, filesOnly: true });
+        expect(revision.files).toEqual(files.files);
+        expect(revision.patch).toBe("");
+        expect((yield* core.diff({ cwd, commit, file })).patch).toContain(`rename to ${renamed}`);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+    );
     it.effect("compares a merge commit with its first parent", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
