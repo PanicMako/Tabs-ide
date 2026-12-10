@@ -33,11 +33,13 @@ import { ChatInputNotificationActionKind, ChatInputNotificationSeverity, IChatIn
 import { ChatInputPart } from '../../../../browser/widget/input/chatInputPart.js';
 import { ChatInputNotificationWidget, IChatInputNotificationDelegate, IChatInputNotificationModelSelection } from '../../../../browser/widget/input/chatInputNotificationWidget.js';
 import { isByokModel } from '../../../../common/chatSelectedModel.js';
+import { COPILOT_SETUP_NOTIFICATION_ID } from '../../../../common/constants.js';
 import { ILanguageModelChatMetadata, ILanguageModelChatMetadataAndIdentifier, ILanguageModelConfigurationSchema } from '../../../../common/languageModels.js';
 import { localChatSessionType, SessionType } from '../../../../common/chatSessionsService.js';
 import { getChatSessionType } from '../../../../common/model/chatUri.js';
 import { getCopilotHarnessIntroductionContent } from '../../../../browser/agentSessions/copilotHarnessIntroduction.js';
 import { AgentHostChatInputState } from '../../../../browser/agentSessions/agentHost/agentHostChatInputState.js';
+import '../../../../../tabs/browser/media/embeddedWorkbench.css';
 
 class TestCommandService implements ICommandService {
 	declare readonly _serviceBrand: undefined;
@@ -661,6 +663,62 @@ suite('ChatInputNotificationWidget', () => {
 			return { width: style.borderBottomWidth, closed: style.borderBottomWidth === style.borderTopWidth && style.borderBottomColor === style.borderTopColor };
 		});
 		assert.deepStrictEqual(borders, [{ width: '1px', closed: true }, { width: '1px', closed: true }, { width: '0px', closed: false }]);
+	});
+
+	test('gives embedded Copilot setup a separate frame and keeps its actions inside a narrow pane', () => {
+		const root = document.documentElement;
+		const wasEmbedded = root.classList.contains('tabs-embedded-workbench');
+		root.classList.add('tabs-embedded-workbench');
+		store.add(toDisposable(() => root.classList.toggle('tabs-embedded-workbench', wasEmbedded)));
+
+		const fixture = document.body.appendChild(dom.$('.monaco-workbench'));
+		store.add(toDisposable(() => fixture.remove()));
+		fixture.style.setProperty('--vscode-strokeThickness', '1px');
+		fixture.style.setProperty('--vscode-spacing-size80', '8px');
+		fixture.style.setProperty('--vscode-spacing-size120', '12px');
+		fixture.style.setProperty('--vscode-widget-border', 'rgb(70, 70, 70)');
+		fixture.style.setProperty('--vscode-focusBorder', 'rgb(20, 80, 255)');
+		const sidebar = dom.append(fixture, dom.$('.part.auxiliarybar'));
+		const session = dom.append(sidebar, dom.$('.interactive-session'));
+		const stack = dom.append(session, dom.$('.chat-input-stack.chat-input-stack-input-focused'));
+		const slot = dom.append(stack, dom.$('.chat-input-notification-container.chat-input-stack-slot'));
+		const composer = dom.append(stack, dom.$('.interactive-input-and-side-toolbar'));
+		const { notificationService, widget } = createWidget();
+		notificationService.set({
+			id: COPILOT_SETUP_NOTIFICATION_ID,
+			severity: ChatInputNotificationSeverity.Info,
+			message: 'Choose how you want to use Copilot.',
+			description: 'Sign in to use GitHub Copilot models, or add a model with your own API key.',
+			actions: [
+				{ kind: ChatInputNotificationActionKind.Command, label: 'Add Models', commandId: 'manage' },
+				{ kind: ChatInputNotificationActionKind.Command, label: 'Sign In', commandId: 'setup' },
+			],
+			dismissible: false,
+			autoDismissOnMessage: false,
+		});
+		widget.attachTo(slot);
+
+		assert.ok(slot.classList.contains('chat-input-stack-standalone'));
+		assert.ok(!composer.classList.contains('chat-input-stack-continues'));
+		const style = dom.getWindow(widget.domNode).getComputedStyle(widget.domNode);
+		assert.strictEqual(style.borderBottomWidth, '1px');
+		assert.strictEqual(style.borderTopColor, 'rgb(70, 70, 70)');
+		assert.strictEqual(style.marginBottom, '8px');
+		for (const width of [400, 190]) {
+			sidebar.style.width = `${width}px`;
+			const card = widget.domNode.getBoundingClientRect();
+			const buttons = Array.from(widget.domNode.querySelectorAll('.chat-input-notification-action-button'));
+			assert.strictEqual(buttons.length, 2);
+			for (const button of buttons) {
+				const bounds = button.getBoundingClientRect();
+				assert.ok(bounds.width > 0 && bounds.right <= card.right && bounds.bottom <= card.bottom);
+			}
+		}
+
+		showNotification(notificationService, { id: 'other', message: 'Another notification.', actions: [] });
+		assert.ok(slot.classList.contains('chat-input-stack-docked'));
+		assert.ok(composer.classList.contains('chat-input-stack-continues'));
+		assert.ok(!widget.domNode.classList.contains('tabs-copilot-setup'));
 	});
 
 	test('shows a non-dismissible required-model warning and clears it when a model becomes available', () => {

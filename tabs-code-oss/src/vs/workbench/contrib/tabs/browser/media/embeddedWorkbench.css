@@ -337,6 +337,53 @@ html.tabs-embedded-workbench .part.auxiliarybar .chat-welcome-view > .chat-welco
 	line-height: 1.5;
 }
 
+/* Copilot setup is its own surface above the composer. */
+html.tabs-embedded-workbench .monaco-workbench .chat-input-notification-widget.tabs-copilot-setup {
+	--chat-input-notice-severity: var(--vscode-descriptionForeground);
+	gap: var(--vscode-spacing-size40);
+	margin-bottom: var(--vscode-spacing-size80);
+	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
+	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 16%, transparent)));
+	border-radius: 12px;
+	background-color: var(--vscode-sideBar-background, var(--vscode-input-background));
+}
+
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-body {
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+}
+
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-description {
+	flex: 1 1 18ch;
+}
+
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-actions {
+	gap: var(--vscode-spacing-size40);
+}
+
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-action-button {
+	max-width: 100%;
+	border-radius: var(--vscode-cornerRadius-small);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+html.tabs-embedded-workbench .monaco-workbench:not(.hc-black, .hc-light) .tabs-copilot-setup .chat-input-notification-action-button:not(.secondary, .disabled) {
+	background-color: color-mix(in srgb, var(--vscode-foreground) 12%, transparent) !important;
+	border-color: transparent !important;
+	color: var(--vscode-foreground) !important;
+}
+
+html.tabs-embedded-workbench .monaco-workbench:not(.hc-black, .hc-light) .tabs-copilot-setup .chat-input-notification-action-button:not(.secondary, .disabled):is(:hover, :focus-visible) {
+	background-color: color-mix(in srgb, var(--vscode-foreground) 18%, transparent) !important;
+}
+
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup:focus-visible,
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-action-button:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder) !important;
+	outline-offset: calc(-1 * var(--vscode-strokeThickness));
+}
+
 /* ============================================================================
  * Search View: Compact, Highly Organized, Crisp IDE Geometry
  * ============================================================================ */

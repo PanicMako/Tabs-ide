@@ -25,6 +25,7 @@ import { IMarkdownRendererService } from '../../../../../../platform/markdown/br
 import { ITelemetryService } from '../../../../../../platform/telemetry/common/telemetry.js';
 import { defaultButtonStyles, defaultProgressBarStyles } from '../../../../../../platform/theme/browser/defaultStyles.js';
 import { IChatInputNoticeFocusTarget } from './chatInputNoticeHost.js';
+import { COPILOT_SETUP_NOTIFICATION_ID } from '../../../common/constants.js';
 import { ILanguageModelChatMetadataAndIdentifier } from '../../../common/languageModels.js';
 import { filterConfigurationToSchema } from './chatModelConfigurationLogic.js';
 import { ChatInputNoticeVariant, ChatInputNoticeWidget } from './chatInputNoticeWidget.js';
@@ -233,9 +234,9 @@ export class ChatInputNotificationWidget extends Disposable implements IChatInpu
 
 		this._currentNotification = body ? notification : undefined;
 		this._setVisible(!!notification && !!body);
+		this._updateStackSlot();
 		this._announce(notification, body);
 		if (!notification || !body) {
-			setChatInputStackSlot(this._slot, ChatInputStackSlot.Empty);
 			this._lastShownTelemetryData = undefined;
 			if (hadFocus) {
 				this._delegate?.focusInput?.();
@@ -243,7 +244,6 @@ export class ChatInputNotificationWidget extends Disposable implements IChatInpu
 			return;
 		}
 
-		setChatInputStackSlot(this._slot, ChatInputStackSlot.Docked);
 		this._renderNotification(notification, body);
 		this._handleShown(notification);
 		if (hadFocus) {
@@ -387,7 +387,15 @@ export class ChatInputNotificationWidget extends Disposable implements IChatInpu
 	attachTo(slot: HTMLElement): void {
 		this._slot = slot;
 		slot.appendChild(this.domNode);
-		setChatInputStackSlot(slot, this._visible ? ChatInputStackSlot.Docked : ChatInputStackSlot.Empty);
+		this._updateStackSlot();
+	}
+
+	private _updateStackSlot(): void {
+		const copilotSetup = this._currentNotification?.id === COPILOT_SETUP_NOTIFICATION_ID
+			&& this.domNode.ownerDocument.documentElement.classList.contains('tabs-embedded-workbench')
+			&& !!this._slot?.closest('.part.auxiliarybar');
+		this.domNode.classList.toggle('tabs-copilot-setup', copilotSetup);
+		setChatInputStackSlot(this._slot, !this._visible ? ChatInputStackSlot.Empty : copilotSetup ? ChatInputStackSlot.Standalone : ChatInputStackSlot.Docked);
 	}
 
 	focus(): void {

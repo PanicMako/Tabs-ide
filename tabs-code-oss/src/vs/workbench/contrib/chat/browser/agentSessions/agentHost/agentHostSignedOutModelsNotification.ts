@@ -21,13 +21,12 @@ import { CHAT_SETUP_ACTION_ID } from '../../actions/chatActions.js';
 import { ChatSetupDialogVisibleContext } from '../../chatSetup/chatSetup.js';
 import { ChatInputNotificationActionKind, ChatInputNotificationSeverity, IChatInputNotification, IChatInputNotificationCommandAction, IChatInputNotificationService } from '../../widget/input/chatInputNotificationService.js';
 import { SessionType } from '../../../common/chatSessionsService.js';
-import { MANAGE_CHAT_COMMAND_ID } from '../../../common/constants.js';
+import { COPILOT_SETUP_NOTIFICATION_ID, MANAGE_CHAT_COMMAND_ID } from '../../../common/constants.js';
 import { COPILOT_VENDOR_ID, ILanguageModelsService } from '../../../common/languageModels.js';
 import { ILanguageModelsConfigurationService } from '../../../common/languageModelsConfiguration.js';
 import { getAgentHostSignInOptions, resolveProtectedResourceAuthenticationState } from './agentHostAuth.js';
 import { IAgentHostProtectedResourcesService } from './agentHostProtectedResourcesService.js';
 
-const SIGNED_OUT_MODELS_NOTIFICATION_ID = 'agentHost.signedOutModels.copilot';
 const COPILOT_AGENT_HOST_PROVIDER_ID = 'copilotcli';
 type CopilotAuthenticationState = Awaited<ReturnType<typeof resolveProtectedResourceAuthenticationState>>;
 const NOTIFICATION_CONTEXT_KEYS = new Set([
@@ -272,7 +271,7 @@ export class AgentHostSignedOutModelsNotificationContribution extends Disposable
 		}
 		this._notificationKey = key;
 		if (key === undefined) {
-			this._chatInputNotificationService.deleteNotification(SIGNED_OUT_MODELS_NOTIFICATION_ID);
+			this._chatInputNotificationService.deleteNotification(COPILOT_SETUP_NOTIFICATION_ID);
 			return;
 		}
 		this._chatInputNotificationService.setNotification(this._createNotification(missingPermissions));
@@ -288,7 +287,7 @@ export class AgentHostSignedOutModelsNotificationContribution extends Disposable
 			keepOpen: true,
 		};
 		return {
-			id: SIGNED_OUT_MODELS_NOTIFICATION_ID,
+			id: COPILOT_SETUP_NOTIFICATION_ID,
 			severity: ChatInputNotificationSeverity.Info,
 			message: missingPermissions
 				? localize('agentHost.missingPermissions.message', "GitHub Copilot needs additional permissions.")
