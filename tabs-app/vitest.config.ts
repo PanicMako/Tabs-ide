@@ -35,6 +35,7 @@ export const baseConfig = defineConfig({
     exclude: [
       ...configDefaults.exclude,
       "testing-demo/**",
+      "scratch/**",
       // Historical source snapshots retain their original, non-runnable imports.
       "docs/t3-parity/independent-audit/**",
       "**/src.backup/**",
