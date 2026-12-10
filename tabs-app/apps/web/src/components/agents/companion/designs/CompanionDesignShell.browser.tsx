@@ -107,7 +107,9 @@ it("keeps a restored tab and panel actions reachable at the sidebar's minimum wi
     <Harness onClosePanel={onClosePanel} initialInstances={initialInstances} width={416} />,
   );
   try {
-    const closeTab = page.getByRole("button", { name: `Close ${initialInstances[2]!.title}` });
+    const closeTab = page.getByRole("button", {
+      name: "Close Restored browser page with a long page title",
+    });
     const closePanel = page.getByRole("button", { name: "Close side panel" });
     const newTab = page.getByRole("button", { name: "New browser tab" });
     const launcher = page.getByRole("button", { name: "All surfaces" });

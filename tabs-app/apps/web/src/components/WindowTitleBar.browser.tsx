@@ -779,14 +779,18 @@ it.each(
           .toBe(expectedCaptionPadding(platform, 12, left));
         expectReachable(add.element(), left, right);
         await expect
-          .poll(() => {
-            const viewport = track.getBoundingClientRect();
-            const fillets = Array.from(activeTab.querySelectorAll(".tab-bottom-fillet"), (fillet) =>
-              fillet.getBoundingClientRect(),
-            );
-            expect(fillets).toHaveLength(2);
-            return Math.max(viewport.left - fillets[0]!.left, fillets[1]!.right - viewport.right);
-          })
+          .poll(
+            () => {
+              const viewport = track.getBoundingClientRect();
+              const fillets = Array.from(
+                activeTab.querySelectorAll(".tab-bottom-fillet"),
+                (fillet) => fillet.getBoundingClientRect(),
+              );
+              expect(fillets).toHaveLength(2);
+              return Math.max(viewport.left - fillets[0]!.left, fillets[1]!.right - viewport.right);
+            },
+            { message: `Selected tab at ${scale * 100}% zoom` },
+          )
           .toBeLessThanOrEqual(1);
         if (platform === "darwin") {
           const barBounds = titlebar.getBoundingClientRect();
