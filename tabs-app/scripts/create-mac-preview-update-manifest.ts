@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, sign } from "node:crypto";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { serializeMacUpdateManifest } from "./merge-mac-update-manifests.ts";
 
 const MANIFEST_NAME = "tabs-mac-preview-update.json";
 const SIGNATURE_NAME = `${MANIFEST_NAME}.sig`;
@@ -71,6 +72,21 @@ function main(): void {
 
   writeFileSync(resolve(assetDirectory, MANIFEST_NAME), manifestBytes);
   writeFileSync(resolve(assetDirectory, SIGNATURE_NAME), `${signature}\n`, "utf8");
+
+  // Both Mac jobs upload the same feed name. Recreate it after the artifact
+  // merge using the exact ZIPs covered by the signature, independent of job order.
+  const betaPath = resolve(assetDirectory, "beta-mac.yml");
+  if (existsSync(betaPath) || existsSync(resolve(assetDirectory, "beta.yml"))) {
+    const { arm64, x64 } = manifest.assets;
+    const feed = serializeMacUpdateManifest({
+      version: manifest.version,
+      releaseDate: manifest.releaseDate,
+      files: [arm64, x64].map(({ name, sha512, size }) => ({ url: name, sha512, size })),
+      // Older clients read the top-level Intel fallback instead of the files list.
+      extras: { path: x64.name, sha512: x64.sha512 },
+    });
+    writeFileSync(betaPath, `${feed}releaseNotes: ${JSON.stringify(manifest.releaseNotes)}\n`);
+  }
   console.info(`Created signed macOS preview update manifest for ${version}.`);
 }
 

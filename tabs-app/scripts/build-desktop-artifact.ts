@@ -904,8 +904,9 @@ const createMacDmgFromZip = Effect.fn("createMacDmgFromZip")(function* (input: {
       }),
   });
   const updaterZipStat = yield* fs.stat(updaterZipPath);
-  const macUpdateMetadataPath = path.join(input.stageDistDir, "latest-mac.yml");
-  if (yield* fs.exists(macUpdateMetadataPath)) {
+  for (const name of ["latest-mac.yml", "beta-mac.yml"]) {
+    const macUpdateMetadataPath = path.join(input.stageDistDir, name);
+    if (!(yield* fs.exists(macUpdateMetadataPath))) continue;
     const metadata = yield* fs.readFileString(macUpdateMetadataPath);
     yield* fs.writeFileString(
       macUpdateMetadataPath,
