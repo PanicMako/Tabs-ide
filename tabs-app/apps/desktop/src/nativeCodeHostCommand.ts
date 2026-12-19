@@ -32,6 +32,10 @@ export async function handleNativeCodeHostCommand(
   const secondArgument = args[2];
 
   switch (command) {
+    case "setWindowAssignmentContext":
+      // VS Code uses this exclusively for crash telemetry. Tabs does not
+      // collect experiment assignments from embedded workbenches.
+      return { handled: true, value: undefined };
     case "readClipboardText":
       return {
         handled: true,

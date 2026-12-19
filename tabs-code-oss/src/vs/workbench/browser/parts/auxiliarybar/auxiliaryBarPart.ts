@@ -33,6 +33,7 @@ import { IConfigurationService } from '../../../../platform/configuration/common
 import { getContextMenuActions } from '../../../../platform/actions/browser/menuEntryActionViewItem.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { VisibleViewContainersTracker } from '../visibleViewContainersTracker.js';
+import { isTabsEmbeddedWorkbench } from '../../tabsEmbeddedLayout.js';
 import { Extensions } from '../../panecomposite.js';
 import { IToolBarResponsiveBehaviorOptions } from '../../../../base/browser/ui/toolbar/toolbar.js';
 import { Delayer } from '../../../../base/common/async.js';
@@ -167,10 +168,12 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
 	}
 
 	private onDidChangeAutoHideViewContainers(e: { before: number; after: number }): void {
-		// The secondary sidebar still needs a switcher when the main activity bar
-		// is hidden and more than one view container is available.
+		// Tabs owns the primary rail. Keep its secondary switcher available
+		// when the embedded workbench has several view containers.
 		if (this.configuration.position === ActivityBarPosition.HIDDEN) {
-			if ((e.before > 1) !== (e.after > 1)) {
+			// During startup extensions can contribute views before create()
+			// has installed the title area. create() reads the latest count.
+			if (isTabsEmbeddedWorkbench() && this.getContainer() && (e.before > 1) !== (e.after > 1)) {
 				this.onDidChangeActivityBarLocation();
 			}
 			return;
@@ -366,7 +369,7 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
 
 	protected shouldShowCompositeBar(): boolean {
 		if (this.configuration.position === ActivityBarPosition.HIDDEN) {
-			return this.visibleViewContainersTracker.visibleCount > 1;
+			return isTabsEmbeddedWorkbench() && this.visibleViewContainersTracker.visibleCount > 1;
 		}
 
 		// Auto-hide applies irrespective of the activity bar location

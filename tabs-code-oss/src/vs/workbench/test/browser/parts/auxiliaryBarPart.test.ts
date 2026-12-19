@@ -5,6 +5,7 @@
 
 import assert from 'assert';
 import { $, append, getWindow } from '../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 import { ToggleMenuAction } from '../../../../base/browser/ui/toolbar/toolbar.js';
 import { ActionViewItem } from '../../../../base/browser/ui/actionbar/actionViewItems.js';
 import { Separator } from '../../../../base/common/actions.js';
@@ -262,7 +263,7 @@ suite('Auxiliary Bar - Auto-hide view container bar', () => {
 		// eslint-disable-next-line local/code-no-any-casts
 		const views: IViewDescriptor[] = [{ id: `${id}.view`, name: localize2('view', 'view'), ctorDescriptor: new SyncDescriptor(<any>{}) }];
 		viewsRegistry.registerViews(views, container);
-		store.add(toDisposable(() => {
+		return store.add(toDisposable(() => {
 			viewsRegistry.deregisterViews(views, container);
 			viewContainersRegistry.deregisterViewContainer(container);
 		}));
@@ -271,12 +272,43 @@ suite('Auxiliary Bar - Auto-hide view container bar', () => {
 	function createPartFactory(parts: DisposableStore) {
 		const instantiationService = workbenchInstantiationService({}, store);
 		instantiationService.stub(IContextKeyService, store.add(instantiationService.createInstance(ContextKeyService)));
-		instantiationService.stub(IViewDescriptorService, store.add(instantiationService.createInstance(ViewDescriptorService)));
+		// Other suites may have registered real chat containers in the global registry.
+		// Count only the containers created by this fixture.
+		const descriptors = store.add(instantiationService.createInstance(ViewDescriptorService));
+		const getContainers = descriptors.getViewContainersByLocation.bind(descriptors);
+		descriptors.getViewContainersByLocation = location => getContainers(location).filter(container => container.id.startsWith('test.autoHide.'));
+		instantiationService.stub(IViewDescriptorService, descriptors);
 		return (location: string, autoHide: boolean) => {
 			instantiationService.stub(IConfigurationService, new TestConfigurationService({ workbench: { activityBar: { location, autoHide } } }));
 			return parts.add(instantiationService.createInstance(AutoHideAuxiliaryBarPart));
 		};
 	}
+
+	test('Tabs keeps an embedded assistant switcher only while multiple containers are visible', () => {
+		const classes = mainWindow.document.documentElement.classList;
+		const wasEmbedded = classes.contains('tabs-embedded-workbench');
+		store.add(toDisposable(() => classes.toggle('tabs-embedded-workbench', wasEmbedded)));
+		classes.add('tabs-embedded-workbench');
+		const createPart = createPartFactory(store.add(new DisposableStore()));
+		registerContainerWithView();
+		const autoHide = createPart('hidden', true);
+		const persistent = createPart('hidden', false);
+		const mounted = mainWindow.document.createElement('div');
+		persistent.create(mounted);
+		assert.strictEqual(autoHide.compositeBarShown, false);
+		assert.strictEqual(persistent.compositeBarShown, false);
+		assert.strictEqual(mounted.querySelector('.composite-bar-container'), null);
+		const second = registerContainerWithView();
+		assert.strictEqual(autoHide.compositeBarShown, true);
+		assert.strictEqual(persistent.compositeBarShown, true);
+		assert.ok(mounted.querySelector('.composite-bar-container'));
+		const late = mainWindow.document.createElement('div');
+		autoHide.create(late);
+		assert.ok(late.querySelector('.composite-bar-container'));
+		second.dispose();
+		assert.strictEqual(mounted.querySelector('.composite-bar-container'), null);
+		assert.strictEqual(late.querySelector('.composite-bar-container'), null);
+	});
 
 	test('hides the bar with a single view container irrespective of the activity bar location, shows it with more', () => {
 		const parts = store.add(new DisposableStore());

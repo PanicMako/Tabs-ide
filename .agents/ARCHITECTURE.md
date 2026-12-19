@@ -120,6 +120,11 @@ hides that view while preserving its project session.
   process modules. It constructs the Electron IPC server and registers extension-host starter,
   local filesystem, utility-process worker, local PTY, external-terminal, workspace, menubar,
   webview, and native MCP discovery channels.
+- One Code-OSS extension lock service coordinates extensions across all projects.
+  `apps/desktop/src/nativeCodeHostWindows.ts` forwards reloads, crashes and closure
+  for each workbench's WebContents ID. A crashed renderer releases its locks
+  immediately while its view stays registered for recovery. Embedded browser views
+  use the actual parent BrowserWindow for placement.
 - The extension host and PTY host are Electron utility processes. Code-OSS transfers their
   `MessagePort` connections through Electron IPC, matching the native desktop architecture.
 - `apps/desktop/src/codeHostManager.ts` owns the Code-tool per-project sessions: a persistent Electron partition,

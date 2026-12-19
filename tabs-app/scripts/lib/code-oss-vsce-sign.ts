@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { DesktopBuildArch, DesktopBuildPlatform } from "./native-dependency-target.ts";
 
 /**
  * Directories that can hold `@vscode/vsce-sign` in a Code-OSS source checkout.
@@ -23,12 +25,17 @@ export function findVsceSignScope(sourceRoot: string): string | undefined {
   );
 }
 
-/**
- * Copies `@vscode/vsce-sign` and its installed platform package into the
- * runtime's `node_modules/@vscode`. pnpm links them as symlinks, so the copy
- * dereferences them into real directories. Returns the copied package names.
- */
-export function copyVsceSignModules(sourceRoot: string, runtimeRoot: string): string[] {
+export function vsceSignBinary(platform: DesktopBuildPlatform): string {
+  return platform === "win" ? "vsce-sign.exe" : "vsce-sign";
+}
+
+/** Reproduce the verifier's skipped postinstall for the installer target. */
+export function copyVsceSignModules(
+  sourceRoot: string,
+  runtimeRoot: string,
+  platform: DesktopBuildPlatform,
+  arch: DesktopBuildArch,
+): string[] {
   const scope = findVsceSignScope(sourceRoot);
   if (!scope) {
     throw new Error(
@@ -36,16 +43,43 @@ export function copyVsceSignModules(sourceRoot: string, runtimeRoot: string): st
         "Run `pnpm --dir build install` in tabs-code-oss.",
     );
   }
+  const target = { mac: "darwin", linux: "linux", win: "win32" }[platform];
+  const binary = vsceSignBinary(platform);
+  const arches = arch === "universal" ? ["arm64", "x64"] : [arch];
+  const packages = arches.map((cpu) => {
+    const name = `vsce-sign-${target}-${cpu}`;
+    const directory = vsceSignScopeCandidates(sourceRoot)
+      .map((candidate) => path.join(candidate, name))
+      .find((dir) => {
+        const stat = fs.statSync(path.join(dir, "bin", binary), { throwIfNoEntry: false });
+        return stat?.isFile() && stat.size > 0;
+      });
+    if (!directory) {
+      throw new Error(`Missing @vscode/${name}/bin/${binary} in the Code-OSS build dependencies.`);
+    }
+    return { name, directory };
+  });
+
   const destination = path.join(runtimeRoot, "node_modules", "@vscode");
-  fs.mkdirSync(destination, { recursive: true });
-  const copied: string[] = [];
-  for (const entry of fs.readdirSync(scope)) {
-    if (!entry.startsWith("vsce-sign")) continue;
-    fs.cpSync(path.join(scope, entry), path.join(destination, entry), {
-      recursive: true,
-      dereference: true,
-    });
-    copied.push(`@vscode/${entry}`);
+  const wrapper = path.join(destination, "vsce-sign");
+  const source = path.join(scope, "vsce-sign");
+  // A developer's build may already contain the host's postinstall output.
+  fs.cpSync(source, wrapper, {
+    recursive: true,
+    dereference: true,
+    filter: (entry) => entry !== path.join(source, "bin"),
+  });
+  const inputs = packages.map(({ name, directory }) => {
+    fs.cpSync(directory, path.join(destination, name), { recursive: true, dereference: true });
+    return path.join(destination, name, "bin", binary);
+  });
+  const executable = path.join(wrapper, "bin", binary);
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  if (arch === "universal") {
+    execFileSync("lipo", ["-create", ...inputs, "-output", executable]);
+  } else {
+    fs.copyFileSync(inputs[0]!, executable);
   }
-  return copied;
+  if (platform !== "win") fs.chmodSync(executable, 0o755);
+  return ["@vscode/vsce-sign", ...packages.map(({ name }) => `@vscode/${name}`)];
 }

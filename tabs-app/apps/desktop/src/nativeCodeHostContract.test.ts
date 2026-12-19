@@ -50,7 +50,7 @@ describe("embedded Code native-host contract", () => {
     const handled = collectHandledCommands(implementation);
     const missing = [...methods].filter((method) => !handled.has(method));
 
-    expect(methods.size).toBe(125);
+    expect(methods.size).toBe(126);
     expect(missing).toEqual([]);
   });
 

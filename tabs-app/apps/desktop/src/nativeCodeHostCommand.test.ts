@@ -18,6 +18,19 @@ function createDependencies() {
 }
 
 describe("embedded Code native-host commands", () => {
+  it.each(["experiment-a", undefined])(
+    "acknowledges the telemetry assignment %s without forwarding it",
+    async (assignment) => {
+      const dependencies = createDependencies();
+      await expect(
+        handleNativeCodeHostCommand("setWindowAssignmentContext", [42, assignment], dependencies),
+      ).resolves.toEqual({ handled: true, value: undefined });
+      for (const group of Object.values(dependencies)) {
+        for (const method of Object.values(group)) expect(method).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("writes and reads the system clipboard using VS Code's channel argument layout", async () => {
     const dependencies = createDependencies();
 

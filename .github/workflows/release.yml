@@ -566,6 +566,14 @@ jobs:
           # which exhausts 7GB RAM on CI runners and hangs indefinitely.
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm --dir build install --frozen-lockfile --ignore-scripts
+          # The wrapper and its optional native package are build dependencies.
+          # This must also run on a hit in the root runtime module cache.
+          node --experimental-strip-types --input-type=module - "${{ matrix.platform }}" "${{ matrix.arch }}" <<'NODE'
+          import { ensureNpmPackage } from './build/lib/npmPackage.ts';
+          const [platform, arch] = process.argv.slice(2);
+          const target = { mac: 'darwin', win: 'win32', linux: 'linux' }[platform];
+          ensureNpmPackage('@vscode/vsce-sign-' + target + '-' + arch, 'build/node_modules');
+          NODE
 
           # Download electron.d.ts types required for workbench compilation.
           # GitHub release assets can intermittently return 5xx responses.
@@ -897,7 +905,7 @@ jobs:
           test -s "$extract_root/squashfs-root/resources/tabs-code-oss/node_modules/minimist/index.js"
           test -s "$extract_root/squashfs-root/resources/tabs-code-oss/extensions/node_modules/typescript/lib/typescript.js"
           test -s "$extract_root/squashfs-root/resources/tabs-code-oss/extensions/git/node_modules/@vscode/fs-copyfile/lib/native.js"
-          bun tabs-app/scripts/verify-code-oss-copilot.ts "$extract_root/squashfs-root/resources/tabs-code-oss" linux "${{ matrix.arch }}"
+          bun tabs-app/scripts/verify-code-oss-runtime.ts "$extract_root/squashfs-root/resources/tabs-code-oss" linux "${{ matrix.arch }}"
           bun tabs-app/scripts/verify-code-oss-media.ts "$extract_root/squashfs-root/resources/tabs-code-oss/extensions"
           grep -Eq '^provider:[[:space:]]*github[[:space:]]*$' "$extract_root/squashfs-root/resources/app-update.yml"
 
@@ -940,7 +948,7 @@ jobs:
           if (-not (Test-Path (Join-Path $runtimeRoot "node_modules/minimist/index.js") -PathType Leaf)) { throw "Code OSS runtime dependencies are missing from Windows installer." }
           if (-not (Test-Path (Join-Path $runtimeRoot "extensions/node_modules/typescript/lib/typescript.js") -PathType Leaf)) { throw "TypeScript extension runtime is missing from Windows installer." }
           if (-not (Test-Path (Join-Path $runtimeRoot "extensions/git/node_modules/@vscode/fs-copyfile/lib/native.js") -PathType Leaf)) { throw "Git extension runtime is missing from Windows installer." }
-          & bun tabs-app/scripts/verify-code-oss-copilot.ts $runtimeRoot win "${{ matrix.arch }}"
+          & bun tabs-app/scripts/verify-code-oss-runtime.ts $runtimeRoot win "${{ matrix.arch }}"
           if ($LASTEXITCODE -ne 0) { throw "Copilot runtime is incomplete in Windows installer." }
           $updateConfig = Join-Path $appRoot "resources/app-update.yml"
           if (-not (Test-Path $updateConfig -PathType Leaf)) { throw "Packaged app-update.yml is missing." }

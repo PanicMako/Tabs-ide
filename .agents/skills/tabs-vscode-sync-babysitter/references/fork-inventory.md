@@ -1,7 +1,7 @@
 # Tabs Code-OSS fork inventory
 
 This document tracks the reviewed patch surface between Microsoft VS Code upstream and Tabs' embedded `tabs-code-oss` runtime.
-Updated for **VS Code 1.150.0** (`c1c08d4bc39acf595a956a93846b9cd257d466af`) using the **1.149.0** tag (`fd90a6deb021003d28f232fd2199a70348aa3d28`) as the three-way base. The fork has 70 deliberate file differences, including the removed generated Monaco fixture `test/monaco/dist/core.html`. The 1ES pipeline configuration also differs in line endings under the monorepo's Git attributes.
+Updated for **VS Code 1.151.1** (`5333c1dd678257d8b3d71cbd683e0923ad2d3d0d`) using **1.150.0** (`c1c08d4bc39acf595a956a93846b9cd257d466af`) as the three-way base. The fork has 76 deliberate file differences, including the removed generated Monaco fixture `test/monaco/dist/core.html`. The 1ES pipeline configuration also differs in line endings under the monorepo's Git attributes.
 
 ## Tabs-owned Code-OSS additions (13 files)
 
@@ -19,12 +19,12 @@ Updated for **VS Code 1.150.0** (`c1c08d4bc39acf595a956a93846b9cd257d466af`) usi
 - `tabs-code-oss/src/vs/workbench/test/browser/tabsEmbeddedLayout.test.ts`: Unit tests verifying list and tree row measurements.
 - `tabs-code-oss/src/vs/workbench/test/browser/tabsRailPresentation.test.ts`: Unit tests verifying rail coordinate transformations and presentation constraints.
 
-## Retained and adapted upstream modifications (56 files)
+## Retained and adapted upstream modifications (62 files)
 
 - **Bootstrap, Preload & IPC (3 files):**
   - `src/vs/base/parts/contextmenu/electron-main/contextmenu.ts`: Context menu coordinate offset routing to native host; preserves strong `menu` reference in callback closure for GC protection (VS Code issue 72447) with deferred sender notification.
   - `src/vs/base/parts/sandbox/electron-browser/preload.ts`: Diagnostic MessagePort trace logs during Electron sandbox bootstrap.
-  - `src/vs/platform/utilityProcess/electron-main/utilityProcess.ts`: Target webContents fallback and port routing for embedded shell integration.
+  - `src/vs/platform/utilityProcess/electron-main/utilityProcess.ts` retains upstream process attribution for a live window and the Tabs fallback for direct WebContents listeners and port delivery.
 - **Workbench Startup & Registration (6 files):**
   - `src/vs/code/browser/workbench/workbench.ts`: Synchronous IDisposable disposal shutdown hook.
   - `src/vs/code/electron-browser/workbench/workbench.ts`: Window hooks, embedded class configuration, and project-aware stored layout retrieval.
@@ -43,7 +43,8 @@ Updated for **VS Code 1.150.0** (`c1c08d4bc39acf595a956a93846b9cd257d466af`) usi
   - `src/vs/editor/browser/services/abstractCodeEditorService.ts`: Code editor service hooks.
   - `src/vs/workbench/browser/layout.ts`: Default Zen and layout settings fallback using nullish coalescing to prevent unintended layout resets; 240px default sidebar width.
   - `src/vs/workbench/browser/parts/activitybar/media/activityaction.css`: Activity bar item padding tuned for embedded shell integration.
-  - `src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts`: Assistant container switch visibility behavior preserved in auxiliary bar. Since 1.148 the auto-hide check after the Tabs `HIDDEN` early return is plain `if (autoHide)` (upstream's `!== HIDDEN` is redundant there).
+  - `src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts` keeps the assistant switcher visible with a hidden activity bar only in an embedded project with several visible containers. Wait for the title area before updating it.
+  - `src/vs/workbench/test/browser/parts/auxiliaryBarPart.test.ts` isolates the fixture's registered containers and checks activation before and after mount, removal, auto-hide and standalone behavior.
   - `src/vs/workbench/browser/parts/editor/breadcrumbsControl.ts`: Breadcrumb row height calculation via shared layout measurement; editor-type picker sets `aria-haspopup`/`aria-expanded` and restores focus on hide, alongside upstream's 1.148 `_onDidOpenEditorTypePicker` event.
   - `src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts`: Uses Tabs branding and Agents routing in Tabs-owned windows; keeps upstream behavior in standalone windows.
   - `src/vs/workbench/browser/parts/editor/media/breadcrumbscontrol.css`: Breadcrumb styling overrides.
@@ -78,9 +79,12 @@ Updated for **VS Code 1.150.0** (`c1c08d4bc39acf595a956a93846b9cd257d466af`) usi
   - `build/lib/test/hygiene.test.ts`: Regression coverage for vendored hygiene and index preservation.
   - `build/npm/electronTypes.ts`: Electron mirror and download fallback support for electron types fetching.
   - `src/vs/workbench/contrib/chat/test/browser/widget/chatListWidget.test.ts`: Retries markdown rendered check across streaming yields.
+  - Under `src/vs/workbench/contrib/chat/`, preserve the signed-out Copilot setup card in `browser/agentSessions/agentHost/agentHostSignedOutModelsNotification.ts`, `common/constants.ts`, `browser/widget/input/chatInputNotificationWidget.ts`, `browser/widget/input/media/chatInputNotificationWidget.css` and `test/browser/widget/input/chatInputNotificationWidget.test.ts`. Its embedded styles also live in the Tabs contribution.
   - `build/lib/i18n.resources.json`, `build/lib/stylelint/vscode-known-variables.json`, `build/npm/postinstall.ts` (with dynamic `patchNativeGyp` guard).
 
 ## Upstream file purges
+
+The 1.151.1 replay accounts for 55 removed or moved paths, 274 additions and 1,560 upstream modifications before rename detection.
 
 The 1.150.0 replay removes or moves all 160 paths absent at their original locations upstream.
 
@@ -98,7 +102,11 @@ VS Code 1.149.0 keeps pnpm 12.16.0 and adds `extensions/pdf-preview` to the work
 
 VS Code 1.150.0 keeps pnpm 12.16.0 and Node 24.22.3. Copilot 0.78 uses the platform runtime from the root `@microsoft/copilot-sdk` package. The desktop artifact and CI validate the selected native SDK package and compiled extension.
 
-## Native-Host contract audit (125 methods)
+VS Code 1.151.1 pins pnpm 12.26.0 and Node 24.22.3. Keep `dotenv` and `source-map-support` as production dependencies of Copilot 0.79.0 in the manifest and root lockfile importer. Release builds stage the lockfile-pinned Marketplace verifier for the target CPU even when the host and target differ.
+
+## Native-Host contract audit (126 methods)
+
+VS Code 1.151.1 adds `setWindowAssignmentContext` for crash telemetry. Tabs acknowledges the call without storing the assignment. Register the shared `extensionLock` IPC service with lifecycle events keyed by the extension host's WebContents ID. Check reload, renderer loss, teardown, same-document navigation and independent windows.
 
 VS Code 1.150.0 removes `setWindowAgentsMode` from the Electron bridge. The Tabs adapter covers all 125 remaining methods. The existing Agents window parser accepts the upstream `chatTip` source.
 
@@ -135,6 +143,8 @@ Always review these alongside fork changes:
 - `tabs-app/apps/desktop/src/codeControlChannel.ts` (routes only to the socket registered for the requested project)
 - `tabs-app/apps/desktop/src/nativeCodeHostExtensionEnvironment.ts` (passes the registered workbench project ID to the utility process)
 - `tabs-app/apps/desktop/src/nativeCodeHostMain.ts`
+- `tabs-app/apps/desktop/src/nativeCodeHostWindows.ts`
+- `tabs-app/scripts/lib/code-oss-vsce-sign.ts` and `tabs-app/scripts/verify-code-oss-runtime.ts`
 - `tabs-app/apps/desktop/src/nativeCodeHostActivity.ts`
 - `tabs-app/apps/desktop/src/nativeCodeHostGpu.ts`
 - `tabs-app/apps/desktop/src/nativeCodeHostStorage.ts`

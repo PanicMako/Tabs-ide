@@ -2,6 +2,16 @@
 
 Date: 2026-09-09
 
+## VS Code 1.151.1 sync (2026-12-19)
+
+- The [Microsoft release](https://github.com/microsoft/vscode/releases/tag/1.151.1) advances the embedded editor from `c1c08d4bc39acf595a956a93846b9cd257d466af` (1.150.0) to `5333c1dd678257d8b3d71cbd683e0923ad2d3d0d` (1.151.1). The replay retains all previous fork paths, including the embedded Copilot setup card. The additional upstream test file covers the Tabs secondary sidebar.
+- Three conflicts required review. The Copilot manifest and its lockfile importer retain `dotenv` and `source-map-support` in production with the new upstream dependencies. Utility processes preserve upstream window attribution and deliver their ports to the correct embedded WebContents.
+- The adapter covers all 126 native methods. It discards telemetry assignments and registers one extension lock service for all workbenches. Reload, teardown and renderer loss release held locks and cancel queued requests for the affected view. Frame navigation and fragment changes leave the lock intact.
+- In embedded projects the secondary switcher appears when more than one view container is visible, including when extensions register before the title area exists. Standalone windows retain the upstream hidden activity bar behavior.
+- The installer stages the Marketplace verifier binary from the target package. Checked macOS arm64, macOS x64, Linux x64 and Windows x64 executable formats and a universal macOS merge. The Apple Silicon binary ran and rejected an unreadable test package. The final payload checks require noVNC and its license, the lock service, the verifier and the macOS container wrapper.
+- Node 24.22.3 and pnpm 12.26.0 passed frozen installs, client and production compilation, client typechecking and hygiene across 16,237 files. All 39 product extension tasks, Copilot 0.79.0 and 140 media checks passed. Focused runs passed 816 Chromium tests, 426 Node tests (11 pending), 78 build tests and seven upstream lock tests. Six more checks exercised the compiled service through the Tabs window adapter and the Code-OSS IPC proxy.
+- The local Apple Silicon DMG passed disk image and ad hoc signature verification. The mounted bundle contained all 53 native host imports. Its app archive, manifests, workbench, verifier wrapper and lock service matched the updater ZIP byte for byte. A Node probe resolved all 58 exports with Electron APIs stubbed. The real compiled extension host reached Ready under Node from the mounted image. Agent coordination, storage, ZIP streaming and cancellation checks passed. These probes do not cover an interactive desktop launch, a signed-in Marketplace installation or an in-app upgrade.
+
 ## VS Code 1.150.0 sync
 
 - The embedded runtime moves from `fd90a6deb021003d28f232fd2199a70348aa3d28` to `c1c08d4bc39acf595a956a93846b9cd257d466af`. The three-way replay preserves Tabs' workbench patches and adopts the upstream file additions, moves, and removals.

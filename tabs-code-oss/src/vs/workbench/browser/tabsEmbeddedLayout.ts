@@ -5,7 +5,11 @@
 
 import { mainWindow } from '../../base/browser/window.js';
 
+export function isTabsEmbeddedWorkbench(): boolean {
+	return mainWindow.document.documentElement.classList.contains('tabs-embedded-workbench');
+}
+
 /** Keep native virtualized row measurements aligned with Tabs' embedded presentation. */
 export function getTabsEmbeddedRowHeight(defaultHeight: number, embeddedHeight = 28): number {
-	return mainWindow.document.documentElement.classList.contains('tabs-embedded-workbench') ? embeddedHeight : defaultHeight;
+	return isTabsEmbeddedWorkbench() ? embeddedHeight : defaultHeight;
 }

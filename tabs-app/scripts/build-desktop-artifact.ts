@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { CODE_OSS_EXTENSION_MEDIA, verifyCodeOssExtensionMedia } from "./lib/code-oss-media.ts";
 import { codeOssCopilotPaths, verifyCodeOssCopilot } from "./verify-code-oss-copilot.ts";
+import { codeOssRuntimePaths, verifyCodeOssRuntime } from "./verify-code-oss-runtime.ts";
 
 import { spawnSync } from "node:child_process";
 import { PROMPT_LINK_SCHEME } from "@tabs/shared/promptLinks";
@@ -614,10 +615,7 @@ function getRequiredMacArtifactPaths(
     ...appLevel,
     ...CODE_OSS_EXTENSION_MEDIA.map((entry) => join(codeOss, "extensions", entry)),
     ...codeOssCopilotPaths("mac", arch).map((entry) => join(codeOss, entry)),
-    join(codeOss, "out", "vs", "code", "electron-browser", "workbench", "workbench-dev.html"),
-    join(codeOss, "out", "vs", "base", "parts", "sandbox", "electron-browser", "preload.js"),
-    join(codeOss, "out-build", "nls.messages.json"),
-    join(codeOss, "product.json"),
+    ...codeOssRuntimePaths("mac").map((entry) => join(codeOss, entry)),
     // Native main-process services and built-in extensions resolve runtime
     // dependencies from the checkout's root node_modules.
     join(codeOss, "node_modules"),
@@ -701,17 +699,17 @@ const validateMacDmgContents = Effect.fn("validateMacDmgContents")(function* (
   try {
     yield* assertRequiredPaths(mountPoint, requiredPaths, "Generated DMG");
     yield* Effect.try({
-      try: () =>
-        verifyCodeOssExtensionMedia(
-          join(
-            mountPoint,
-            `${productName}.app`,
-            "Contents",
-            "Resources",
-            "tabs-code-oss",
-            "extensions",
-          ),
-        ),
+      try: () => {
+        const runtime = join(
+          mountPoint,
+          `${productName}.app`,
+          "Contents",
+          "Resources",
+          "tabs-code-oss",
+        );
+        verifyCodeOssRuntime(runtime, "mac");
+        verifyCodeOssExtensionMedia(join(runtime, "extensions"));
+      },
       catch: (cause) => new BuildScriptError({ message: String(cause) }),
     });
   } finally {
@@ -1341,7 +1339,7 @@ const stageVsCodeRuntime = Effect.fn("stageVsCodeRuntime")(function* (
   // part of the runtime artifact. Preserve only the verifier and its matching
   // platform package in the runtime dependency tree before removing build/.
   const vsceSignModules = yield* Effect.try({
-    try: () => copyVsceSignModules(vsCodeSourceDir, vsCodeDestDir),
+    try: () => copyVsceSignModules(vsCodeSourceDir, vsCodeDestDir, platform, arch),
     catch: (cause) => new BuildScriptError({ message: String(cause) }),
   });
   yield* Effect.log(`[desktop-artifact] Staged ${vsceSignModules.join(", ")}`);
@@ -1466,6 +1464,7 @@ const stageVsCodeRuntime = Effect.fn("stageVsCodeRuntime")(function* (
   yield* Effect.try({
     try: () => {
       verifyCodeOssExtensionMedia(path.join(vsCodeDestDir, "extensions"));
+      verifyCodeOssRuntime(vsCodeDestDir, platform);
       verifyCodeOssCopilot(vsCodeDestDir, platform, arch);
     },
     catch: (cause) => new BuildScriptError({ message: String(cause) }),

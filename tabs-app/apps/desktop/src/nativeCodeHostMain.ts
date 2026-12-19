@@ -1,5 +1,6 @@
 import { resolveNativeCodeExtensionEnvironment } from "./nativeCodeHostExtensionEnvironment";
 import { createNativeCodeHostShutdown } from "./nativeCodeHostShutdown";
+import { createNativeCodeHostWindows } from "./nativeCodeHostWindows";
 import {
   app,
   BrowserWindow,
@@ -117,6 +118,7 @@ type NativeCodeHostModules = {
     dispose(): void;
   };
   NullPolicyService: new () => unknown;
+  ExtensionLockMainService: new (...args: unknown[]) => { dispose(): void };
   ExtensionHostStarter: new (...args: unknown[]) => {
     start(
       id: string,
@@ -141,6 +143,7 @@ type NativeCodeHostModules = {
     dispose(): void;
   };
   extensionHostChannelName: string;
+  extensionLockChannelName: string;
   localFileSystemChannelName: string;
   utilityProcessWorkerChannelName: string;
   ElectronPtyHostStarter: new (...args: unknown[]) => { dispose(): void };
@@ -205,12 +208,6 @@ type NativeCodeWindow = {
   isDestroyed(): boolean;
 };
 
-type ExtensionHostWindow = {
-  readonly webContents: WebContents;
-  isDestroyed(): boolean;
-  on(event: string, listener: () => void): unknown;
-};
-
 function passiveChannel(
   eventNone: unknown,
   call: (command: string, arg: unknown) => unknown,
@@ -256,6 +253,8 @@ async function loadNativeCodeHostModules(vscodeRoot: string): Promise<NativeCode
     telemetry,
     extensionHostStarter,
     extensionHostStarterContract,
+    extensionLockMain,
+    extensionLockContract,
     diskProvider,
     diskProviderChannel,
     diskProviderClient,
@@ -308,6 +307,10 @@ async function loadNativeCodeHostModules(vscodeRoot: string): Promise<NativeCode
     import(moduleUrl(vscodeRoot, "vs/platform/telemetry/common/telemetryUtils.js")),
     import(moduleUrl(vscodeRoot, "vs/platform/extensions/electron-main/extensionHostStarter.js")),
     import(moduleUrl(vscodeRoot, "vs/platform/extensions/common/extensionHostStarter.js")),
+    import(
+      moduleUrl(vscodeRoot, "vs/platform/extensions/electron-main/extensionLockMainService.js")
+    ),
+    import(moduleUrl(vscodeRoot, "vs/platform/extensions/common/extensionLock.js")),
     import(moduleUrl(vscodeRoot, "vs/platform/files/node/diskFileSystemProvider.js")),
     import(
       moduleUrl(vscodeRoot, "vs/platform/files/electron-main/diskFileSystemProviderServer.js")
@@ -380,6 +383,7 @@ async function loadNativeCodeHostModules(vscodeRoot: string): Promise<NativeCode
     NullLoggerService: log.NullLoggerService,
     NullTelemetryService: telemetry.NullTelemetryService,
     ExtensionHostStarter: extensionHostStarter.ExtensionHostStarter,
+    ExtensionLockMainService: extensionLockMain.ExtensionLockMainService,
     DiskFileSystemProvider: diskProvider.DiskFileSystemProvider,
     DiskFileSystemProviderChannel: diskProviderChannel.DiskFileSystemProviderChannel,
     FileService: fileService.FileService,
@@ -387,6 +391,7 @@ async function loadNativeCodeHostModules(vscodeRoot: string): Promise<NativeCode
     WebviewMainService: webviewMainService.WebviewMainService,
     UtilityProcessWorkerMainService: utilityProcessWorker.UtilityProcessWorkerMainService,
     extensionHostChannelName: extensionHostStarterContract.ipcExtensionHostStarterChannelName,
+    extensionLockChannelName: extensionLockContract.ipcExtensionLockChannelName,
     localFileSystemChannelName: diskProviderClient.LOCAL_FILE_SYSTEM_CHANNEL_NAME,
     utilityProcessWorkerChannelName:
       utilityProcessWorkerContract.ipcUtilityProcessWorkerChannelName,
@@ -476,6 +481,17 @@ export async function createNativeCodeHostMainBackend(
   const vsceSignEntry = [
     Path.join(vscodeRoot, "node_modules", "@vscode", "vsce-sign", "src", "main.js"),
     Path.join(vscodeRoot, "build", "node_modules", "@vscode", "vsce-sign", "src", "main.js"),
+    Path.join(
+      vscodeRoot,
+      "build",
+      "node_modules",
+      ".pnpm",
+      "node_modules",
+      "@vscode",
+      "vsce-sign",
+      "src",
+      "main.js",
+    ),
   ].find((candidate) => existsSync(candidate));
   if (!process.env.TABS_VSCE_SIGN_MODULE_PATH && vsceSignEntry) {
     process.env.TABS_VSCE_SIGN_MODULE_PATH = pathToFileURL(vsceSignEntry).href;
@@ -486,25 +502,12 @@ export async function createNativeCodeHostMainBackend(
   const ipcServer = new modules.ElectronIPCServer();
   const logService = new modules.NullLogService();
   const onWillShutdown = new modules.Emitter();
-  const onWillLoadWindow = new modules.Emitter();
-  function observeWorkbenchLoad(webContents: WebContents) {
-    const onWillLoad = new modules.Emitter();
-    const onNavigation = (event: Electron.WebContentsDidStartNavigationEventParams) => {
-      if (event.isMainFrame && !event.isSameDocument) {
-        // A registered view keeps one workspace for its lifetime. A workspace
-        // change creates a new view, so later document loads are reloads.
-        onWillLoad.fire({ reason: modules.LoadReason.RELOAD });
-      }
-    };
-    webContents.on("did-start-navigation", onNavigation);
-    webContents.once("destroyed", () => onWillLoad.dispose());
-    return onWillLoad.event;
-  }
+  const workbenches = createNativeCodeHostWindows(modules.Emitter, modules.LoadReason.RELOAD);
+  const { windows, windowsService } = workbenches;
   // Extension/utility processes must reply to the embedded WebContents. Native
   // browser views, however, need the owning BrowserWindow so Electron can host
   // a WebContentsView. These IDs are intentionally the same, but the values
   // must remain separate.
-  const windows = new Map<number, ExtensionHostWindow>();
   const browserWindows = new Map<number, NativeCodeWindow>();
   const projectIdsByWindow = new Map<number, string>();
   const embeddedBounds = new Map<number, () => Electron.Rectangle | null>();
@@ -637,13 +640,8 @@ export async function createNativeCodeHostMainBackend(
 
   const lifecycleService = {
     onWillShutdown: onWillShutdown.event,
-    onWillLoadWindow: onWillLoadWindow.event,
-  };
-  const windowsService = {
-    getWindowById(windowId: number) {
-      const win = windows.get(windowId);
-      return win ? { id: windowId, win } : undefined;
-    },
+    onWillLoadWindow: workbenches.onWillLoadWindow,
+    onBeforeCloseWindow: workbenches.onBeforeCloseWindow,
   };
   const browserWindowsService = {
     getWindowById(windowId: number) {
@@ -879,6 +877,13 @@ export async function createNativeCodeHostMainBackend(
   ipcServer.registerChannel(
     modules.extensionHostChannelName,
     modules.ProxyChannel.fromService(extensionHostStarter, disposables),
+  );
+  const extensionLocks = disposables.add(
+    new modules.ExtensionLockMainService(windowsService, lifecycleService, logService),
+  );
+  ipcServer.registerChannel(
+    modules.extensionLockChannelName,
+    modules.ProxyChannel.fromService(extensionLocks, disposables),
   );
 
   const userDataProfilesChannel = modules.ProxyChannel.fromService(
@@ -1916,28 +1921,24 @@ export async function createNativeCodeHostMainBackend(
     ),
   );
 
+  function forgetWindow(windowId: number) {
+    agentCoordinator.resetWindow(windowId, false);
+    zipOperations.cancelWindow(windowId);
+    agentsWindowIds.delete(windowId);
+    browserWindows.delete(windowId);
+    projectIdsByWindow.delete(windowId);
+    embeddedBounds.delete(windowId);
+  }
+
   return {
     registerWindow(window) {
-      const onDidClose = new modules.Emitter();
-      const onDidDestroy = new modules.Emitter();
       const windowId = window.webContents.id;
-      windows.set(windowId, window);
       browserWindows.set(windowId, {
         id: windowId,
         win: window,
         webContents: window.webContents,
-        onDidClose: onDidClose.event,
-        onDidDestroy: onDidDestroy.event,
-        onWillLoad: observeWorkbenchLoad(window.webContents),
+        ...workbenches.register(window, () => forgetWindow(windowId)),
         isDestroyed: () => window.isDestroyed(),
-      });
-      window.once("closed", () => {
-        onDidClose.fire(undefined);
-        onDidDestroy.fire(undefined);
-        onDidClose.dispose();
-        onDidDestroy.dispose();
-        windows.delete(windowId);
-        browserWindows.delete(windowId);
       });
     },
     registerWebContents(
@@ -1953,28 +1954,11 @@ export async function createNativeCodeHostMainBackend(
       if (!window) {
         throw new Error("An owning BrowserWindow is required for embedded Code browser views.");
       }
-      const onDidClose = new modules.Emitter();
-      const onDidDestroy = new modules.Emitter();
+      const windowId = webContents.id;
       const extensionHostWindow = Object.assign(new EventEmitter(), {
         webContents,
         isDestroyed: () => webContents.isDestroyed(),
       });
-      const embeddedWindow = {
-        id: webContents.id,
-        win: window,
-        webContents,
-        onDidClose: onDidClose.event,
-        onDidDestroy: onDidDestroy.event,
-        onWillLoad: observeWorkbenchLoad(webContents),
-        ...(browserViewContainer ? { tabsBrowserViewContainer: browserViewContainer } : {}),
-        ...(workspaceId ? { openedWorkspace: { id: workspaceId } } : {}),
-        isDestroyed: () => webContents.isDestroyed(),
-      } satisfies NativeCodeWindow;
-      if (isAgentsWindow) agentsWindowIds.add(webContents.id);
-      windows.set(webContents.id, extensionHostWindow);
-      browserWindows.set(webContents.id, embeddedWindow);
-      if (projectId) projectIdsByWindow.set(webContents.id, projectId);
-      if (getBounds) embeddedBounds.set(webContents.id, getBounds);
       const webContentsListeners: Array<[string, (...args: unknown[]) => void]> = [
         [
           "focus",
@@ -2021,12 +2005,7 @@ export async function createNativeCodeHostMainBackend(
       ];
       const windowEmitter = window as unknown as EventEmitter;
       const webContentsEmitter = webContents as unknown as EventEmitter;
-      for (const [event, listener] of webContentsListeners) {
-        webContentsEmitter.on(event, listener);
-      }
-      for (const [event, listener] of nativeWindowListeners) windowEmitter.on(event, listener);
-      fireNativeHostEvent("onDidOpenMainWindow", webContents.id);
-      webContents.once("destroyed", () => {
+      const events = workbenches.register(extensionHostWindow, () => {
         for (const [event, listener] of webContentsListeners) {
           webContentsEmitter.removeListener(event, listener);
         }
@@ -2034,27 +2013,25 @@ export async function createNativeCodeHostMainBackend(
           windowEmitter.removeListener(event, listener);
         }
         extensionHostWindow.emit("closed");
-        onDidClose.fire(undefined);
-        onDidDestroy.fire(undefined);
-        onDidClose.dispose();
-        onDidDestroy.dispose();
-        agentCoordinator.resetWindow(webContents.id, false);
-        zipOperations.cancelWindow(webContents.id);
-        agentsWindowIds.delete(webContents.id);
-        windows.delete(webContents.id);
-        browserWindows.delete(webContents.id);
-        projectIdsByWindow.delete(webContents.id);
-        embeddedBounds.delete(webContents.id);
+        forgetWindow(windowId);
       });
+      browserWindows.set(windowId, {
+        id: windowId,
+        win: window,
+        webContents,
+        ...events,
+        ...(browserViewContainer ? { tabsBrowserViewContainer: browserViewContainer } : {}),
+        ...(workspaceId ? { openedWorkspace: { id: workspaceId } } : {}),
+        isDestroyed: () => webContents.isDestroyed(),
+      });
+      if (isAgentsWindow) agentsWindowIds.add(windowId);
+      if (projectId) projectIdsByWindow.set(windowId, projectId);
+      if (getBounds) embeddedBounds.set(windowId, getBounds);
+      for (const [event, listener] of webContentsListeners) webContentsEmitter.on(event, listener);
+      for (const [event, listener] of nativeWindowListeners) windowEmitter.on(event, listener);
+      fireNativeHostEvent("onDidOpenMainWindow", windowId);
     },
-    unregisterWindow(windowId) {
-      agentCoordinator.resetWindow(windowId, false);
-      zipOperations.cancelWindow(windowId);
-      agentsWindowIds.delete(windowId);
-      windows.delete(windowId);
-      browserWindows.delete(windowId);
-      projectIdsByWindow.delete(windowId);
-    },
+    unregisterWindow: workbenches.unregister,
     async handleURL(url) {
       const uri = modules.URI.parse(url);
       const requestedWindowId = /(?:^|&)windowId=(\d+)(?:&|$)/.exec(
@@ -2084,11 +2061,7 @@ export async function createNativeCodeHostMainBackend(
         onWillShutdown.fire(event);
       },
       () => {
-        windows.clear();
-        browserWindows.clear();
-        agentsWindowIds.clear();
-        projectIdsByWindow.clear();
-        embeddedBounds.clear();
+        workbenches.dispose();
         agentHostProcessManager.dispose();
         agentHostConfiguration.dispose();
         ptyHostService.dispose();
@@ -2108,7 +2081,6 @@ export async function createNativeCodeHostMainBackend(
         sharedProcess.dispose();
         disposables.dispose();
         ipcServer.dispose();
-        onWillLoadWindow.dispose();
         onWillShutdown.dispose();
       },
     ),

@@ -35,23 +35,24 @@ customization.
 
 Updates are performed on a dedicated branch (`chore/sync-vscode-<version>`) in the main checkout, never in a separate git worktree (worktrees copy the whole repository and exhaust the disk):
 
-1. **Pin exact upstream revision:** Verify the tag, full commit SHA, and release notes from `https://github.com/microsoft/vscode`. The 1.150.0 sync uses `c1c08d4bc39acf595a956a93846b9cd257d466af`, with 1.149.0 at `fd90a6deb021003d28f232fd2199a70348aa3d28` as its base.
+1. **Pin the upstream revision.** Verify the tag, full commit SHA and release notes. The [1.151.1 release](https://github.com/microsoft/vscode/releases/tag/1.151.1) uses `5333c1dd678257d8b3d71cbd683e0923ad2d3d0d`. The replay base is 1.150.0 at `c1c08d4bc39acf595a956a93846b9cd257d466af`.
 2. **Export reviewed fork delta:** Re-derive all Tabs additions, modifications, file modes, and binary assets against the exact upstream release that shipped in the previous embedded runtime. Exclude generated outputs, build caches, and dependencies. Refresh `vscode-main/` from that tag if the local snapshot is older.
 3. **Refresh comparison snapshot:** Extract the pristine upstream source into `vscode-main/` for clean diffing.
 4. **Refresh patched runtime:** Unpack the pristine upstream source into `tabs-code-oss/`, purge files removed upstream (`git diff --no-renames --diff-filter=D`), and semantically replay the reviewed Tabs fork patches.
-5. **Toolchain boundary:** Use Node/pnpm (Node v24) strictly inside `tabs-code-oss/` (upstream 1.146.0 migrated from npm to `pnpm@12.16.0`; 1.148.0 made the root, `extensions/` and `extensions/copilot` one workspace with pnpm's isolated linker, so Tabs CI reinstalls only the root project hoisted before packaging the runtime) and Bun/Vite+ strictly inside `tabs-app/`. Never run `npm` or `yarn` inside `tabs-app/`.
+5. **Use the pinned toolchains.** Code-OSS 1.151.1 uses Node 24.22.3 and pnpm 12.26.0. Compile the root, extensions and Copilot with the isolated linker. The installer uses a separate hoisted root install after packaging the extensions. Use Bun and Vite+ inside `tabs-app/`.
 6. **Compile and validate Code-OSS:**
    ```bash
    cd tabs-code-oss
    pnpm install --frozen-lockfile
-   pnpm run compile-client
-   node build/next/index.ts bundle --nls
+   pnpm run gulp compile-client
+   pnpm run gulp compile-build-without-mangling
+   test -s out-build/nls.messages.json || node build/next/index.ts bundle --nls
    pnpm run typecheck-client
    pnpm run hygiene
    ```
 7. **Production extension packaging:**
    ```bash
-   pnpm run compile-extensions-build
+   pnpm run gulp compile-extensions-build
    pnpm run gulp compile-copilot-extension-build
    pnpm run gulp compile-extension-media-build
    bun ../tabs-app/scripts/verify-code-oss-media.ts .build/extensions
@@ -65,6 +66,14 @@ production media command above runs after the production bundles and writes to
 `.build/extensions`; the artifact builder checks that tree and the staged
 payload. CI checks the media in the extracted Linux and Windows artifacts, and
 the macOS builder checks the mounted DMG.
+
+The packaged verifier runs `@vscode/vsce-sign/bin/vsce-sign` (`.exe` on Windows).
+When install scripts are disabled, materialize the target package from
+`build/pnpm-lock.yaml` on every packaging run, including a runtime cache hit.
+Check the target executable, noVNC client and license, extension lock modules
+and the executable macOS container wrapper in the final artifact. The
+`verify-code-oss-runtime.ts` command also checks the Copilot SDK for the
+selected architecture.
 
 ```bash
 cd ../tabs-app
@@ -108,10 +117,17 @@ checks, and launches an isolated Electron instance with a registered temporary
 project. It checks the native backend, real editor contents, Tabs radius CSS,
 and a real integrated terminal command. It also exercises Markdown source,
 Editor and Preview, rendered notebook output, and a local page in the
-Integrated Browser. The 1.150 native contract inventory covers 125 method names. Runtime checks
+Integrated Browser. The 1.151.1 native contract inventory covers 126 method names. Runtime checks
 exercise selected methods. The extension host receives its project identity
 from its registered workbench window, and the control broker rejects anonymous
 connections. The smoke test removes its temporary profile and workspace.
+
+One extension lock service is shared across project views. Check that the same
+extension waits in a second project while a different extension can proceed.
+Closing, reloading or crashing the first view must cancel its pending requests
+and release its held locks. A subframe navigation or fragment change must leave
+them in place. The native host acknowledges experiment assignments without
+recording them because Tabs disables Code-OSS telemetry.
 
 The Integrated Browser uses its owning workbench's native view as its
 container. Verify in the actual application window that it moves with the
