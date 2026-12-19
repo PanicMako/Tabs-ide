@@ -15,8 +15,9 @@ Existing outputs are unchanged: Windows x64 NSIS installer, Linux x64 AppImage, 
 - **Product Identity** (repository **variables**, copied verbatim from Partner Center → Product identity, never defaulted): `TABS_APPX_IDENTITY_NAME`, `TABS_APPX_PUBLISHER`, `TABS_APPX_PUBLISHER_DISPLAY_NAME`. The build and manifest verification fail loudly if any is missing or malformed.
 - The app disables its NSIS updater when `process.windowsStore` is true; the Store handles updates. NSIS self-updates are untouched.
 
-### Automatic submission on every release
-`release.yml` does it end to end:
+### Automatic submission on release
+Manual runs of **Release Desktop** can set `skip_microsoft_store=true` to publish on GitHub and leave Partner Center untouched. The build still produces the Store package for later use. By default, `release.yml` submits eligible releases automatically.
+
 1. The `build` matrix has a **Package · Windows x64 · Microsoft Store AppX** leg (`target: appx`). It verifies the manifest and payload and uploads `Tabs-<version>-x64.appx` as the `store-win-x64-appx` artifact. It is `continue-on-error`, so a Store packaging failure never blocks the GitHub release, and its artifact name is outside the `desktop-*` pattern, so it is never attached to the release.
 2. After **Publish GitHub Release** succeeds, the `microsoft_store` job installs the Microsoft Store Developer CLI (`microsoft/microsoft-store-apppublisher`), signs in to Partner Center and runs `msstore publish <package>.msix -id 9P8P9XTGZQM9`. That creates a new submission from the last published one (listing, pricing, availability kept; any pending draft is discarded), swaps the package and commits it for certification.
 3. Skipped with a notice for prerelease versions (`x.y.z-…`): the Store version is `x.y.z.0`, so a prerelease would collide with its final release. Skipped with a warning when the credentials below are missing. Not run for the v2.0.0 replacement path.
