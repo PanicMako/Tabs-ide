@@ -103,6 +103,7 @@ const WRITE_CLIPBOARD_TEXT_CHANNEL = "desktop:clipboard:write-text";
 const READ_CLIPBOARD_TEXT_CHANNEL = "desktop:clipboard:read-text";
 const DESKTOP_CAPTURE_SCREEN_CHANNEL = "desktop:capture:screen";
 const DESKTOP_CAPTURE_GET_PERMISSION_CHANNEL = "desktop:capture:get-permission";
+const PHYSICAL_INPUT_STOP_SHORTCUT_CHANNEL = "desktop:physical-input:stop-shortcut";
 const DESKTOP_CAPTURE_REQUEST_PERMISSION_CHANNEL = "desktop:capture:request-permission";
 const HOST_POWER_GET_CHANNEL = "desktop:host-power:get";
 const HOST_POWER_CHANGED_CHANNEL = "desktop:host-power:changed";
@@ -251,6 +252,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   readClipboardText: (type) => ipcRenderer.invoke(READ_CLIPBOARD_TEXT_CHANNEL, type),
   getDesktopCapturePermissionStatus: () =>
     ipcRenderer.invoke(DESKTOP_CAPTURE_GET_PERMISSION_CHANNEL),
+  getPhysicalInputStopShortcut: () => ipcRenderer.invoke(PHYSICAL_INPUT_STOP_SHORTCUT_CHANNEL),
   requestDesktopCapturePermission: () =>
     ipcRenderer.invoke(DESKTOP_CAPTURE_REQUEST_PERMISSION_CHANNEL),
   captureDesktopScreen: (options) => ipcRenderer.invoke(DESKTOP_CAPTURE_SCREEN_CHANNEL, options),

@@ -22,7 +22,14 @@ export interface ComputerTreeDiff {
  * Describes `next` as changes against `previous`. Returns null whenever the diff could hide where
  * a control lives (added, moved or re-parented elements) or would not be shorter than the tree.
  */
-export function diffComputerTreeText(previous: string, next: string): ComputerTreeDiff | null {
+export function diffComputerTreeText(
+  previous: string,
+  next: string,
+  references?: {
+    readonly before: readonly (string | null)[];
+    readonly after: readonly (string | null)[];
+  },
+): ComputerTreeDiff | null {
   const before = parseComputerTreeText(previous);
   const after = parseComputerTreeText(next);
   if (before.elements.length === 0 || after.elements.length === 0) {
@@ -47,6 +54,12 @@ export function diffComputerTreeText(previous: string, next: string): ComputerTr
     if (old.lines.join("\n") !== element.lines.join("\n")) {
       changed += 1;
       body.push(...element.lines.map((line) => `~ ${line}`));
+    } else if (
+      references &&
+      references.before[element.index - 1] !== references.after[element.index - 1]
+    ) {
+      // A different control with the same label cannot be described as unchanged.
+      return null;
     }
   }
   const removedIndexes = before.elements

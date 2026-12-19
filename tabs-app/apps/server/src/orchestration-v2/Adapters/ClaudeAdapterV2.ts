@@ -143,6 +143,7 @@ import {
   type EventNdjsonLogger,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
+import { summarizeClaudeSdkMessage } from "../../provider/NativeProtocolLogging.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
 import {
   claudeRateLimitEventToUpdate,
@@ -799,6 +800,18 @@ export function makeClaudeAgentSdkProtocolLogger(input: {
 
   return (event) => {
     if (!shouldPersistProviderEvent("native", event)) return Effect.void;
+    const { direction, payload } = event;
+    const diagnostic =
+      direction === "incoming" &&
+      payload.type !== "session.forked" &&
+      payload.type !== "subagent.found"
+        ? { ...event, payload: summarizeClaudeSdkMessage(payload) }
+        : payload.type === "prompt.offer"
+          ? {
+              ...event,
+              payload: { type: payload.type, message: summarizeClaudeSdkMessage(payload.message) },
+            }
+          : event;
     return nativeEventLogger
       .write(
         {
@@ -806,7 +819,7 @@ export function makeClaudeAgentSdkProtocolLogger(input: {
           protocol: CLAUDE_AGENT_SDK_QUERY_PROTOCOL,
           kind: "protocol",
           providerSessionId: input.providerSessionId,
-          event: boundProviderEventForLogging(event),
+          event: boundProviderEventForLogging(diagnostic),
         },
         input.threadId,
       )

@@ -116,6 +116,7 @@ const SHORT_LABELS: Record<QuickActionId, string> = {
   "browser-stop": "Stop agent",
   "attach-surface": "Use this",
   "attach-open-browser": "Attach tab",
+  "attach-desktop-window": "Choose window",
   "attach-running-device": "Attach device",
   "review-browser-selection": "Review text",
   "device-my-turn": "Device takeover",

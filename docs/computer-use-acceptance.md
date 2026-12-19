@@ -2,11 +2,11 @@
 
 ## Evidence levels
 
-- No run so far used the Tabs desktop app with a model choosing actions.
-- The strongest runs used real emulators with the production server services and a standalone Chromium.
-- "Agent-led" runs used scripted tool calls, not a model choosing actions.
-- The paired Codex desktop benchmark has not been run. Only a tool-inventory probe exists.
-- The workspace runs skipped tests: 46 on the server and 35 on the desktop.
+- Start with [a selected passage, a read-only window and Codex native](computer-use-demo.md#try-a-selection-then-a-window). The device exercises below have separate prerequisites.
+- The native fixtures ran against real AppKit windows on macOS and GTK and Qt apps on Linux. The Windows checks used PowerShell simulations. The device exercises used emulators, production server services and standalone Chromium.
+- The Codex bridge ran real app-server processes against scripted local model replies. The “agent-led” runs use scripted tool calls. A separate check confirmed the installed Codex plugin’s desktop tool registration without a signed-in desktop action.
+- A complete Tabs desktop session with a model choosing actions and the paired Codex desktop benchmark remain open.
+- On December 19, all 270 Chromium tests in seven renderer suites and 124 focused server tests passed. A missing or stale physical input review now requires a fresh choice. The desktop build and all 16 workspace typecheck tasks passed. The [verification log](computer-use-evidence.md#verification-from-this-checkout) describes the packaged worker and native checks.
 - The Dec 2 focused rerun passed all 446 tests on the integration checkout at `246ae2a8b` with the opt-in Chromium cases enabled. It covered the desktop browser host, device replay, browser workflow journal, saved-result links, and timeline. Earlier full-suite and live fixture results apply to their recorded revisions.
 
 Full results and log links are in [computer-use-evidence.md](computer-use-evidence.md).
@@ -58,6 +58,8 @@ Use the separate checkout fixture at `http://127.0.0.1:61106/Work` for checkout.
 | [macOS native fixture](computer-use-evidence.md#native-smoke-fixtures) | Verify authorized Retina capture and foreground input. With displays at different scales, move the same window and check that the earlier coordinates are rejected. |
 | [Windows native fixture (Preview)](computer-use-evidence.md#native-smoke-fixtures) | Verify live UI Automation, foreground input, scoped capture, capture refusal, and moving the window between monitors with different DPI. |
 | [Linux native fixture](computer-use-evidence.md#native-smoke-fixtures) | In a graphical X11 session with two displays at different scales, verify refusal after moving the selected window. The live Xorg fixture already exercised stale geometry on two virtual outputs. |
+| [Codex native](computer-use-demo.md#try-a-selection-then-a-window) | Confirm the controller in a signed-in conversation, review Codex’s own approval and verify the result in Calculator. |
+| [Emergency stop](computer-use-evidence.md#correct-one-click) | With Tabs in the background, interrupt a drag in a disposable window. Confirm that the button is released, window access ends and the interrupted action is never repeated. |
 | [Paired Codex desktop benchmark](computer-use-evidence.md#reference-points-and-codex-benchmark-protocol) | Run matching export, checkout and submission tasks in both desktop products. Record verified artifacts, wrong targets, duplicate effects, unprompted focus losses, and time from correction to receipt. Record missing controls when the product cannot run a scenario. |
 
 ## Automated evidence

@@ -941,7 +941,16 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                                       title: error.message,
                                       actionProps: {
                                         children: "Attach a window",
-                                        onClick: () => requestNativeWindowAttach(where),
+                                        onClick: () => {
+                                          if (!requestNativeWindowAttach(where)) {
+                                            toastManager.add({
+                                              type: "warning",
+                                              title: "Couldn’t open the window picker",
+                                              description:
+                                                "Open Desktop window in the original conversation. If it’s missing, check Computer use in Settings → Labs.",
+                                            });
+                                          }
+                                        },
                                       },
                                     });
                                   else toastManager.add({ type: "error", title: error.message });

@@ -72,7 +72,7 @@ export const QUICK_ACTIONS = [
   {
     id: "add-to-conversation",
     label: "Add to conversation",
-    detail: "Attach a tab, device or selection to this conversation",
+    detail: "Attach a tab, desktop window, device or selection",
     group: "Workspace",
     icon: "attach",
   },
@@ -256,6 +256,13 @@ export const INTERNAL_ACTIONS = [
     detail: "Move a live browser tab from another conversation in this project",
     group: "Workspace",
     icon: "browser",
+  },
+  {
+    id: "attach-desktop-window",
+    label: "Choose a desktop window",
+    detail: "Share selected text or review access to one desktop window",
+    group: "Workspace",
+    icon: "window",
   },
   {
     id: "attach-running-device",
@@ -707,6 +714,13 @@ export const DEFAULT_SUB_ACTIONS: readonly QuickSubAction[] = [
     parentId: "add-to-conversation",
     actionId: "attach-open-browser",
     label: "Open browser tab",
+    query: "",
+  },
+  {
+    id: "attach-desktop",
+    parentId: "add-to-conversation",
+    actionId: "attach-desktop-window",
+    label: "Desktop window",
     query: "",
   },
   {

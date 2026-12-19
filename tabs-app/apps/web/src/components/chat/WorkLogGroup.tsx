@@ -8,6 +8,7 @@ import {
   GlobeIcon,
   InfoIcon,
   type LucideIcon,
+  MonitorIcon,
   SquarePenIcon,
   TerminalIcon,
   UsersIcon,
@@ -42,6 +43,7 @@ const STEP_STYLE: Record<WorkStepKind, { readonly icon: LucideIcon; readonly til
   read: { icon: EyeIcon, tile: "bg-foreground/[0.04] text-muted-foreground" },
   search: { icon: GlobeIcon, tile: "bg-foreground/[0.06] text-foreground/70" },
   tool: { icon: WrenchIcon, tile: "bg-foreground/[0.06] text-foreground/70" },
+  computer: { icon: MonitorIcon, tile: "bg-foreground/[0.06] text-foreground/70" },
   agent: { icon: UsersIcon, tile: "bg-foreground/[0.06] text-foreground/70" },
   thinking: { icon: BotIcon, tile: "bg-foreground/[0.04] text-muted-foreground" },
   error: { icon: CircleAlertIcon, tile: "bg-destructive/10 text-destructive" },
@@ -55,6 +57,7 @@ const ACTIVE_LABEL: Record<WorkStepKind, string> = {
   read: "Reading",
   search: "Hunting",
   tool: "Tinkering",
+  computer: "Working",
   agent: "Delegating",
   thinking: "Thinking",
   error: "In progress",
@@ -93,7 +96,7 @@ function stepDetail(entry: WorkLogEntry): string | null {
 
 /** Why a failed step failed. Shown on its own line because the inline detail is the command. */
 function stepFailure(entry: WorkLogEntry): string | null {
-  if (entry.tone !== "error") return null;
+  if (entry.tone !== "error" || entry.toolSurface) return null;
   const reason = entry.detail?.trim();
   if (!reason || reason === entry.command) return null;
   return reason;
@@ -421,7 +424,10 @@ export const WorkLogGroup = memo(function WorkLogGroup(props: {
               conversationThreadId={props.conversationThreadId}
               active={
                 entry.reasoningStreaming ??
-                (active && index === visible.length - 1 && entry.tone !== "error")
+                (active &&
+                  index === visible.length - 1 &&
+                  entry.tone !== "error" &&
+                  (!entry.toolSurface || entry.taskStatus === "running"))
               }
             />
           ))}

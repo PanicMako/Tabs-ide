@@ -213,6 +213,31 @@ describe("composerDraftStore files", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("swaps only the requested files atomically and preserves earlier snapshots", () => {
+    const store = useComposerDraftStore.getState();
+    const keep = makeFile("keep");
+    const original = makeFile("original");
+    const replacement = makeFile("replacement");
+    const ids = new Set([original.id]);
+    store.addFiles(threadId, [original, keep]);
+    const previous = useComposerDraftStore.getState().draftsByThreadId[threadId]!;
+    const updates = vi.fn();
+    const stop = useComposerDraftStore.subscribe(updates);
+    try {
+      store.addFiles(threadId, [keep], ids);
+      expect(updates).not.toHaveBeenCalled();
+      store.addFiles(threadId, [replacement], ids);
+      expect(updates).toHaveBeenCalledOnce();
+      expect(previous.files).toEqual([original, keep]);
+      expect(useComposerDraftStore.getState().draftsByThreadId[threadId]?.files).toEqual([
+        keep,
+        replacement,
+      ]);
+    } finally {
+      stop();
+    }
+  });
+
   it("stages, removes, and clears file attachments", () => {
     const store = useComposerDraftStore.getState();
     store.addFiles(threadId, [makeFile("file-1"), makeFile("file-2", "report.pdf")]);

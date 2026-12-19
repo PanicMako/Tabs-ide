@@ -4,7 +4,7 @@
  */
 export const AGENT_CONTROL_EVENT = "tabs:agent-control";
 
-/** Detail: { environmentId, threadId }. Handled by the workspace shell. */
+/** The physical input indicator sends the full SurfaceLocation to the workspace shell. */
 export const OPEN_THREAD_EVENT = "tabs:open-thread";
 
 export type AgentControlRequest = "takeOver" | "stopAll";

@@ -38,6 +38,11 @@ class Controller: NSObject {
     @objc func saveSibling(_ sender: NSButton) {
         sender.title = "Saved sibling item"
     }
+    @objc func exportReport(_ sender: NSButton) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+            sender.title = "Report ready"
+        }
+    }
 }
 let controller = Controller()
 button.target = controller
@@ -48,6 +53,24 @@ cover.frame = button.frame
 let ordinary = NSTextField(frame: NSRect(x: 20, y: 150, width: 180, height: 28))
 ordinary.setAccessibilityLabel("Fixture text field")
 ordinary.stringValue = "fixturetext"
+// NSTextView owns its selection even without the key window's shared field editor.
+let excerpt = NSTextView(frame: NSRect(x: 20, y: 95, width: 180, height: 48))
+excerpt.isRichText = false
+// AppKit can advertise a missing AXIdentifier as a generic AX error.
+// Use an identifiable editor. The adapter rejects an unreadable identity.
+excerpt.setAccessibilityIdentifier("fixture-excerpt")
+excerpt.setAccessibilityLabel("Fixture excerpt")
+// Put the selected range beyond the whole-field read limit and after surrogate pairs.
+excerpt.string = String(repeating: "Draft 💡\n", count: 2_000) + "Private opening 💡東京📊\n2 / 大阪📊\n3 private tail"
+let exportButton = NSButton(title: "Export report", target: controller, action: #selector(Controller.exportReport(_:)))
+exportButton.frame = NSRect(x: 214, y: 150, width: 180, height: 36)
+let toggle = NSButton(checkboxWithTitle: "Include headers", target: nil, action: nil)
+let section = NSView(frame: NSRect(x: 216, y: 104, width: 180, height: 30))
+section.setAccessibilityElement(true)
+section.setAccessibilityRole(.group)
+section.setAccessibilityLabel("Report A")
+toggle.frame = section.bounds
+section.addSubview(toggle)
 let secure = NSSecureTextField(frame: NSRect(x: 20, y: 100, width: 180, height: 28))
 secure.setAccessibilityLabel("Fixture password field")
 secure.stringValue = "fixture-only-password"
@@ -82,10 +105,37 @@ Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
             window.contentView?.addSubview(secure)
         } else if request == "unprotect" {
             secure.removeFromSuperview()
-        } else if request == "focus-text" && app.isActive && window.isKeyWindow {
+        } else if request == "show-excerpt" || request == "restore-excerpt" {
+            if request == "show-excerpt" { window.contentView?.addSubview(excerpt) }
+            excerpt.setSelectedRange((excerpt.string as NSString).range(of: "東京📊\n2"))
+        } else if request == "select-entire-excerpt" {
+            excerpt.setSelectedRange(NSRange(location: 0, length: excerpt.string.utf16.count))
+        } else if request == "change-excerpt" {
+            excerpt.setSelectedRange((excerpt.string as NSString).range(of: "大阪📊\n3"))
+        } else if request == "hide-excerpt" {
+            excerpt.removeFromSuperview()
+        } else if request == "show-report" {
+            window.contentView?.addSubview(ordinary)
+            window.contentView?.addSubview(exportButton)
+            window.contentView?.addSubview(section)
+        } else if request == "switch-report" {
+            section.setAccessibilityLabel("Report B")
+        } else if request == "complete-early" {
+            ordinary.stringValue = "Report already published"
+        } else if request == "start-draft" {
+            ordinary.stringValue = String(repeating: "x", count: 120) + "a"
+        } else if request == "revise-draft" {
+            ordinary.stringValue = String(repeating: "x", count: 120) + "b"
+        } else if request == "hide-report" {
+            ordinary.removeFromSuperview()
+            ordinary.stringValue = "fixturetext"
+            exportButton.removeFromSuperview()
+            section.removeFromSuperview()
+        } else if (request == "focus-text" || request == "select-text") && app.isActive && window.isKeyWindow {
             window.contentView?.addSubview(ordinary)
             if window.makeFirstResponder(ordinary) {
-                ordinary.currentEditor()?.selectedRange = NSRange(location: "fixture".utf16.count, length: 0)
+                ordinary.currentEditor()?.selectedRange = NSRange(location: "fixture".utf16.count,
+                    length: request == "select-text" ? "text".utf16.count : 0)
             }
         } else if request == "focus-secure" && app.isActive && window.isKeyWindow {
             window.contentView?.addSubview(secure)
@@ -116,9 +166,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ComputerUseError } from "./apps/server/src/computerUse/ComputerUseError.ts";
+import { make as makeComputer } from "./apps/server/src/computerUse/ComputerUseService.ts";
 import { JXA_RUNTIME } from "./apps/server/src/computerUse/jxaScript.ts";
 import { parseKeySpec } from "./apps/server/src/computerUse/keySpec.ts";
 import { NativeWindows } from "./apps/server/src/computerUse/nativeWindows.ts";
+import { controlRegion } from "./apps/server/src/computerUse/windowImage.ts";
 const server = process.cwd() + "/apps/server";
 const Effect = await import(Bun.resolveSync("effect/Effect", server));
 const Semaphore = await import(Bun.resolveSync("effect/Semaphore", server));
@@ -172,17 +224,56 @@ function run() {
   return JSON.stringify({ pid: Number($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier) });
 }`).pid;
 const app = { kind: "window", id: bound.id };
+if (frontmostPid() !== pid) {
+  const status = invoke({ app, op: "windowFrame", native: { foreground: false } });
+  assert.equal(status.frontmost, false);
+  assert.notEqual(frontmostPid(), pid);
+  console.log(JSON.stringify({ focusCheckedInBackground: true }));
+}
 const read = invoke({ app, op: "snapshot", maxNodes: 80, native: { foreground: false } });
 if (!read.ok) {
   console.log(JSON.stringify(read));
   process.exit(1);
 }
 const snapshot = read.snapshot;
+assert.equal(snapshot.truncated, false);
+// Simulate an AX timeout only while reading this real AppKit window's children.
+const partialRuntime = fixtureRuntime.replace(
+  "var err = $.AXUIElementCopyAttributeValue(el, $(name), ref);",
+  "var err = name === 'AXChildren' && $.CFEqual(el, exactWindow) ? -25204 : $.AXUIElementCopyAttributeValue(el, $(name), ref);",
+);
+const partial = invoke({ app, op: "snapshot", maxNodes: 80, native: { foreground: false } }, partialRuntime);
+assert.ok(partial.ok);
+assert.equal(partial.snapshot.truncated, true);
+assert.doesNotMatch(partial.snapshot.treeText, /Save test item/);
+console.log(JSON.stringify({ incompleteChildReadDetected: true }));
 const match = snapshot.treeText.match(/^\s*(\d+) Button "Save test item"/m);
 console.log(JSON.stringify({ exactSnapshot: snapshot.window.key === app.id, frame: snapshot.window.frame, scale: snapshot.scale, buttonFound: !!match }));
 if (!match) { console.log(snapshot.treeText); process.exit(1); }
 const screenshotPath = marker + ".png";
 const captureScope = { foreground: false, frame: snapshot.window.frame, display: snapshot.display, scale: snapshot.scale };
+// Resolve a real button through Accessibility even when the host does not grant pixel access.
+const index = Number(match[1]);
+const buttonTarget = { app, elementIndex: index, maxNodes: 80,
+  native: { ...captureScope, elements: { [index]: snapshot.elements[index - 1] } } };
+const readField = (before, elementIndex, selectionOnly = false) => invoke({
+  app, op: "readText", elementIndex, maxNodes: 80, selectionOnly,
+  native: { foreground: false, frame: before.window.frame, title: before.window.title,
+    ...(selectionOnly ? { focused: before.elements[elementIndex - 1] } : {}),
+    display: before.display, scale: before.scale, elements: { [elementIndex]: before.elements[elementIndex - 1] } },
+}, fixtureRuntime + noPhysicalInput);
+assert.equal(readField(snapshot, index).code, "unsupported_capability");
+const controlProbe = fixtureRuntime + `
+snapshot = function (app) { return screenshotControlFrame(app, nativeRequest); };
+`;
+const bounds = invoke({ ...buttonTarget, op: "snapshot" }, controlProbe);
+assert.ok(bounds.ok, JSON.stringify(bounds));
+const buttonCrop = controlRegion(snapshot.window.frame, bounds.snapshot);
+assert.ok(buttonCrop && buttonCrop.width > 0 && buttonCrop.width < bound.frame.width && buttonCrop.height < bound.frame.height);
+const changedControl = invoke({ ...buttonTarget, op: "snapshot",
+  native: { ...captureScope, elements: { [index]: "stale" } } }, controlProbe);
+assert.equal(changedControl.code, "stale_observation");
+console.log(JSON.stringify({ buttonCrop, staleCloseUpRefused: true }));
 const captureGuardProbe = fixtureRuntime + `
 var realCaptureGuard = checkScreenshotContent;
 canCapture = function () { return true; };
@@ -203,6 +294,9 @@ if (listing.permissions.capabilities.windowCapture) {
   assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
   assert.equal(png.readUInt32BE(16), snapshot.window.frame.width * snapshot.scale);
   assert.equal(png.readUInt32BE(20), snapshot.window.frame.height * snapshot.scale);
+  const scoped = invoke({ ...buttonTarget, op: "screenshot", path: marker + ".button.png" });
+  assert.ok(scoped.ok, JSON.stringify(scoped));
+  assert.deepEqual(controlRegion(snapshot.window.frame, scoped.action.controlFrame), buttonCrop);
 } else {
   assert.equal(capture.code, "permission_denied");
   assert.equal(existsSync(screenshotPath), false);
@@ -214,8 +308,11 @@ const protectedRead = invoke({ app, op: "snapshot", maxNodes: 80, native: captur
 assert.ok(protectedRead.ok, JSON.stringify(protectedRead));
 const secureField = protectedRead.snapshot.treeText.match(/^\s*(\d+) TextField\/SecureTextField.*\(secure\)/m);
 assert.ok(secureField, protectedRead.snapshot.treeText);
-assert.doesNotMatch(protectedRead.snapshot.treeText, /fixture-only-password/);
+assert.doesNotMatch(JSON.stringify(protectedRead.snapshot), /fixture-only-password|Fixture password field/);
 const secureIndex = Number(secureField[1]);
+const protectedText = readField(protectedRead.snapshot, secureIndex);
+assert.equal(protectedText.code, "sensitive_field");
+assert.doesNotMatch(JSON.stringify(protectedText), /fixture-only-password|Fixture password field/);
 const refused = invoke({ app, op: "setValue", value: "fixture-replacement", elementIndex: secureIndex,
   maxNodes: 80, native: { ...captureScope, elements: { [secureIndex]: protectedRead.snapshot.elements[secureIndex - 1] } } });
 assert.equal(refused.code, "sensitive_field");
@@ -231,7 +328,7 @@ if (listing.permissions.capabilities.windowCapture) {
   assert.equal(existsSync(protectedPath + ".capture.png"), false);
 }
 await fixtureAction("unprotect");
-console.log(JSON.stringify({ secureFieldRedacted: true, secureInputRefused: true,
+console.log(JSON.stringify({ secureFieldRedacted: true, secureInputRefused: true, secureReadRefused: true,
   captureGuardPassedOnSafeWindow: true, captureGuardRefusedSecureWindow: true,
   secureCaptureRefused: listing.permissions.capabilities.windowCapture ? true : null }));
 
@@ -246,7 +343,6 @@ console.log(JSON.stringify({ screenRecording: listing.permissions.screenRecordin
   windowCapture: capture.ok ? "verified" : capture.code,
   foregroundInput: listing.permissions.capabilities.foregroundInput,
   backgroundPhysicalAction: foreground.code }));
-const index = Number(match[1]);
 const packet = { app, op: "click", target: { kind: "element", index }, clickCount: 1, button: "left", maxNodes: 80, foreground: false,
   native: { foreground: false, frame: snapshot.window.frame, display: snapshot.display, scale: snapshot.scale, elements: { [index]: snapshot.elements[index - 1] } } };
 const stale = invoke({ ...packet, native: { ...packet.native, scale: snapshot.scale + 1 } });
@@ -311,7 +407,12 @@ const threadId = "native-correction-fixture";
 const siblingThreadId = "native-correction-sibling";
 const run = Effect.runPromise;
 const canTestForeground = listing.permissions.capabilities.foregroundInput;
-const attached = await run(windows.control({ op: "attach", threadId, windowId: bound.id, foreground: canTestForeground }));
+const current = await run(windows.control({ op: "list", threadId }));
+const attached = await run(windows.control({
+  op: "attach", threadId, windowId: bound.id, foreground: canTestForeground,
+  reviewedWindow: current.windows.find(window => window.id === bound.id),
+  replaces: null, foregroundReviewId: current.foregroundReviewId,
+}));
 const selected = { kind: "attachment", selector: attached.grant.selector };
 const occupied = await run(Effect.flip(windows.control({
   op: "attach", threadId: siblingThreadId, windowId: bound.id, foreground: false,
@@ -429,6 +530,180 @@ console.log(JSON.stringify({ exactWindowCorrection: true, independentlyAttached:
   correctionObservedMs, siblingClickMs,
   lostReplyRetryRefused: true, siblingDispatches }));
 
+// Exercise the same service that backs the model tools. Only the disposable PID
+// is visible, and no mouse or keyboard event can be posted in this trial.
+await fixtureAction("show-report");
+const foregroundBeforeReport = frontmostPid();
+const excerptSource = "Draft 💡\n".repeat(2_000) + "Private opening 💡東京📊\n2 / 大阪📊\n3 private tail";
+let reportPresses = 0;
+let reportObservations = 0;
+const computer = await run(makeComputer(async request => {
+  assert.ok(["listWindows", "snapshot", "click", "setValue", "readText"].includes(request.op));
+  assert.ok(!request.foreground && !request.native?.foreground);
+  if (request.op !== "listWindows") assert.equal(request.app.id, bound.id);
+  if (request.op === "readText") {
+    assert.equal(request.selectionOnly, true);
+    if (!request.native.selectionScope) assert.equal(request.native.focused, undefined);
+    assert.ok(request.native.elements[request.elementIndex]);
+  }
+  if (request.op === "click") reportPresses++;
+  if (request.op === "snapshot") reportObservations++;
+  const reply = invoke(request, fixtureRuntime + noPhysicalInput);
+  if (request.op === "snapshot" && request.native?.selectionScope) {
+    assert.doesNotMatch(reply.snapshot.treeText, /Draft|Private opening|private tail|東京|大阪|value=/);
+    assert.equal(reply.snapshot.elements.filter(Boolean).length, reply.snapshot.selectionElementIndex ? 1 : 0);
+  }
+  if (request.op === "readText" && reply.ok) {
+    const text = reply.fieldText.selectedText;
+    assert.ok(text === "東京📊\n2" || text === "大阪📊\n3");
+    const start = excerptSource.indexOf(text);
+    assert.ok(start > 10_000);
+    assert.deepEqual(reply, { ok: true, fieldText: { selectedText: text, fieldLength: excerptSource.length,
+      selection: { start, end: start + text.length } } });
+  }
+  return { stdout: JSON.stringify(reply), stderr: "" };
+}, "darwin"));
+// Switch to the picker while the editor stays in the background. The
+// reviewed copy is the entire response and creates no continuing access.
+await fixtureAction("show-excerpt");
+const choices = await run(computer.control({ op: "list", threadId }));
+const reviewedWindow = choices.windows.find(choice => choice.id === bound.id);
+assert.ok(reviewedWindow);
+const reviewStart = performance.now();
+const preview = await run(computer.control({ op: "reviewSelection", threadId, reviewedWindow }));
+const reviewMs = Math.round(performance.now() - reviewStart);
+assert.deepEqual(preview, { grant: null, selectionPreview: { windowId: bound.id, text: "東京📊\n2" } });
+await fixtureAction("select-entire-excerpt");
+const oversized = await run(Effect.flip(computer.control({ op: "reviewSelection", threadId, reviewedWindow })));
+assert.equal(oversized.code, "selection_too_long");
+assert.doesNotMatch(oversized.message, /private|Draft|東京|大阪|snapshot/i);
+await fixtureAction("restore-excerpt");
+assert.equal(computer.grant(threadId), undefined);
+assert.deepEqual(await run(computer.control({ op: "status", threadId })), { grant: null });
+assert.equal(frontmostPid(), foregroundBeforeReport);
+console.log(JSON.stringify({ oneTimeSelection: true, reviewMs, noGrant: true, oversizedPreviewRefused: true,
+  noPreviewInStatus: true, foregroundAppUnchanged: true }));
+const reportGrant = await run(computer.control({ op: "attach", threadId, windowId: bound.id, foreground: false }));
+const reportApp = { kind: "attachment", selector: reportGrant.grant.selector };
+const find = async (role, label, state, within) => {
+  const result = await run(computer.execute({ ...inspect, app: reportApp }, threadId, { control: { role, label, state, within } }));
+  assert.equal(result.matchCount, 1, result.tree);
+  assert.ok(result.matchingIndexes[0], result.tree);
+  return { observationId: result.observationId, index: result.matchingIndexes[0] };
+};
+// Read the same selection by index through a separate, explicit grant.
+assert.ok(foregroundBeforeReport > 0 && foregroundBeforeReport !== pid);
+const excerptField = await find("TextArea");
+const excerptView = invoke({ app, op: "snapshot", maxNodes: 80, native: { foreground: false } }).snapshot;
+const tooLarge = readField(excerptView, excerptField.index);
+assert.equal(tooLarge.code, "unsupported_capability");
+assert.equal(tooLarge.fieldText, undefined);
+const selectedPage = (field, start) => computer.execute({
+  op: "readText", app: reportApp, elementIndex: field.index, maxNodes: 80,
+  selectionOnly: true, start, maxCharacters: 3,
+}, threadId, { observationId: field.observationId });
+const excerptFirst = await run(selectedPage(excerptField, 0));
+assert.deepEqual(excerptFirst, { observationId: excerptField.observationId, treeIsDiff: false,
+  textPage: { scope: "selection", text: "東京📊", totalCharacters: 5, start: 0, nextStart: 3 } });
+const excerptLast = await run(selectedPage(excerptField, excerptFirst.textPage.nextStart));
+assert.deepEqual(excerptLast, { observationId: excerptField.observationId, treeIsDiff: false,
+  textPage: { scope: "selection", text: "\n2", totalCharacters: 5, start: 3 } });
+assert.equal(frontmostPid(), foregroundBeforeReport);
+// Only the range changes. The field, value and number of selected characters stay fixed.
+await fixtureAction("change-excerpt");
+const staleExcerpt = await run(Effect.flip(selectedPage(excerptField, 0)));
+assert.equal(staleExcerpt.code, "stale_observation");
+assert.doesNotMatch(JSON.stringify(staleExcerpt), /Private opening|private tail|東京|大阪/);
+const revisedField = await find("TextArea");
+assert.equal(revisedField.index, excerptField.index);
+assert.deepEqual((await run(selectedPage(revisedField, 0))).textPage,
+  { scope: "selection", text: "大阪📊", totalCharacters: 5, start: 0, nextStart: 3 });
+await fixtureAction("hide-excerpt");
+assert.equal(frontmostPid(), foregroundBeforeReport);
+console.log(JSON.stringify({ backgroundIndexedSelection: true, unicodePages: 2,
+  sourceFieldUnits: excerptSource.length, nativeExcerptOnly: true, wholeFieldRefused: true,
+  staleRangeRefused: true, newRangeConfirmed: true, foregroundAppUnchanged: true }));
+const input = await find("TextField", "Fixture text field");
+const written = await run(computer.execute({
+  op: "setValue", app: reportApp, value: "Résumé — 東京", elementIndex: input.index, maxNodes: 80,
+}, threadId, { observationId: input.observationId }));
+assert.equal(written.delivery, "background");
+assert.equal(written.verificationState, "verified", written.verification);
+assert.match(written.tree, /Résumé — 東京/);
+// The window, identity, geometry and rendered prefix all stay the same.
+// A human edit after observation must win over the pending replacement.
+await fixtureAction("start-draft");
+const draft = await find("TextField", "Fixture text field");
+const draftView = invoke({ app, op: "snapshot", maxNodes: 80, native: { foreground: false } }).snapshot;
+assert.match(draftView.treeText, /x{100}\.\.\./);
+const completeDraft = readField(draftView, draft.index);
+assert.deepEqual(completeDraft, { ok: true, fieldText: { value: "x".repeat(120) + "a" } });
+await fixtureAction("revise-draft");
+const changedDraft = readField(draftView, draft.index);
+assert.equal(changedDraft.code, "stale_observation");
+assert.equal(changedDraft.fieldText, undefined);
+const staleWrite = await run(Effect.flip(computer.execute({
+  op: "setValue", app: reportApp, value: "outdated replacement", elementIndex: draft.index, maxNodes: 80,
+}, threadId, { observationId: draft.observationId })));
+assert.equal(staleWrite.code, "stale_observation");
+const preserved = await run(computer.execute({ ...inspect, app: reportApp }, threadId));
+assert.match(preserved.tree, /x{100}\.\.\./);
+assert.doesNotMatch(preserved.tree, /outdated replacement/);
+// The app changes reports without moving, replacing or relabeling the checkbox.
+const previous = await find("CheckBox", "Include headers", "unchecked", "Report A");
+await fixtureAction("switch-report");
+const wrongReport = await run(Effect.flip(computer.execute(click(reportApp, previous.index), threadId, {
+  observationId: previous.observationId,
+})));
+assert.equal(wrongReport.code, "stale_observation");
+const refusedPresses = reportPresses;
+const checkbox = await find("CheckBox", "Include headers", "unchecked", "Report B");
+assert.equal(checkbox.index, previous.index);
+const checked = await run(computer.execute(click(reportApp, checkbox.index), threadId, {
+  observationId: checkbox.observationId,
+  expect: { control: { label: "Include headers", state: "checked" } },
+}));
+assert.equal(checked.verificationState, "verified", checked.tree);
+const alreadyChecked = await run(Effect.flip(computer.execute(click(reportApp, checkbox.index), threadId, {
+  observationId: checked.observationId,
+  expect: { control: { label: "Include headers", state: "checked" } },
+})));
+assert.match(alreadyChecked.message, /already holds/);
+assert.equal(reportPresses - refusedPresses, 1);
+// Completion elsewhere in the app must prevent a duplicate press even when
+// the original button, its title and the window geometry have not changed.
+const pendingExport = await find("Button", "Export report", "enabled");
+const incompleteStart = await run(Effect.flip(computer.execute(click(reportApp, pendingExport.index), threadId, {
+  observationId: pendingExport.observationId, expect: { text: "Report already published" },
+})));
+assert.match(incompleteStart.message, /partial view.*No input was sent/);
+assert.equal(reportPresses - refusedPresses, 1);
+await fixtureAction("complete-early");
+const completedEarly = await run(Effect.flip(computer.execute(click(reportApp, pendingExport.index), threadId, {
+  observationId: pendingExport.observationId,
+  expect: { control: { role: "TextField", label: "Fixture text field", value: "Report already published" } },
+})));
+assert.match(completedEarly.message, /already holds.*No input was sent/);
+assert.equal(reportPresses - refusedPresses, 1);
+const exportControl = await find("Button", "Export report", "enabled");
+const beforeExport = reportObservations;
+const exportStart = performance.now();
+const ready = await run(computer.execute(click(reportApp, exportControl.index), threadId, {
+  observationId: exportControl.observationId,
+  expect: { control: { role: "Button", label: "Report ready" }, stable: true, timeoutMs: 6000 },
+}));
+assert.equal(ready.verificationState, "verified", ready.verification);
+assert.match(ready.verification, /two consecutive reads/);
+assert.match(ready.tree, /Report ready/);
+assert.equal(reportPresses - refusedPresses, 2);
+assert.equal(frontmostPid(), foregroundBeforeReport);
+console.log(JSON.stringify({ exactReadback: true, fullDraftRead: true, staleReadRefused: true,
+  lateEditProtected: true, checkedOnce: true, duplicateToggleBlocked: true,
+  changedGroupRefused: true, clippedStartBlocked: true, lateCompletionBlocked: true, exportPresses: reportPresses - refusedPresses - 1, followUpObservations: reportObservations - beforeExport - 1,
+  verifiedExportMs: Math.round(performance.now() - exportStart), stableResult: true, foregroundAppUnchanged: true }));
+await run(computer.revokeAll);
+await fixtureAction("hide-report");
+
 if (process.env.TABS_QA_PHYSICAL === "1") {
   assert.ok(listing.permissions.capabilities.foregroundInput, "macOS denied synthetic input.");
   const fixtureSnapshot = () => {
@@ -500,7 +775,12 @@ if (process.env.TABS_QA_PHYSICAL === "1") {
     native: { ...physicalScope(before), focused },
   });
 
+  await fixtureAction("select-text");
+  const selectedText = fixtureSnapshot();
+  assert.deepEqual(readField(selectedText, selectedText.focusedElementIndex, true),
+    { ok: true, fieldText: { selectedText: "text", fieldLength: 11, selection: { start: 7, end: 11 } } });
   await fixtureAction("focus-text");
+  assert.equal(readField(selectedText, selectedText.focusedElementIndex).code, "stale_observation");
   const textBefore = fixtureSnapshot();
   const textToken = focusedToken(textBefore, /^\s*(\d+) TextField(?:\/\w+)? "Fixture text field" value="fixturetext"/m);
   const ordinarySpace = spaceRequest(textBefore, textToken);
@@ -523,13 +803,13 @@ if (process.env.TABS_QA_PHYSICAL === "1") {
   await fixtureAction("focus-secure");
   const secureBefore = fixtureSnapshot();
   const secureToken = focusedToken(secureBefore, /^\s*(\d+) TextField\/SecureTextField.*\(secure\)/m);
-  assert.doesNotMatch(secureBefore.treeText, /fixture-only-password/);
+  assert.doesNotMatch(JSON.stringify(secureBefore), /fixture-only-password|Fixture password field/);
   const secureSpace = invoke(spaceRequest(secureBefore, secureToken), interceptedInput);
   assert.equal(secureSpace.code, "sensitive_field", JSON.stringify(secureSpace));
-  assert.match(secureSpace.message, /Refusing to send text-producing keys/);
+  assert.match(secureSpace.message, /protected/);
 
   // Use a window-local point from the secure element's observed AX frame to exercise hit testing.
-  const secureFrame = JSON.parse(secureToken)[4];
+  const secureFrame = JSON.parse(secureToken).find(part => part?.width > 0 && part?.height > 0);
   assert.ok(secureFrame?.width > 0 && secureFrame.height > 0);
   const securePoint = invoke({
     app, op: "click", target: { kind: "point",

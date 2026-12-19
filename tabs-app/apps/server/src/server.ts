@@ -529,6 +529,7 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(ComputerUse.layer),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderEventIngestor.layerAnalytics),
   Layer.provide(layerCheckpointStore),
@@ -782,6 +783,9 @@ const layerCommandReadiness = HttpRouter.middleware(
 const layerNativeComputer = Layer.effectDiscard(
   Effect.gen(function* () {
     const computer = yield* ComputerUse.ComputerUse;
+    if (process.connected && (yield* ServerConfig.ServerConfig).mode === "desktop") {
+      yield* ComputerUse.listenForDesktopStop(computer);
+    }
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const settings = yield* ServerSettings.ServerSettingsService;
     const subscription = yield* settings.subscribeChanges;

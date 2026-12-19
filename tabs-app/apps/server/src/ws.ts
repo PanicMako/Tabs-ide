@@ -221,6 +221,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ComputerUse from "./computerUse/ComputerUseService.ts";
+import { readCodexComputerCheck } from "./mcp/McpProviderSession.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -4300,45 +4301,52 @@ const layerWsRpc = (
                       "Manage desktop window access from the Tabs desktop app on this machine.",
                   });
                 }
-                if (["list", "attach", "resume", "reveal"].includes(input.op)) {
+                const authorize = Effect.gen(function* () {
                   const settings = yield* serverSettings.getSettings.pipe(
                     Effect.mapError(
                       () =>
-                        new NativeComputerError({
+                        new ComputerUse.ComputerUseError({
                           code: "settings_unavailable",
                           message: "Computer use settings are unavailable.",
                         }),
                     ),
                   );
                   if (!settings.computerUseEnabled)
-                    return yield* new NativeComputerError({
+                    return yield* new ComputerUse.ComputerUseError({
                       code: "disabled",
                       message: "Enable Computer use in Settings > Labs.",
                     });
-                }
-                if (input.op === "attach" || input.op === "resume") {
+                  if (
+                    input.op !== "attach" &&
+                    input.op !== "attachReadOnly" &&
+                    input.op !== "resume"
+                  )
+                    return;
                   const thread = yield* threadManagement.getThreadShell(input.threadId).pipe(
                     Effect.mapError(
                       () =>
-                        new NativeComputerError({
+                        new ComputerUse.ComputerUseError({
                           code: "thread_unavailable",
                           message: "The thread could not be loaded.",
                         }),
                     ),
                   );
                   if (!thread || thread.deletedAt !== null || thread.archivedAt !== null)
-                    return yield* new NativeComputerError({
+                    return yield* new ComputerUse.ComputerUseError({
                       code: "thread_unavailable",
                       message: "Open a saved thread before attaching a desktop window.",
                     });
-                }
-                return yield* computerUse
-                  .control(input)
-                  .pipe(
-                    Effect.mapError(
-                      ({ code, message }) => new NativeComputerError({ code, message }),
-                    ),
-                  );
+                });
+                return yield* computerUse.control(input, authorize).pipe(
+                  Effect.map((state) => {
+                    if (input.op !== "status" || state.grant) return state;
+                    const codexCheck = readCodexComputerCheck(input.threadId);
+                    return codexCheck ? { ...state, codexCheck } : state;
+                  }),
+                  Effect.mapError(
+                    ({ code, message }) => new NativeComputerError({ code, message }),
+                  ),
+                );
               }),
               { "rpc.aggregate": "server" },
             ),

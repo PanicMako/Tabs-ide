@@ -12,6 +12,7 @@ import type { MigrationError } from "effect/unstable/sql/Migrator";
 import type { SqlError } from "effect/unstable/sql/SqlError";
 
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
+import { ComputerUse } from "../../computerUse/ComputerUseService.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -266,6 +267,7 @@ export function layerWithRegistry<Error>(
     readonly mcp?: {
       readonly registry: Layer.Layer<McpSessionRegistry>;
       readonly enableAgentDeviceAccess?: boolean;
+      readonly computerUse?: ComputerUse["Service"];
     };
   } = {},
 ): Layer.Layer<
@@ -297,6 +299,7 @@ export function layerWithRegistry<Error>(
       : {
           enableAgentBrowserAccess: true,
           enableAgentDeviceAccess: options.mcp.enableAgentDeviceAccess ?? false,
+          computerUseEnabled: options.mcp.computerUse !== undefined,
         }),
     ...(options.continueThreadsAfterServerUpdate === undefined
       ? {}
@@ -360,6 +363,7 @@ export function layerWithRegistry<Error>(
         layerProviderEventIngestorProvided,
         layerStores,
         ...(options.mcp === undefined ? [] : [layerServerSettings]),
+        ...(options.mcp?.computerUse ? [Layer.succeed(ComputerUse, options.mcp.computerUse)] : []),
       ),
     ),
   );

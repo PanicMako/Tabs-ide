@@ -17,7 +17,18 @@ export interface ComputerTreeText {
   readonly footer: string[];
 }
 
-const ELEMENT_LINE = /^(\t*)(\d+)(?= |$)/u;
+// Native and filtered views both have numeric footers. Counts must never
+// become control references or obscure an incomplete-read warning.
+const ELEMENT_LINE =
+  /^(\t*)(\d+)(?= (?!elements(?:\.| \()|matching element\(s\)\.|more not shown\.)|$)/u;
+
+export function hasIncompleteTree(footer: readonly string[]) {
+  return footer.some((line) =>
+    /snapshot (?:limit reached|(?:is )?incomplete)|^\d+ (?:matching element\(s\)|more not shown)\.|^Earlier controls omitted\./u.test(
+      line,
+    ),
+  );
+}
 
 export function parseComputerTreeText(treeText: string): ComputerTreeText {
   const lines = treeText.split("\n");

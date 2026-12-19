@@ -835,6 +835,91 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     }),
   );
 
+  it.effect("keeps desktop inputs, screen data and replayed tool results out of diagnostics", () =>
+    Effect.gen(function* () {
+      const writes: unknown[] = [];
+      const log = ClaudeAdapterV2.makeClaudeAgentSdkProtocolLogger({
+        nativeEventLogger: {
+          filePath: "memory://claude-computer",
+          write: (event) =>
+            Effect.sync(() => {
+              writes.push(event);
+            }),
+          close: () => Effect.void,
+        },
+        threadId: ThreadId.make("thread-claude-desktop"),
+        providerSessionId: ProviderSessionId.make("provider-claude-desktop"),
+      })!;
+      const call = {
+        type: "tool_use",
+        name: "mcp__t3-code__computer_type",
+        id: "tool-1",
+        input: { text: "private-keystrokes" },
+      };
+      const result: SDKUserMessage = {
+        type: "user",
+        session_id: "desktop-session",
+        parent_tool_use_id: null,
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "unmatched-replayed-call",
+              content: [
+                { type: "text", text: "private-window-text" },
+                {
+                  type: "image",
+                  source: { type: "base64", media_type: "image/png", data: "private-pixels" },
+                },
+              ],
+            },
+          ],
+        },
+        tool_use_result: { structuredContent: { snapshot: "private-accessibility" } },
+      };
+      const frames = [
+        { type: "assistant", message: { content: [call] } },
+        { type: "stream_event", event: { type: "content_block_start", content_block: call } },
+        result,
+        {
+          type: "tool_use_summary",
+          summary: "private-summary",
+          preceding_tool_use_ids: ["tool-1"],
+        },
+        {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          permission_denials: [
+            { tool_name: call.name, tool_input: call.input, tool_use_id: call.id },
+          ],
+          deferred_tool_use: call,
+          result: "private-readback",
+        },
+      ];
+      for (const frame of frames) {
+        yield* log({
+          direction: "incoming",
+          stage: "decoded",
+          payload: { session_id: "desktop-session", ...frame } as SDKMessage,
+        });
+      }
+      yield* log({
+        direction: "outgoing",
+        stage: "decoded",
+        payload: { type: "prompt.offer", message: result },
+      });
+      const serialized = JSON.stringify(writes);
+      assert.equal(writes.length, frames.length + 1);
+      assert.include(serialized, "desktop-session");
+      assert.include(serialized, "content_block_start");
+      assert.include(serialized, "success");
+      assert.notInclude(serialized, "private-");
+      assert.include(JSON.stringify(result), "private-window-text");
+    }),
+  );
+
   it("logs query options without leaking environment values or callback functions", () => {
     const options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions = {
       model: "claude-sonnet-4-6",

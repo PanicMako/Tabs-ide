@@ -332,9 +332,13 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { RuntimeModePicker } from "./chat/RuntimeModePicker";
 import { ComposerLayout } from "./chat/composer/ComposerLayout";
 import { NativeWindowAccess } from "./chat/NativeWindowAccess";
+import { COMPUTER_USE_SETTING } from "./settings/settingsSearch";
+import { goToSetting } from "~/lib/settingsLayerStore";
 import { NATIVE_WINDOW_DRAG_MIME, takeNativeWindowDrop } from "~/lib/nativeWindowHandoff";
 import {
   addSurfaceFileToDraft,
+  canAttachNativeWindow,
+  isNativeWindowAttachment,
   SURFACE_ATTACHMENT_TYPE,
   terminalSurfaceAttachmentFile,
   prepareDroppedSurfaceAttachment,
@@ -637,6 +641,7 @@ function workspaceActionPrompt(text: string, projectId: ProjectId | "", provider
 }
 
 const ATTACHMENT_PREVIEW_HANDOFF_TTL_MS = 5000;
+const ANSWER_BEFORE_ATTACHING = "Attach files after answering plan questions.";
 const IMAGE_SIZE_LIMIT_LABEL = `${Math.round(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / (1024 * 1024))}MB`;
 const FILE_SIZE_LIMIT_LABEL = `${Math.round(PROVIDER_SEND_TURN_MAX_FILE_BYTES / (1024 * 1024))}MB`;
 const IMAGE_ONLY_BOOTSTRAP_PROMPT =
@@ -827,6 +832,7 @@ export default function ChatView({
       canSendPrompt: deriveComposerSendState({ prompt, imageCount: 0, terminalContexts: [] })
         .hasSendableContent,
       isOvermind: isOvermindComposerPrompt(prompt),
+      isComputerTask: workspaceAgentAction(prompt) === "computer",
       isUltrathink: isClaudeUltrathinkPrompt(prompt),
       relayPrompt: isRelayMessage(prompt) ? prompt : "",
       lengthWarning: getComposerPromptLengthValidationMessage(
@@ -3126,6 +3132,33 @@ export default function ChatView({
     () => getProviderSnapshot(providerStatuses, selectedProvider) ?? null,
     [selectedProvider, providerStatuses],
   );
+  const prefersCodexComputer =
+    !isT3Worker &&
+    settings.computerUsePreferredProvider === "codex" &&
+    (activeProviderStatus?.driver ?? providerInstanceConfig?.driver ?? selectedProvider) ===
+      "codex";
+  const lastComputerRequest =
+    prefersCodexComputer &&
+    settings.computerUseEnabled &&
+    interactionMode !== "plan" &&
+    !composerDraft.hasTrimmedPrompt &&
+    !composerFiles.length &&
+    !composerImages.length &&
+    !isSendBusy &&
+    activeLatestTurn?.state !== "interrupted" &&
+    activeLatestTurn?.state !== "error" &&
+    activeThread?.session?.status !== "error" &&
+    activeThread?.session?.orchestrationStatus !== "interrupted"
+      ? activeThread?.messages.findLast((message) => message.role === "user")
+      : undefined;
+  const lastComputerRequestId =
+    lastComputerRequest &&
+    (!activeThread?.activeRunId ||
+      !activeThread.activeRunUserMessageId ||
+      activeThread.activeRunUserMessageId === lastComputerRequest.id) &&
+    workspaceAgentAction(lastComputerRequest.text) === "computer"
+      ? lastComputerRequest.id
+      : undefined;
   const goalProjection =
     loadedActiveProjection && activeThread?.goal ? projectionRef.current : null;
   const goalOwner = goalProjection?.providerThreads.find(
@@ -5577,17 +5610,18 @@ export default function ChatView({
       return;
     }
     if (!composerAttachmentLocation) return;
+    const requiresReplacement =
+      composerFilesRef.current.length + composerImagesRef.current.length + files.length >
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
     if (
       pendingUserInputs.length > 0 ||
-      composerFilesRef.current.length +
-        composerImagesRef.current.length +
-        (nativeWindowDrop ? 1 : files.length) >
-        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ((nativeWindowDrop || requiresReplacement) &&
+        (files.length > 1 || !canAttachNativeWindow(composerAttachmentLocation)))
     ) {
       toastManager.add({
         type: "error",
         title: pendingUserInputs.length
-          ? "Attach files after answering plan questions."
+          ? ANSWER_BEFORE_ATTACHING
           : `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
       });
       return;
@@ -5609,12 +5643,26 @@ export default function ChatView({
       for (const file of files) {
         const attachment =
           file.type === SURFACE_ATTACHMENT_TYPE
-            ? await prepareDroppedSurfaceAttachment(composerAttachmentLocation, file, isCurrent)
+            ? await prepareDroppedSurfaceAttachment(
+                composerAttachmentLocation,
+                file,
+                isCurrent,
+                requiresReplacement,
+              )
             : file;
         if (!attachment) return;
         prepared.push(attachment);
       }
-      if (isCurrent()) addComposerImages(prepared);
+      if (!isCurrent() || hasPendingUserInputRef.current) return;
+      const nativeWindow = prepared.find((file) =>
+        isNativeWindowAttachment(composerAttachmentLocation, file),
+      );
+      if (nativeWindow) {
+        addSurfaceFileToDraft(composerAttachmentLocation, nativeWindow);
+        addComposerImages(
+          prepared.filter((file) => !isNativeWindowAttachment(composerAttachmentLocation, file)),
+        );
+      } else addComposerImages(prepared);
     })().catch((error: unknown) =>
       toastManager.add({
         type: "error",
@@ -5920,10 +5968,7 @@ export default function ChatView({
       const text = promptForSend.trim();
       if (!text) return false;
       if (workspaceAgentAction(text)) {
-        setThreadError(
-          threadId,
-          "Dock, Browser, and Devices actions are available on Tabs machines.",
-        );
+        setThreadError(threadId, "Workspace actions are available on Tabs machines.");
         return false;
       }
       const validationMessage = getComposerPromptLengthValidationMessage(text);
@@ -9126,10 +9171,25 @@ export default function ChatView({
           <NativeWindowAccess
             key={JSON.stringify(composerAttachmentLocation)}
             enabled={settings.computerUseEnabled}
+            task={
+              isT3Worker || !composerDraft.isComputerTask
+                ? undefined
+                : interactionMode === "plan"
+                  ? "plan"
+                  : prefersCodexComputer &&
+                      !composerFiles.some((file) => file.mimeType === SURFACE_ATTACHMENT_TYPE)
+                    ? "codex"
+                    : "tabs"
+            }
+            lastComputerRequestId={lastComputerRequestId}
+            onOpenSettings={() => goToSetting(navigate, COMPUTER_USE_SETTING)}
             location={composerAttachmentLocation}
             isActivePane={isActivePane}
             activeAgentTurn={phase === "running" || activeLatestTurn?.state === "running"}
             request={threadApi.server.nativeComputer}
+            checkDraft={() => {
+              if (hasPendingUserInputRef.current) throw new Error(ANSWER_BEFORE_ATTACHING);
+            }}
             {...(!isServerThread
               ? {
                   prepareThread: () =>

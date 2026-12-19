@@ -31,7 +31,14 @@ import {
   dedupeTurnItemBodies,
 } from "@tabs/shared/orchestrationV2DedupedBodies";
 import {
+  computerActivityReceipt,
+  computerActivitySource,
+  computerToolActivity,
+  providerTabsMcpToolName,
+} from "@tabs/shared/t3McpToolPresentation";
+import {
   compactDynamicToolOutput,
+  isFailedMcpResult,
   omitToolOutputImageData,
   toolOutputImages,
   toolOutputIndicatesFailure,
@@ -77,50 +84,17 @@ type TabsMcpResultKind =
   | "dockPresetProposal";
 
 function tabsMcpResultKind(item: DynamicToolItem): TabsMcpResultKind | undefined {
-  const { toolName, toolSource, nativeItemRef, threadId } = item;
-  if (toolName === null || toolSource !== undefined) return undefined;
-
-  const resultKind = (prefix: string): TabsMcpResultKind | undefined => {
-    if (!toolName.startsWith(prefix)) return undefined;
-    const tool = toolName.slice(prefix.length);
-    if (tool === "preview_workflow") return "browserWorkflow";
-    if (tool === "preview_snapshot") return "browserSnapshot";
-    if (tool === "preview_run_quick_action") return "browserQuickAction";
-    if (tool === "preview_figma_frame") return "figmaCanvas";
-    if (tool === "preview_partner_center_status") return "partnerCenterStatus";
-    if (tool === "terminal_input") return "terminalAgentInput";
-    if (tool === "propose_dock_presets") return "dockPresetProposal";
-    if (tool === "device_open") return "deviceApp";
-    return DEVICE_COMPARISON_TOOLS.has(tool) ? "deviceComparison" : undefined;
-  };
-  // ACP can infer the same dotted name from a bare tool title. Its projected
-  // item does not retain enough information to verify the tool's origin.
-  switch (nativeItemRef?.driver) {
-    case "codex":
-      return resultKind("t3-code.");
-    case "claudeAgent":
-    case "pi":
-    case "cursor":
-      return resultKind("mcp__t3-code__");
-    case "opencode":
-      return (
-        resultKind("t3-code_") ??
-        resultKind(`t3-code-${threadId.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}_`)
-      );
-    default:
-      return undefined;
-  }
-}
-
-function isFailedMcpResult(value: Record<PropertyKey, unknown>): boolean {
-  return (
-    value.isError === true ||
-    value.is_error === true ||
-    value.error != null ||
-    value.success === false ||
-    value._tag === "DeviceComparisonError" ||
-    value._tag === "OrchestratorMcpFailure"
-  );
+  const tool = providerTabsMcpToolName(item);
+  if (!tool) return undefined;
+  if (tool === "preview_workflow") return "browserWorkflow";
+  if (tool === "preview_snapshot") return "browserSnapshot";
+  if (tool === "preview_run_quick_action") return "browserQuickAction";
+  if (tool === "preview_figma_frame") return "figmaCanvas";
+  if (tool === "preview_partner_center_status") return "partnerCenterStatus";
+  if (tool === "terminal_input") return "terminalAgentInput";
+  if (tool === "propose_dock_presets") return "dockPresetProposal";
+  if (tool === "device_open") return "deviceApp";
+  return DEVICE_COMPARISON_TOOLS.has(tool) ? "deviceComparison" : undefined;
 }
 
 function readMcpResult(
@@ -228,6 +202,66 @@ function projectBrowserWorkflowResult(
     ...(ref.pendingAction && ref.pendingAttemptId && { pendingAttemptId: ref.pendingAttemptId }),
     ...(ref.submitRequiresUser && { submitRequiresUser: true }),
   };
+}
+
+function projectComputerActivity(
+  item: DynamicToolItem,
+  activity: NonNullable<ReturnType<typeof computerToolActivity>>,
+): DynamicToolItem {
+  // Generated titles and image paths can contain the same private values as the input.
+  // Keep app attribution, but never feed the raw result to the generic preview formatter.
+  const { output, viewedImagePath: _path, toolIcon, toolSource, ...rest } = item;
+  const source = computerActivitySource(toolSource);
+  const projected = {
+    ...rest,
+    title: activity.definition.displayName,
+    // subscribeThread requires a JSON value even when the argument is withheld.
+    input: null,
+    // Website icons in the unified provider include the entire active URL.
+    ...(toolIcon?._tag === "native-app" ? { toolIcon } : {}),
+    ...(source ? { toolSource: source } : {}),
+    ...(hasDynamicValue(output) ? { outputOmitted: true } : {}),
+  };
+  if (item.status !== "completed" || item.toolNonExecutionKind !== undefined) return projected;
+  const result =
+    activity.controller === "Tabs"
+      ? readMcpResult(output, 0, item.nativeItemRef?.driver === "cursor")
+      : undefined;
+  if (!result) {
+    return isFailedMcpResult(output) || compactDynamicToolOutput(output)?.isError
+      ? { ...projected, output: { isError: true } }
+      : projected;
+  }
+  // Some provider projections drop the MCP envelope around declared failures.
+  if (typeof result.code === "string" && typeof result.message === "string") {
+    return { ...projected, output: { isError: true } };
+  }
+  const image = result.screenshot;
+  const receipt =
+    item.outputOmitted === true
+      ? result === output && Object.keys(result).length === 1
+        ? computerActivityReceipt(result.computerUse, activity.inputTool)
+        : undefined
+      : computerActivityReceipt(
+          {
+            ...(typeof result.action === "string" && typeof result.treeIsDiff === "boolean"
+              ? {
+                  delivery: result.delivery,
+                  verificationState: result.verificationState,
+                }
+              : {}),
+            capture:
+              typeof result.imageUnavailable === "string"
+                ? "unavailable"
+                : Predicate.isObject(image) &&
+                    image.mimeType === "image/png" &&
+                    typeof image.imageId === "string"
+                  ? "included"
+                  : undefined,
+          },
+          activity.inputTool,
+        );
+  return receipt ? { ...projected, output: { computerUse: receipt } } : projected;
 }
 
 function projectDynamicToolOutput(item: DynamicToolItem, kind: TabsMcpResultKind | undefined) {
@@ -560,6 +594,8 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
         result: item.result === null ? null : (truncateDetail(item.result) ?? null),
       };
     case "dynamic_tool": {
+      const computer = computerToolActivity(item);
+      if (computer) return projectComputerActivity(item, computer);
       const { output: rawOutput, ...projected } = item;
       const kind = tabsMcpResultKind(item);
       const output = projectDynamicToolOutput(item, kind);

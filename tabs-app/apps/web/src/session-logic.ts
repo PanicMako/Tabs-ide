@@ -22,12 +22,14 @@ import {
   type ProviderKind,
   type ProviderApprovalOption,
   type ToolLifecycleItemType,
+  type ToolActivitySurface,
   type UserInputQuestion,
   type EnvironmentId,
   type ThreadId,
   type TurnId,
 } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
+import { projectDesktopActivities } from "./state/turnItemActivities";
 
 import type {
   ChatMessage,
@@ -83,6 +85,7 @@ export interface WorkLogEntry {
   changedFiles?: ReadonlyArray<string>;
   tone: "thinking" | "tool" | "info" | "error";
   toolTitle?: string;
+  toolSurface?: ToolActivitySurface;
   itemType?: ToolLifecycleItemType;
   requestKind?: PendingApproval["requestKind"];
   toolCallId?: string;
@@ -563,8 +566,9 @@ export function deriveWorkLogEntries(
   latestTurnId: TurnId | undefined,
 ): WorkLogEntry[] {
   const ordered = [...activities].toSorted(compareActivitiesByOrder);
-  const entries = ordered
-    .filter((activity) => (latestTurnId ? activity.turnId === latestTurnId : true))
+  const entries = projectDesktopActivities(
+    latestTurnId ? ordered.filter((activity) => activity.turnId === latestTurnId) : ordered,
+  )
     .filter((activity) => activity.kind !== "tool.started")
     .filter((activity) => activity.kind !== "turn.plan.updated")
     // task.started and task.completed are now surfaced for the Task UI
@@ -696,6 +700,9 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (itemType) {
     entry.itemType = itemType;
   }
+  if (payload?.toolSurface === "computer" || payload?.toolSurface === "browser") {
+    entry.toolSurface = payload.toolSurface;
+  }
   if (requestKind) {
     entry.requestKind = requestKind;
   }
@@ -786,7 +793,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (toolCallId) {
     entry.toolCallId = toolCallId;
   }
-  const collapseKey = deriveToolLifecycleCollapseKey(entry);
+  const collapseKey = deriveToolLifecycleCollapseKey(entry, activity.turnId);
   if (collapseKey) {
     entry.collapseKey = collapseKey;
   }
@@ -846,7 +853,7 @@ function shouldCollapseToolLifecycleEntries(
     return false;
   }
   if (previous.toolCallId && next.toolCallId) {
-    return previous.toolCallId === next.toolCallId;
+    return previous.collapseKey === next.collapseKey;
   }
   if (previous.taskId && next.taskId) {
     return previous.taskId === next.taskId;
@@ -901,12 +908,15 @@ function mergeChangedFiles(
   return [...new Set(merged)];
 }
 
-function deriveToolLifecycleCollapseKey(entry: DerivedWorkLogEntry): string | undefined {
+function deriveToolLifecycleCollapseKey(
+  entry: DerivedWorkLogEntry,
+  turnId: OrchestrationThreadActivity["turnId"],
+): string | undefined {
   if (entry.activityKind !== "tool.updated" && entry.activityKind !== "tool.completed") {
     return undefined;
   }
   if (entry.toolCallId) {
-    return `call:${entry.toolCallId}`;
+    return `call:${JSON.stringify([turnId, entry.toolCallId])}`;
   }
   if (entry.taskId) {
     return `task:${entry.taskId}`;

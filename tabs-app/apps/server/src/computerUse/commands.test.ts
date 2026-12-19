@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildClickRequest,
   buildKeyRequest,
+  buildReadTextRequest,
   buildScrollRequest,
+  buildSetValueRequest,
   buildSnapshotRequest,
   buildTypeRequest,
   parseAppSelector,
@@ -26,7 +28,7 @@ describe("parseAppSelector", () => {
     expect(parseAppSelector("PID:42")).toEqual({ ok: true, value: { kind: "pid", pid: 42 } });
   });
   it("rejects empty and zero pid", () => {
-    expect(parseAppSelector("  ").ok).toBe(false);
+    expect(messageOf(parseAppSelector("  "))).toContain("selector from computer_list_apps");
     expect(parseAppSelector("pid:0").ok).toBe(false);
   });
 });
@@ -48,6 +50,39 @@ describe("parseTarget", () => {
 });
 
 describe("request builders", () => {
+  it("only permits a missing field index when the caller explicitly asks for a selection", () => {
+    const app = "window:fixture";
+    expect(buildReadTextRequest({ app }).ok).toBe(false);
+    expect(buildReadTextRequest({ app, selectionOnly: false }).ok).toBe(false);
+    expect(buildReadTextRequest({ app, selectionOnly: true })).toEqual({
+      ok: true,
+      value: {
+        app: { kind: "attachment", selector: app },
+        op: "readText",
+        maxNodes: 400,
+        selectionOnly: true,
+        start: 0,
+        maxCharacters: 1000,
+      },
+    });
+    expect(
+      buildReadTextRequest({ app, elementIndex: 15, start: 1000, maxCharacters: 2000 }),
+    ).toMatchObject({
+      ok: true,
+      value: { elementIndex: 15, selectionOnly: false, start: 1000, maxCharacters: 2000 },
+    });
+    for (const input of [
+      { elementIndex: 0 },
+      { start: -1 },
+      { start: 0.5 },
+      { start: 10001 },
+      { maxCharacters: 0 },
+      { maxCharacters: 2001 },
+    ]) {
+      expect(buildReadTextRequest({ app, selectionOnly: true, ...input }).ok).toBe(false);
+    }
+  });
+
   it("validates snapshot limits", () => {
     expect(buildSnapshotRequest({ app: "Notes" }).ok).toBe(true);
     expect(buildSnapshotRequest({ app: "Notes", maxNodes: 5 }).ok).toBe(false);
@@ -66,6 +101,21 @@ describe("request builders", () => {
     expect(buildTypeRequest({ app: "Notes", text: "" }).ok).toBe(false);
     expect(buildTypeRequest({ app: "Notes", text: "x".repeat(10_001) }).ok).toBe(false);
     expect(buildTypeRequest({ app: "Notes", text: "hi", elementIndex: 4 }).ok).toBe(true);
+  });
+
+  it("refuses partial native text writes without changing valid Unicode or empty replacements", () => {
+    const target = { app: "Notes", elementIndex: 2 };
+    for (const value of ["draft\0suffix", "a\ud83d", "\udca1b", "\udca1\ud83d"]) {
+      expect(messageOf(buildTypeRequest({ ...target, text: value }))).toContain("valid Unicode");
+      expect(messageOf(buildSetValueRequest({ ...target, value }))).toContain("valid Unicode");
+    }
+    const text = "Résumé · 東京 📊\n👨‍👩‍👧‍👧";
+    expect(buildTypeRequest({ ...target, text })).toMatchObject({ ok: true, value: { text } });
+    expect(buildSetValueRequest({ ...target, value: text })).toMatchObject({
+      ok: true,
+      value: { value: text },
+    });
+    expect(buildSetValueRequest({ ...target, value: "" }).ok).toBe(true);
   });
 
   it("maps scroll directions to wheel deltas", () => {
@@ -114,10 +164,21 @@ describe("key specs", () => {
   });
 
   it("rejects unknown keys and modifiers", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      for (const key of ["constructor", "__proto__", "constructor+a", "Ctrl+++"]) {
+        expect(parseKeySpec(key, platform).ok).toBe(false);
+      }
+    }
     expect(parseKeySpec("Hyper+A").ok).toBe(false);
     expect(parseKeySpec("Cmd+Banana").ok).toBe(false);
     expect(parseKeySpec("Cmd+").ok).toBe(false);
     expect(messageOf(resolveKeySpec("  "))).toContain("one key");
+  });
+
+  it("requires an explicit scroll direction", () => {
+    for (const direction of ["constructor", "__proto__", "toString"]) {
+      expect(buildScrollRequest({ app: "Notes", direction, elementIndex: 2 }).ok).toBe(false);
+    }
   });
 
   it("blocks quit, log out, lock, force quit and empty trash", () => {
@@ -166,10 +227,23 @@ describe("parseRuntimeResponse", () => {
     const parsed = parseRuntimeResponse('{"ok":false,"code":"app_not_found","message":"x"}');
     expect(parsed).toEqual({ ok: false, code: "app_not_found", message: "x" });
   });
-  it("turns garbage into an accessibility error with stderr detail", () => {
-    const parsed = parseRuntimeResponse("", "execution error: boom\n");
-    expect(parsed.ok).toBe(false);
-    expect(!parsed.ok && parsed.message).toContain("boom");
+  it("refuses malformed receipts without disclosing process output", () => {
+    for (const output of [
+      "",
+      '{"ok":"false","message":"private"}',
+      '{"ok":false,"code":41,"message":"private"}',
+      '{"ok":false,"code":"sensitive_field","message":["private"]}',
+      '{"ok":1,"action":{"verified":true}}',
+      '{"ok":true,"snapshot":{"treeText":"private"}}',
+      '{"ok":true,"windows":[{"id":"private"}]}',
+      '{"ok":true,"action":{"path":"synthetic","detail":"private","verification":{"state":"verified"}}}',
+      '{"ok":true,"action":{"path":"accessibility","detail":"private","delivery":"unknown"}}',
+      '{"ok":true,"frontmost":"false"}',
+    ]) {
+      const parsed = parseRuntimeResponse(output, "private process diagnostic\n");
+      expect(parsed).toMatchObject({ ok: false, code: "accessibility_error" });
+      expect(JSON.stringify(parsed)).not.toContain("private");
+    }
     const empty = parseRuntimeResponse("");
     expect(!empty.ok && empty.message).toContain("no result");
   });

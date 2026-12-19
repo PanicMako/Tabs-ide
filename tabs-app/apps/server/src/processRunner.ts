@@ -433,9 +433,12 @@ export const layer = Layer.effect(ProcessRunner, make());
 // Legacy compatibility exports for non-Effect callers
 // ============================================================================
 import { type ChildProcess as ChildProcessHandle, spawn, spawnSync } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export interface ProcessRunOptions {
   cwd?: string | undefined;
+  /** Run an executable directly on Windows. cmd.exe drops long environment values. */
+  shell?: false | undefined;
   timeoutMs?: number | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   stdin?: string | undefined;
@@ -523,44 +526,6 @@ function killChild(child: ChildProcessHandle, signal: NodeJS.Signals = "SIGTERM"
   child.kill(signal);
 }
 
-function utf8SafeEnd(buf: Buffer, end: number): number {
-  if (end >= buf.length) return buf.length;
-  let safeEnd = Math.max(0, end);
-  while (safeEnd > 0 && (buf[safeEnd]! & 0xc0) === 0x80) {
-    safeEnd--;
-  }
-  return safeEnd;
-}
-
-function appendChunkWithinLimit(
-  target: string,
-  currentBytes: number,
-  chunk: Buffer,
-  maxBytes: number,
-): {
-  next: string;
-  nextBytes: number;
-  truncated: boolean;
-} {
-  const remaining = maxBytes - currentBytes;
-  if (remaining <= 0) {
-    return { next: target, nextBytes: currentBytes, truncated: true };
-  }
-  if (chunk.length <= remaining) {
-    return {
-      next: `${target}${chunk.toString()}`,
-      nextBytes: currentBytes + chunk.length,
-      truncated: false,
-    };
-  }
-  const safeEnd = utf8SafeEnd(chunk, remaining);
-  return {
-    next: `${target}${chunk.subarray(0, safeEnd).toString()}`,
-    nextBytes: currentBytes + safeEnd,
-    truncated: true,
-  };
-}
-
 export async function runProcess(
   command: string,
   args: readonly string[],
@@ -580,15 +545,9 @@ export async function runProcess(
       cwd: options.cwd,
       env: options.env,
       stdio: "pipe",
-      shell: process.platform === "win32",
+      shell: options.shell ?? process.platform === "win32",
     });
 
-    let stdout = "";
-    let stderr = "";
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let stdoutTruncated = false;
-    let stderrTruncated = false;
     let timedOut = false;
     let settled = false;
     let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
@@ -628,53 +587,32 @@ export async function runProcess(
       });
     };
 
-    const appendOutput = (stream: "stdout" | "stderr", chunk: Buffer | string): Error | null => {
-      const chunkBuffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-      const text = chunkBuffer.toString();
-      const byteLength = chunkBuffer.length;
-      if (stream === "stdout") {
-        if (outputMode === "truncate") {
-          const appended = appendChunkWithinLimit(stdout, stdoutBytes, chunkBuffer, maxBufferBytes);
-          stdout = appended.next;
-          stdoutBytes = appended.nextBytes;
-          stdoutTruncated = stdoutTruncated || appended.truncated;
-          return null;
+    const collectOutput = (stream: "stdout" | "stderr") => {
+      const decoder = new StringDecoder("utf8");
+      let text = "";
+      let bytes = 0;
+      let truncated = false;
+      child[stream].on("data", (chunk: Buffer | string) => {
+        if (settled || truncated) return;
+        const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        const remaining = Math.max(0, maxBufferBytes - bytes);
+        if (buffer.length > remaining) {
+          if (outputMode === "error") {
+            fail(normalizeBufferError(command, args, stream, maxBufferBytes));
+            return;
+          }
+          truncated = true;
         }
-        stdout += text;
-        stdoutBytes += byteLength;
-        if (stdoutBytes > maxBufferBytes) {
-          return normalizeBufferError(command, args, "stdout", maxBufferBytes);
-        }
-      } else {
-        if (outputMode === "truncate") {
-          const appended = appendChunkWithinLimit(stderr, stderrBytes, chunkBuffer, maxBufferBytes);
-          stderr = appended.next;
-          stderrBytes = appended.nextBytes;
-          stderrTruncated = stderrTruncated || appended.truncated;
-          return null;
-        }
-        stderr += text;
-        stderrBytes += byteLength;
-        if (stderrBytes > maxBufferBytes) {
-          return normalizeBufferError(command, args, "stderr", maxBufferBytes);
-        }
-      }
-      return null;
+        const prefix = truncated ? buffer.subarray(0, remaining) : buffer;
+        bytes += prefix.length;
+        text += decoder.write(prefix);
+      });
+      // The byte limit may cut a character across chunks. Only flush pending
+      // bytes at a real EOF so truncation returns a complete UTF-8 prefix.
+      return () => ({ text: truncated ? text : text + decoder.end(), truncated });
     };
-
-    child.stdout.on("data", (chunk: Buffer | string) => {
-      const error = appendOutput("stdout", chunk);
-      if (error) {
-        fail(error);
-      }
-    });
-
-    child.stderr.on("data", (chunk: Buffer | string) => {
-      const error = appendOutput("stderr", chunk);
-      if (error) {
-        fail(error);
-      }
-    });
+    const readStdout = collectOutput("stdout");
+    const readStderr = collectOutput("stderr");
 
     child.once("error", (error) => {
       finalize(() => {
@@ -683,14 +621,16 @@ export async function runProcess(
     });
 
     child.once("close", (code, signal) => {
+      const stdout = readStdout();
+      const stderr = readStderr();
       const result: ProcessRunResult = {
-        stdout,
-        stderr,
+        stdout: stdout.text,
+        stderr: stderr.text,
         code,
         signal,
         timedOut,
-        stdoutTruncated,
-        stderrTruncated,
+        stdoutTruncated: stdout.truncated,
+        stderrTruncated: stderr.truncated,
       };
 
       finalize(() => {

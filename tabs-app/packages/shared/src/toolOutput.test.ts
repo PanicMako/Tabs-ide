@@ -6,6 +6,7 @@ import {
   omitToolOutputImageData,
   toolOutputImages,
   toolOutputIndicatesFailure,
+  isFailedMcpResult,
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
@@ -144,6 +145,22 @@ describe("compactDynamicToolOutput", () => {
       },
     });
     expect(compactDynamicToolOutput(compact)).toEqual(compact);
+  });
+});
+
+describe("isFailedMcpResult", () => {
+  it("accepts explicit failures without treating application text as a status", () => {
+    for (const value of [
+      { isError: true },
+      { is_error: true },
+      { success: false },
+      { error: "denied" },
+      { _tag: "OrchestratorMcpFailure" },
+      { _tag: "DeviceComparisonError" },
+    ])
+      expect(isFailedMcpResult(value)).toBe(true);
+    expect(isFailedMcpResult({ tree: "Error", isError: false, error: null })).toBe(false);
+    expect(isFailedMcpResult("Failed to load")).toBe(false);
   });
 });
 

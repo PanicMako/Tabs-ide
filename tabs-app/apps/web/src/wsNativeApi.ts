@@ -1142,7 +1142,14 @@ export function createWsNativeApi(options?: {
       checkSecretSource: (source) =>
         transport.request(WS_METHODS.serverCheckSecretSource, { source }),
       computerUsePermissions: () => transport.request(WS_METHODS.serverComputerUsePermissions, {}),
-      nativeComputer: (command) => transport.request(WS_METHODS.serverNativeComputer, command),
+      nativeComputer: (command, options) =>
+        transport.request(WS_METHODS.serverNativeComputer, command, {
+          // A preview or approval must never wait in the offline queue and
+          // reach a later desktop session. Recovery and Stop stay available.
+          connectedOnly:
+            command.op !== "status" && command.op !== "take" && command.op !== "revoke",
+          signal: options?.signal,
+        }),
       cloneRepository: (input) => transport.request(WS_METHODS.serverCloneRepository, input),
       lookupRepository: (input) => transport.request(WS_METHODS.serverLookupRepository, input),
       updateProvider: (input) => transport.request(WS_METHODS.serverUpdateProvider, input),

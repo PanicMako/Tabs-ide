@@ -39,6 +39,7 @@ import { HttpServer } from "effect/unstable/http";
 import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { unmanagedSettings } from "../policy/managedSettings.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import * as ComputerUse from "../computerUse/ComputerUseService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "../mcp/McpProviderSession.ts";
@@ -439,6 +440,7 @@ function layerTest(input: {
   readonly beforeUnload?: Effect.Effect<void>;
   readonly figmaMcp?: ProviderAdapterV2SessionRuntime["figmaMcp"];
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
+  readonly computerLayer?: Layer.Layer<ComputerUse.ComputerUse>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
 }) {
   const layerConfiguredEventSink =
@@ -498,6 +500,7 @@ function layerTest(input: {
           layerTestMcpRegistry,
           layerTestStores,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.computerLayer === undefined ? [] : [input.computerLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
       ),
@@ -1609,6 +1612,135 @@ it.effect("binds Figma connector calls to the original live provider turn and MC
       ),
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps computer preferences and takeover current on a shared credential",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const threadId = ThreadId.make("thread-computer-routing");
+      const settingsLayer = ServerSettings.layerTest({ computerUseEnabled: false });
+      const window = {
+        id: "test",
+        app: "Test",
+        pid: 42,
+        title: "Report",
+        frame: { x: 0, y: 0, width: 600, height: 400 },
+      };
+      const computer = yield* ComputerUse.make(async (request) => {
+        if (request.op === "listWindows")
+          return { stdout: JSON.stringify({ ok: true, windows: [window] }), stderr: "" };
+        assert.equal(request.op, "snapshot");
+        const snapshot = {
+          id: "report",
+          app: { name: window.app, pid: window.pid, bundleId: null },
+          window: { ...window, key: window.id },
+          treeText: "1 Window",
+          elementCount: 1,
+          focusedElementIndex: null,
+          truncated: false,
+        };
+        return { stdout: JSON.stringify({ ok: true, snapshot }), stderr: "" };
+      }, "darwin");
+      const computerLayer = Layer.succeed(ComputerUse.ComputerUse, computer);
+      const attach = computer.control({
+        op: "attach",
+        threadId,
+        windowId: window.id,
+        foreground: false,
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const captured = McpProviderSession.readMcpProviderSession(threadId);
+        assert.isDefined(captured?.computerUse);
+        assert.isUndefined(captured?.computerUse?.());
+        yield* settings.updateSettings({ computerUseEnabled: true });
+        assert.equal(captured?.computerUse?.(), "tabs");
+        yield* settings.updateSettings({ computerUsePreferredProvider: "codex" });
+        assert.equal(captured?.computerUse?.(), "codex");
+        // A user can attach and stop sharing between two model turns.
+        // No route lookup or provider action happens while the window is attached.
+        yield* attach;
+        yield* computer.control({ op: "revoke", threadId });
+        assert.equal(captured?.computerUse?.(), "released");
+        yield* attach;
+        assert.equal(captured?.computerUse?.(), "tabs");
+        const { grant } = yield* computer.control({ op: "take", threadId });
+        assert.equal(captured?.computerUse?.(), "paused");
+        assert.isTrue(yield* Effect.isFailure(computer.control({ op: "resume", threadId })));
+        assert.equal(captured?.computerUse?.(), "paused");
+        yield* computer.control({
+          op: "resume",
+          threadId,
+          selector: grant!.selector,
+          takeoverId: grant!.takeoverId!,
+        });
+        assert.equal(captured?.computerUse?.(), "tabs");
+        yield* computer.control({ op: "revoke", threadId });
+        assert.equal(captured?.computerUse?.(), "released");
+        yield* settings.updateSettings({ computerUseEnabled: false });
+        assert.isUndefined(captured?.computerUse?.());
+        yield* settings.updateSettings({ computerUseEnabled: true });
+        assert.equal(captured?.computerUse?.(), "released");
+        assert.strictEqual(McpProviderSession.readMcpProviderSession(threadId), captured);
+        yield* manager.close(providerSessionId);
+        assert.isUndefined(McpProviderSession.readMcpProviderSession(threadId));
+        // A provider restart must not promote "continue" after Stop to a
+        // new Codex target, even though the old credential is gone.
+        const nextId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({ threadId, providerSessionId: nextId, modelSelection, runtimePolicy });
+        const next = McpProviderSession.readMcpProviderSession(threadId);
+        assert.notStrictEqual(next, captured);
+        assert.equal(next?.computerUse?.(), "released");
+        yield* attach;
+        yield* computer.control({ op: "take", threadId });
+        const newTask = Symbol();
+        assert.equal(next?.computerUse?.({ newTask, phase: "begin" }), "paused");
+        yield* computer.revokeAll;
+        assert.equal(next?.computerUse?.(), "released");
+        assert.equal(next?.computerUse?.({ newTask, phase: "begin" }), "codex");
+        assert.equal(next?.computerUse?.(), "released");
+        yield* settings.updateSettings({ computerUsePreferredProvider: "tabs" });
+        assert.equal(next?.computerUse?.({ newTask, phase: "activate" }), "released");
+        yield* settings.updateSettings({ computerUsePreferredProvider: "codex" });
+        assert.equal(next?.computerUse?.({ newTask, phase: "activate" }), "codex");
+        assert.equal(next?.computerUse?.(), "codex");
+        yield* attach;
+        yield* computer.control({ op: "revoke", threadId });
+        yield* computer.revokeThread(threadId);
+        assert.equal(next?.computerUse?.(), "codex");
+        yield* manager.close(nextId);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            settingsLayer,
+            layerTest({
+              state,
+              idleTimeoutMs: 1_000,
+              serverSettingsLayer: settingsLayer,
+              computerLayer,
+            }),
+          ),
+        ),
+      );
+    }),
 );
 
 it.effect(

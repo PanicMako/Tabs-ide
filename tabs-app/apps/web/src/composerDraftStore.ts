@@ -378,7 +378,11 @@ interface ComposerDraftStoreState {
   addImage: (threadId: ThreadId, image: ComposerImageAttachment) => void;
   addImages: (threadId: ThreadId, images: ComposerImageAttachment[]) => void;
   removeImage: (threadId: ThreadId, imageId: string) => void;
-  addFiles: (threadId: ThreadId, files: ComposerFileAttachment[]) => void;
+  addFiles: (
+    threadId: ThreadId,
+    files: ComposerFileAttachment[],
+    replaceIds?: ReadonlySet<string>,
+  ) => void;
   removeFile: (threadId: ThreadId, fileId: string) => void;
   insertTerminalContext: (
     threadId: ThreadId,
@@ -2349,7 +2353,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           return { draftsByThreadId: nextDraftsByThreadId };
         });
       },
-      addFiles: (threadId, files) => {
+      addFiles: (threadId, files, replaceIds) => {
         if (threadId.length === 0 || files.length === 0) return;
         set((state) => {
           const existing = state.draftsByThreadId[threadId] ?? createEmptyThreadDraft();
@@ -2360,10 +2364,15 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             return true;
           });
           if (accepted.length === 0) return state;
+          // Publish replacements in one update so sending or queueing a draft
+          // can never observe a missing file or both versions of a reference.
+          const retained = replaceIds?.size
+            ? existing.files.filter(({ id }) => !replaceIds.has(id))
+            : existing.files;
           return {
             draftsByThreadId: {
               ...state.draftsByThreadId,
-              [threadId]: { ...existing, files: [...existing.files, ...accepted] },
+              [threadId]: { ...existing, files: [...retained, ...accepted] },
             },
           };
         });

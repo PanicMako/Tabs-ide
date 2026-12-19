@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import packageJson from "../../package.json" with { type: "json" };
 
 export const WINDOWS_RUNTIME_SHA256 =
-  "a6e759fd22369ee61acc7389c861bf1b564827e29d2c5696dfab519883e0f4c6";
+  "fd5a614b9a37e20a2aaf6d37b83eb9760af3251cf8c16a6b573cbe9fad6b74ea";
 
 const MAX_RUNTIME_BYTES = 128 * 1024;
 const pendingInstalls = new Map<string, Promise<string>>();

@@ -141,7 +141,15 @@ describe("quick actions", () => {
       "agent-my-turn",
       "agent-stop-all",
     ]);
-    expect(merged.filter((e) => e.parentId === "add-to-conversation")).toHaveLength(4);
+    expect(
+      merged.filter((e) => e.parentId === "add-to-conversation").map((e) => e.actionId),
+    ).toEqual([
+      "attach-surface",
+      "attach-open-browser",
+      "attach-desktop-window",
+      "attach-running-device",
+      "review-browser-selection",
+    ]);
     expect(merged.filter((e) => e.parentId === "activity").map((e) => e.actionId)).toEqual([
       "inbox",
       "away",

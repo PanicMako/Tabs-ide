@@ -901,6 +901,33 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
   );
 });
 
+// Native-window tools can include an image alongside a normal action result. Keep
+// base64 out of both JSON channels so a visual check costs one image, not a wall of text.
+function computerToolResult(encoded: unknown) {
+  if (!encoded || typeof encoded !== "object" || !("screenshot" in encoded)) return;
+  const { screenshot, ...outcome } = encoded;
+  if (
+    !screenshot ||
+    typeof screenshot !== "object" ||
+    !("data" in screenshot) ||
+    typeof screenshot.data !== "string" ||
+    !("mimeType" in screenshot) ||
+    screenshot.mimeType !== "image/png"
+  )
+    return;
+  const { data, ...image } = screenshot;
+  const metadata = { ...outcome, screenshot: image };
+  // Codex (including 0.160.1) sends only structuredContent to the model if it exists,
+  // discarding even adjacent image blocks. Keep metadata and pixels in the same channel.
+  return new McpSchema.CallToolResult({
+    isError: false,
+    content: [
+      { type: "text", text: JSON.stringify(metadata) },
+      { type: "image", data: Buffer.from(data, "base64"), mimeType: screenshot.mimeType },
+    ],
+  });
+}
+
 const registerToolkit = /*#__PURE__*/ Effect.fnUntraced(function* (toolkit: any) {
   const registry = yield* McpServer.McpServer;
   const built = yield* toolkit as any;
@@ -933,7 +960,12 @@ const registerToolkit = /*#__PURE__*/ Effect.fnUntraced(function* (toolkit: any)
       outputJsonSchema?.type === "object"
         ? { ...outputJsonSchema, additionalProperties: true }
         : undefined;
-    if (outputSchema) {
+    // An advertised output schema requires structuredContent on *every* success.
+    // Desktop tools that can return images must be free to send just content blocks.
+    const canReturnWindowImage =
+      toolkit === ComputerToolkit &&
+      Object.hasOwn(outputJsonSchema?.properties ?? {}, "screenshot");
+    if (outputSchema && !canReturnWindowImage) {
       (mcpTool as any).outputSchema = outputSchema;
     }
     yield* registry.addTool({
@@ -977,16 +1009,19 @@ const registerToolkit = /*#__PURE__*/ Effect.fnUntraced(function* (toolkit: any)
               },
               onSuccess: (result: any) =>
                 Effect.succeed(
-                  new McpSchema.CallToolResult({
-                    isError: result.isFailure === true,
-                    structuredContent:
-                      result.isFailure === true
-                        ? undefined
-                        : typeof result.encodedResult === "object"
-                          ? result.encodedResult
-                          : undefined,
-                    content: [{ type: "text", text: JSON.stringify(result.encodedResult) }],
-                  }),
+                  (toolkit === ComputerToolkit && result.isFailure !== true
+                    ? computerToolResult(result.encodedResult)
+                    : undefined) ??
+                    new McpSchema.CallToolResult({
+                      isError: result.isFailure === true,
+                      structuredContent:
+                        result.isFailure === true
+                          ? undefined
+                          : typeof result.encodedResult === "object"
+                            ? result.encodedResult
+                            : undefined,
+                      content: [{ type: "text", text: JSON.stringify(result.encodedResult) }],
+                    }),
                 ),
             }),
             Effect.tapCause(Effect.log),
@@ -1085,10 +1120,10 @@ const layerThemeRegistration = toolkit(ThemeToolkit).pipe(Layer.provide(ThemeHan
 
 const layerRelayRegistration = toolkit(RelayToolkit).pipe(Layer.provide(RelayHandlers.layer));
 
-const layerComputerRegistration = toolkit(ComputerToolkit).pipe(
+export const layerComputerToolkit = toolkit(ComputerToolkit).pipe(
   Layer.provide(ComputerHandlers.layer),
-  Layer.provide(ComputerUse.layer),
 );
+const layerComputerRegistration = layerComputerToolkit.pipe(Layer.provide(ComputerUse.layer));
 
 const layerProjectRegistration = toolkit(ProjectToolkit).pipe(Layer.provide(ProjectHandlers.layer));
 

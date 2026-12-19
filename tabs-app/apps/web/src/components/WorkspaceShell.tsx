@@ -103,6 +103,7 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
+  DESKTOP_PHYSICAL_INPUT_STOPPED,
   MessageId,
   CommandId,
   type DesktopBrowserHostState,
@@ -347,6 +348,7 @@ import {
   type BrowserSelectionReviewTarget,
 } from "~/lib/browserSelectionDrag";
 import { AGENT_HANDOFF_LABELS } from "~/lib/agentHandoffLabels";
+import { physicalInputOwner } from "~/lib/agentPhysicalInputStore";
 import {
   AGENT_CONTROL_EVENT,
   OPEN_THREAD_EVENT,
@@ -357,6 +359,7 @@ import {
 import { runDeviceHandoff } from "~/lib/deviceHandoff";
 import {
   NATIVE_WINDOW_UPDATED_EVENT,
+  requestNativeWindowAttach,
   runNativeWindowHandoff,
   type NativeWindowUpdate,
 } from "~/lib/nativeWindowHandoff";
@@ -15538,6 +15541,7 @@ export function WorkspaceShell(props: {
     if (
       (id === "attach-surface" ||
         id === "attach-open-browser" ||
+        id === "attach-desktop-window" ||
         id === "attach-running-device" ||
         id === "review-browser-selection" ||
         id === "device-my-turn" ||
@@ -15555,6 +15559,7 @@ export function WorkspaceShell(props: {
       (id === "browser-my-turn" ||
         id === "browser-stop" ||
         id === "attach-open-browser" ||
+        id === "attach-desktop-window" ||
         id === "review-browser-selection" ||
         id === "native-window-my-turn" ||
         id === "native-window-stop") &&
@@ -15563,6 +15568,8 @@ export function WorkspaceShell(props: {
         !isPrimaryEnvironment(activeProject.environmentId))
     )
       return "Open a project in Tabs on this desktop";
+    if (id === "attach-desktop-window" && !settings.computerUseEnabled)
+      return "Enable Computer use in Settings → Labs";
     if (
       [
         "new-agent",
@@ -15733,7 +15740,25 @@ export function WorkspaceShell(props: {
     }
     return candidates;
   };
-  const runQuickAction = async (id: QuickActionId, query: string, source?: HTMLElement | null) => {
+  const openWorkspaceThread = async (thread: Thread | undefined, owner: string | null) => {
+    if (!thread) throw new Error("That conversation is no longer available.");
+    await focusProject(thread.projectId);
+    setActiveTool(thread.projectId, "agents");
+    const environmentId = thread.environmentId ?? (owner || getPrimaryEnvironmentId());
+    if (environmentId) {
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: thread.id },
+      });
+    }
+  };
+
+  const runQuickAction = async (
+    id: QuickActionId,
+    query: string,
+    source?: HTMLElement | null,
+    origin?: "desktop-shortcut",
+  ) => {
     const reason = quickActionDisabled(id);
     if (reason) throw new Error(reason);
     const focusedToolId = source?.closest<HTMLElement>("[data-workspace-tool-id]")?.dataset
@@ -15779,6 +15804,14 @@ export function WorkspaceShell(props: {
         useWorkspaceShellStore.getState().session.activeProjectId === attachmentLocation.projectId
       );
     };
+    if (id === "attach-desktop-window") {
+      if (!attachmentLocation || !stillInConversation())
+        throw new Error("Open a conversation in this project.");
+      if (activeTool?.kind !== "agents") await handleSelectTool("agents");
+      if (!stillInConversation() || !requestNativeWindowAttach(attachmentLocation))
+        throw new Error("Open the original conversation and choose Desktop window there.");
+      return;
+    }
     if (id === "attach-running-device" || id === "attach-open-browser") {
       if (!attachmentLocation || !stillInConversation())
         throw new Error("Open a conversation in this project.");
@@ -15884,6 +15917,9 @@ export function WorkspaceShell(props: {
           // The thread may have no terminal requests.
         }
       }
+      // The desktop can already have ended physical access in a different
+      // thread. Its confirmation arrives separately from the active chat.
+      if (!handled.length && origin === "desktop-shortcut") return;
       toastManager.add({
         type: handled.length > 0 ? "success" : "info",
         title:
@@ -16151,16 +16187,7 @@ export function WorkspaceShell(props: {
       const separator = query.lastIndexOf(":");
       const threadId = query.slice(separator + 1);
       const thread = threads.find((candidate) => candidate.id === threadId);
-      if (!thread) throw new Error("That conversation is no longer available.");
-      await focusProject(thread.projectId);
-      setActiveTool(thread.projectId, "agents");
-      const environmentId = thread.environmentId ?? query.slice(0, separator);
-      if (environmentId) {
-        await navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: thread.id },
-        });
-      }
+      await openWorkspaceThread(thread, query.slice(0, separator));
     } else if (activeProject && (id === "code" || id === "git")) {
       const tool = activeToolSettings?.find((t) => t.kind === id);
       if (!tool)
@@ -16171,28 +16198,33 @@ export function WorkspaceShell(props: {
   };
 
   useEffect(() => {
-    const run = (request: AgentControlRequest) =>
-      void runQuickAction(request === "stopAll" ? "agent-stop-all" : "agent-my-turn", "").catch(
-        (error) =>
-          toastManager.add({
-            type: "error",
-            title: "Could not change agent control",
-            description: error instanceof Error ? error.message : String(error),
-          }),
+    const run = (request: AgentControlRequest, origin?: "desktop-shortcut") =>
+      void runQuickAction(
+        request === "stopAll" ? "agent-stop-all" : "agent-my-turn",
+        "",
+        undefined,
+        origin,
+      ).catch((error) =>
+        toastManager.add({
+          type: "error",
+          title: "Could not change agent control",
+          description: error instanceof Error ? error.message : String(error),
+        }),
       );
     const onEvent = (event: Event) => run((event as CustomEvent<AgentControlRequest>).detail);
     const onOpenThread = (event: Event) => {
-      const { environmentId, threadId } = (
-        event as CustomEvent<{ environmentId: string; threadId: string }>
-      ).detail;
-      void runQuickAction("open-thread", `${environmentId}:${threadId}`).catch(() =>
-        toastManager.add({ type: "error", title: "That conversation is no longer available" }),
+      const target = (event as CustomEvent<SurfaceLocation>).detail;
+      void openWorkspaceThread(physicalInputOwner(threads, target), target.environmentId).catch(
+        () =>
+          toastManager.add({ type: "error", title: "That conversation is no longer available" }),
       );
     };
     window.addEventListener(AGENT_CONTROL_EVENT, onEvent);
     window.addEventListener(OPEN_THREAD_EVENT, onOpenThread);
     const removeBridge = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "agent-stop-all") run("stopAll");
+      if (action === "agent-stop-all" && attachmentLocation) run("stopAll", "desktop-shortcut");
+      if (action === DESKTOP_PHYSICAL_INPUT_STOPPED)
+        toastManager.add({ type: "success", title: "Desktop physical input access ended" });
     });
     return () => {
       window.removeEventListener(AGENT_CONTROL_EVENT, onEvent);

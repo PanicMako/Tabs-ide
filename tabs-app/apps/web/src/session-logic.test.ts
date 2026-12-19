@@ -616,6 +616,171 @@ describe("findSidebarProposedPlan", () => {
 });
 
 describe("deriveWorkLogEntries", () => {
+  it("keeps a cancelled desktop call separate from a previous turn using the same ID", () => {
+    const activity = (
+      turnId: string,
+      sequence: number,
+      kind: string,
+      payload: Record<string, unknown>,
+    ) => makeActivity({ turnId, sequence, kind, payload: { toolCallId: "1", ...payload } });
+    const entries = deriveWorkLogEntries(
+      [
+        activity("first", 1, "tool.updated", { data: { item: { command: "pwd" } } }),
+        activity("second", 2, "tool.started", { toolName: "t3-code.computer_click" }),
+        activity("second", 3, "tool.updated", { data: { item: { command: "PRIVATE_CODE" } } }),
+        activity("second", 4, "tool.completed", { status: "cancelled", title: "PRIVATE_WINDOW" }),
+        activity("first", 5, "tool.completed", { title: "Working directory" }),
+      ],
+      undefined,
+    );
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ command: "pwd", toolTitle: "Working directory" });
+    expect(entries[1]).toMatchObject({ label: "Cancelled a click", toolSurface: "computer" });
+    expect(entries[1]).not.toHaveProperty("command");
+    expect(JSON.stringify(entries)).not.toContain("PRIVATE");
+  });
+
+  it.each([
+    [{ status: "declined" }, "Skipped text"],
+    [{ status: "completed", toolNonExecutionKind: "declined" }, "Skipped text"],
+    [{ data: { item: { status: "cancelled" } } }, "Cancelled text"],
+    [{ data: { item: { result: { isError: true } } } }, "Could not confirm text"],
+  ])("does not report an unsuccessful stored input as sent (%j)", (patch, label) => {
+    const [entry] = deriveWorkLogEntries(
+      [
+        makeActivity({
+          kind: "tool.completed",
+          payload: { toolName: "t3-code.computer_type", detail: "PRIVATE_TEXT", ...patch },
+        }),
+      ],
+      undefined,
+    );
+    expect(entry?.label).toBe(label);
+    expect(JSON.stringify(entry)).not.toContain("PRIVATE");
+  });
+
+  it.each(["tool.started", "tool.updated", "tool.completed"])(
+    "keeps the entire desktop call private when only %s identifies the tool",
+    (classified) => {
+      const updates = ["tool.started", "tool.updated", "tool.completed"].map((kind, sequence) =>
+        makeActivity({
+          id: kind,
+          kind,
+          sequence,
+          summary: "PRIVATE_LABEL",
+          payload: {
+            ...(kind === classified ? { toolName: "t3-code.computer_type" } : {}),
+            title: "PRIVATE_TITLE",
+            detail: "PRIVATE_OUTPUT",
+            data: {
+              toolCallId: "late-desktop",
+              item: { input: { command: "PRIVATE_COMMAND", path: "PRIVATE_PATH" } },
+            },
+          },
+        }),
+      );
+      const other = makeActivity({
+        id: "other",
+        kind: "tool.completed",
+        sequence: 1,
+        payload: { toolCallId: "other", title: "Ordinary terminal", data: { command: "pwd" } },
+      });
+      const entries = deriveWorkLogEntries([...updates, other], undefined);
+      expect(entries).toHaveLength(2);
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          id: "tool.completed",
+          toolCallId: "late-desktop",
+          label: "Sent text",
+          toolSurface: "computer",
+        }),
+      );
+      expect(entries).toContainEqual(expect.objectContaining({ id: "other", command: "pwd" }));
+      expect(JSON.stringify(entries)).not.toContain("PRIVATE");
+    },
+  );
+
+  it("does not trust cached desktop details or a v2 activity ID as a receipt", () => {
+    const [entry] = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "v2-item:cached",
+          kind: "tool.completed",
+          summary: "Sent PRIVATE_VALUE",
+          payload: {
+            toolName: "t3-code.computer_type",
+            toolSurface: "computer",
+            title: "Typing PRIVATE_TITLE",
+            detail: "Tabs · Verified · PRIVATE_OUTPUT",
+            toolCallId: "cached",
+          },
+        }),
+      ],
+      undefined,
+    );
+    expect(entry).toMatchObject({
+      label: "Sent text",
+      toolCallId: "cached",
+      toolSurface: "computer",
+    });
+    expect(JSON.stringify(entry)).not.toMatch(/PRIVATE|Verified/);
+  });
+
+  it("rebuilds precomputed desktop activities without their stored preview or command", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "desktop-legacy",
+          kind: "tool.completed",
+          summary: "Typed PRIVATE_VALUE",
+          payload: {
+            itemType: "mcp_tool_call",
+            title: "Enter PRIVATE_VALUE",
+            detail: "PRIVATE_SCREEN",
+            toolCallId: "call-1",
+            data: {
+              item: {
+                server: "t3-code",
+                tool: "computer_type",
+                input: {
+                  command: "PRIVATE_COMMAND",
+                  path: "PRIVATE_PATH",
+                },
+              },
+            },
+          },
+        }),
+        makeActivity({
+          id: "desktop-codex",
+          kind: "tool.completed",
+          summary: "Inspected PRIVATE_TITLE",
+          payload: {
+            itemType: "dynamic_tool_call",
+            toolName: "cua_repl.js",
+            detail: "PRIVATE_CODE",
+          },
+        }),
+      ],
+      undefined,
+    );
+    expect(JSON.stringify(entries)).not.toContain("PRIVATE");
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        id: "desktop-legacy",
+        label: "Sent text",
+        toolSurface: "computer",
+        toolCallId: "call-1",
+      }),
+    );
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        id: "desktop-codex",
+        label: "Used desktop controls",
+        toolSurface: "computer",
+      }),
+    );
+  });
+
   it("omits tool started entries and keeps completed entries", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({

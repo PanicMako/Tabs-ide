@@ -37,6 +37,11 @@ export const DesktopBackendBootstrap = Schema.Struct({
 
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
 
+/** Private parent-to-backend IPC. It can only withdraw physical window access. */
+export const DESKTOP_STOP_PHYSICAL_INPUT = "tabs:stop-physical-input";
+/** Sent only when the shortcut withdrew a physical approval. Carries no window data. */
+export const DESKTOP_PHYSICAL_INPUT_STOPPED = "tabs:physical-input-stopped";
+
 /** Written to `<t3Home>/runtime` just before the desktop app stops its
     backend to install an update. The updated app starts a new backend right
     away, so a backend that sees a fresh marker at shutdown keeps its managed

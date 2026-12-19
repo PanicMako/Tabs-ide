@@ -6,6 +6,7 @@ export type WorkStepKind =
   | "read"
   | "search"
   | "tool"
+  | "computer"
   | "agent"
   | "thinking"
   | "error"
@@ -13,11 +14,12 @@ export type WorkStepKind =
 
 type StepSource = Pick<
   WorkLogEntry,
-  "tone" | "itemType" | "requestKind" | "command" | "changedFiles"
+  "tone" | "itemType" | "toolSurface" | "requestKind" | "command" | "changedFiles"
 >;
 
 export function workStepKind(entry: StepSource): WorkStepKind {
   if (entry.tone === "error") return "error";
+  if (entry.toolSurface === "computer") return "computer";
   if (entry.requestKind === "command") return "command";
   if (entry.requestKind === "file-read") return "read";
   if (entry.requestKind === "file-change") return "edit";
@@ -38,6 +40,7 @@ const SUMMARY_PHRASES: Partial<Record<WorkStepKind, readonly [string, string, st
   read: ["Read", "file", "files"],
   search: ["Searched", "time", "times"],
   tool: ["Used", "tool", "tools"],
+  computer: ["Ran", "desktop step", "desktop steps"],
   agent: ["Delegated to", "agent", "agents"],
 };
 
@@ -46,6 +49,7 @@ const SUMMARY_ORDER: readonly WorkStepKind[] = [
   "command",
   "read",
   "search",
+  "computer",
   "tool",
   "agent",
 ];

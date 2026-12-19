@@ -54,6 +54,7 @@ export const DEFAULT_T3_FEEDBACK_TOOLS: ReadonlyArray<string> = [
     "computer_list_apps",
     "computer_focus_app",
     "computer_snapshot",
+    "computer_read_text",
     "computer_click",
     "computer_type",
     "computer_key",

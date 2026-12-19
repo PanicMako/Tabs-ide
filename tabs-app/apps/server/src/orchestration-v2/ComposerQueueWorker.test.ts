@@ -39,6 +39,8 @@ import * as EventSink from "./EventSink.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
+import { ComputerUse } from "../computerUse/ComputerUseService.ts";
+import { makeComputerFixture } from "../mcp/McpComputerToolkit.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -237,6 +239,99 @@ it.layer(managedWorkflow)("managed durable workflow execution", (it) => {
     }),
   );
 });
+
+for (const outcome of ["observed", "stopped", "pending", "edited"] as const) {
+  it.effect(`rechecks a queued desktop return before the next provider turn (${outcome})`, () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("desktop-return");
+      const { computer, app } = yield* makeComputerFixture(threadId, modelSelection.instanceId);
+      const taken = yield* computer.control({ op: "take", threadId, selector: app });
+      const { continuationId } = yield* computer.control({
+        op: "resume",
+        threadId,
+        selector: app,
+        takeoverId: taken.grant!.takeoverId!,
+        meaning: "Selected the correct row.",
+      });
+      assert.isString(continuationId);
+      const send = (id: string, continuation = false) => ({
+        type: "message.dispatch" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        commandId: CommandId.make(id),
+        messageId: MessageId.make(id),
+        threadId,
+        text: continuation ? "I returned control." : id,
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" as const },
+        ...(continuation ? { nativeWindowContinuation: true as const } : {}),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("desktop-project"),
+          title: "Desktop",
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch(send("active"));
+        const message = send(continuationId!, true);
+        yield* orchestrator.dispatch(message);
+        yield* orchestrator.dispatch(message);
+        yield* orchestrator.dispatch(send("next-user-request"));
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        const returns = queued.runs.filter((run) => run.userMessageId === continuationId);
+        assert.equal(returns.length, 1);
+        assert.equal(returns[0]!.status, "queued");
+        if (outcome === "observed") {
+          yield* computer.execute(
+            { op: "snapshot", app: { kind: "attachment", selector: app }, maxNodes: 40 },
+            threadId,
+          );
+        } else if (outcome !== "pending") {
+          if (outcome === "edited")
+            yield* orchestrator.dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make("edit"),
+              threadId,
+              runId: returns[0]!.id,
+              text: "I changed my mind. Please review the code instead.",
+            });
+          yield* computer.revokeThread(threadId);
+        }
+        yield* recovery.reconcile("startup");
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("resume"),
+          threadId,
+        });
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const handoff = after.runs.find((run) => run.userMessageId === continuationId)!;
+        const next = after.runs.find((run) => run.userMessageId === "next-user-request")!;
+        if (outcome === "pending" || outcome === "edited") {
+          assert.notInclude(["queued", "cancelled", "failed"], handoff.status);
+          assert.equal(next.status, "queued");
+        } else {
+          assert.equal(handoff.status, "cancelled");
+          assert.isNull(handoff.startedAt);
+          assert.notInclude(["queued", "cancelled", "failed"], next.status);
+        }
+      }).pipe(
+        Effect.provide(layerQueueTest.pipe(Layer.provide(Layer.succeed(ComputerUse, computer)))),
+      );
+    }),
+  );
+}
 
 it.layer(layerQueueTest)("ComposerQueueWorker durability and migration", (it) => {
   it.effect("keeps a persisted scheduled entry queued when its driver is denied", () =>

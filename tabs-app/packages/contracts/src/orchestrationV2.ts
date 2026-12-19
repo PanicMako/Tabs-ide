@@ -1237,6 +1237,8 @@ export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Typ
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
+  /** A queued desktop return is deliverable only while its message ID is the live receipt. */
+  nativeWindowContinuation: Schema.optional(Schema.Literal(true)),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   // The sending agent's thread in this environment, separate from the receiving thread.
@@ -3119,6 +3121,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    nativeWindowContinuation: Schema.optional(Schema.Literal(true)),
     notification: Schema.optional(OrchestrationV2Notification),
     ...OrchestrationV2CommandCreationFields,
     scheduledTaskId: Schema.optional(ScheduledTaskId),

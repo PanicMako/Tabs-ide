@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ThreadId, type TerminalSummary } from "@tabs/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  ThreadId,
+  type TerminalSummary,
+} from "@tabs/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { appAtomRegistry } from "~/state/atomRegistry";
@@ -14,11 +20,15 @@ import {
   projectToolAttachmentTarget,
 } from "./projectToolAttachmentTargets";
 import { emptyBrowserState } from "~/components/agents/companion/browserSession";
+import { NativeWindowUnavailableError } from "./nativeWindowHandoff";
 import {
   addSurfaceFileToDraft,
+  canAttachNativeWindow,
+  nativeWindowAttachmentFile,
   openSurfaceAttachment,
   prepareDroppedSurfaceAttachment,
   projectToolSurfaceAttachmentFile,
+  requireSurfaceAttachmentSlot,
   revealSurfaceReference,
   selectedNativeWindowAttachmentFile,
   validateSurfaceFileLocation,
@@ -628,6 +638,180 @@ it.each([
   },
 );
 
+const draftWindow = {
+  selector: "window:editable",
+  window: {
+    id: "one",
+    app: "Editor",
+    title: "Old notes",
+    pid: 42,
+    frame: { x: 0, y: 0, width: 800, height: 600 },
+  },
+  mode: "agent",
+  foreground: false,
+} as const;
+const inspectionWindow = {
+  ...draftWindow,
+  selector: "window:inspection",
+  window: { ...draftWindow.window, id: "two", app: "Viewer", title: "New report" },
+  readOnly: true,
+} as const;
+
+it.each([
+  [draftWindow, inspectionWindow],
+  [inspectionWindow, draftWindow],
+] as const)(
+  "replaces all unsent references to $selector without changing other files",
+  async (first, next) => {
+    const key = scopedComposerThreadId(location.environmentId, location.threadId);
+    const other = { ...location, environmentId: EnvironmentId.make("other") };
+    const otherKey = scopedComposerThreadId(other.environmentId, other.threadId);
+    const sibling = { ...location, threadId: ThreadId.make("sibling") };
+    const siblingKey = scopedComposerThreadId(sibling.environmentId, sibling.threadId);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(key, "Keep this draft");
+    const original = nativeWindowAttachmentFile(location, first);
+    addSurfaceFileToDraft(location, original);
+    addSurfaceFileToDraft(other, nativeWindowAttachmentFile(other, first));
+    addSurfaceFileToDraft(sibling, nativeWindowAttachmentFile(sibling, first));
+    const otherDraft = useComposerDraftStore.getState().draftsByThreadId[otherKey];
+    const siblingDraft = useComposerDraftStore.getState().draftsByThreadId[siblingKey];
+    const [old] = useComposerDraftStore.getState().draftsByThreadId[key]!.files;
+    // Simulate duplicate references from before replacement was supported, a
+    // separately uploaded copy and an unrelated tool in the same composer.
+    store.addFiles(key, [{ ...old!, id: "duplicate" }]);
+    const upload = new File([original], original.name, { type: original.type });
+    addSurfaceFileToDraft(location, upload);
+    const tool = projectToolSurfaceAttachmentFile(
+      location,
+      projectToolAttachmentTarget(location, addPrivateTool(), [], undefined)!,
+    );
+    addSurfaceFileToDraft(location, tool);
+    const differentProject = { ...location, projectId: "other-project" };
+    const foreign = nativeWindowAttachmentFile(differentProject, first);
+    addSurfaceFileToDraft(differentProject, foreign);
+    const before = useComposerDraftStore.getState().draftsByThreadId[key]!;
+
+    const replacement = nativeWindowAttachmentFile(location, next);
+    addSurfaceFileToDraft(location, replacement);
+    store.removeFile(key, old!.id);
+    const drafts = useComposerDraftStore.getState().draftsByThreadId;
+    expect(drafts[otherKey]).toBe(otherDraft);
+    expect(drafts[siblingKey]).toBe(siblingDraft);
+    expect(before.files.map((item) => item.file)).toEqual([
+      original,
+      original,
+      upload,
+      tool,
+      foreign,
+    ]);
+    expect(drafts[key]?.prompt).toBe("Keep this draft");
+    expect(drafts[key]?.files.map((item) => item.file)).toEqual([
+      upload,
+      tool,
+      foreign,
+      replacement,
+    ]);
+    const latest = drafts[key]!.files.at(-1)!;
+    expect(latest.file).toBe(replacement);
+    expect(latest.id).not.toBe(old!.id);
+    expect(latest.name).toBe(replacement.name);
+    expect(latest.name).not.toContain(first.window.title);
+    const content = await latest.file.text();
+    expect(content).not.toContain(first.window.title);
+    expect(content).not.toContain(first.selector);
+    expect(JSON.parse(content).target).toEqual({
+      kind: "native-window",
+      app: next.window.app,
+      title: next.window.title,
+      selector: next.selector,
+      ...("readOnly" in next ? { readOnly: true } : {}),
+    });
+    expect(content.includes("Do not send input")).toBe("readOnly" in next);
+  },
+);
+
+it("reserves a full draft's window slot only for the current native grant", async () => {
+  const key = scopedComposerThreadId(location.environmentId, location.threadId);
+  const store = useComposerDraftStore.getState();
+  const original = nativeWindowAttachmentFile(location, draftWindow);
+  const copy = new File([original], original.name, { type: original.type });
+  const image = new File(["image"], "user.png", { type: "image/png" });
+  store.addImage(key, {
+    type: "image",
+    id: "image",
+    name: image.name,
+    file: image,
+    mimeType: image.type,
+    sizeBytes: image.size,
+    previewUrl: "blob:preview",
+  });
+  store.addFiles(
+    key,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2 }, (_, i) => ({
+      type: "file",
+      id: `upload-${i}`,
+      name: copy.name,
+      mimeType: copy.type,
+      sizeBytes: copy.size,
+      file: copy,
+    })),
+  );
+  addSurfaceFileToDraft(location, original);
+  expect(canAttachNativeWindow(location)).toBe(true);
+  expect(() => requireSurfaceAttachmentSlot(location)).toThrow("Remove an attachment");
+  const tool = projectToolSurfaceAttachmentFile(
+    location,
+    projectToolAttachmentTarget(location, addPrivateTool(), [], undefined)!,
+  );
+  await expect(prepareDroppedSurfaceAttachment(location, tool, () => true, true)).rejects.toThrow(
+    "Remove an attachment",
+  );
+  nativeComputer.mockResolvedValueOnce({ grant: draftWindow });
+  const reviewed = await prepareDroppedSurfaceAttachment(location, copy, () => true, true);
+  addSurfaceFileToDraft(location, reviewed!);
+  const current = useComposerDraftStore.getState().draftsByThreadId[key]!;
+  expect(current.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1);
+  expect(current.images[0]!.file).toBe(image);
+  expect(current.files.at(-1)!.file).toBe(reviewed);
+  store.removeFile(key, current.files.at(-1)!.id);
+  addSurfaceFileToDraft(location, copy);
+  expect(canAttachNativeWindow(location)).toBe(false);
+  expect(() => addSurfaceFileToDraft(location, original)).toThrow("Remove an attachment");
+});
+
+it("validates a cloned desktop drag and regenerates its metadata from the live grant", async () => {
+  const original = nativeWindowAttachmentFile(location, {
+    ...draftWindow,
+    selector: inspectionWindow.selector,
+  });
+  const copy = new File([original], original.name, { type: original.type });
+  nativeComputer.mockResolvedValueOnce({ grant: inspectionWindow });
+  const reviewed = await prepareDroppedSurfaceAttachment(location, copy);
+  expect(reviewed?.name).toMatch(/^Read only · New report/);
+  expect(JSON.parse(await reviewed!.text()).target).toMatchObject({
+    selector: inspectionWindow.selector,
+    readOnly: true,
+  });
+  nativeComputer.mockResolvedValueOnce({ grant: draftWindow });
+  await expect(prepareDroppedSurfaceAttachment(location, copy)).rejects.toThrow("expired");
+  await expect(
+    prepareDroppedSurfaceAttachment({ ...location, threadId: ThreadId.make("other") }, copy),
+  ).rejects.toThrow("original");
+});
+
+it("cannot replace a newer attachment with a late keyboard selection", async () => {
+  nativeComputer.mockResolvedValue({ grant: draftWindow });
+  const ready = await selectedNativeWindowAttachmentFile(location, draftWindow.selector);
+  const pending = selectedNativeWindowAttachmentFile(location, draftWindow.selector);
+  const newer = nativeWindowAttachmentFile(location, inspectionWindow);
+  addSurfaceFileToDraft(location, newer);
+  await expect(pending).rejects.toThrow("attachment changed");
+  expect(() => addSurfaceFileToDraft(location, ready)).toThrow("attachment changed");
+  const key = scopedComposerThreadId(location.environmentId, location.threadId);
+  expect(useComposerDraftStore.getState().draftsByThreadId[key]?.files[0]?.file).toBe(newer);
+});
+
 it("uses the live native grant for the keyboard attachment and reveals it only in the original thread", async () => {
   const selector = "window:current";
   nativeComputer.mockResolvedValue({
@@ -639,6 +823,10 @@ it("uses the live native grant for the keyboard attachment and reveals it only i
   const file = await selectedNativeWindowAttachmentFile(location, selector);
   const ref = JSON.parse(await file.text());
   expect(ref.target).toMatchObject({ kind: "native-window", selector });
+  expect(ref.target).not.toHaveProperty("readOnly");
+  expect(ref.instructions).toMatch(
+    /computer_read_text.*selectionOnly=true.*Stop if unavailable.*Otherwise start with computer_snapshot/,
+  );
   nativeComputer.mockClear();
   await revealSurfaceReference(location, ref);
   expect(nativeComputer).toHaveBeenCalledWith({
@@ -650,4 +838,75 @@ it("uses the live native grant for the keyboard attachment and reveals it only i
     revealSurfaceReference({ ...location, threadId: ThreadId.make("another") }, ref),
   ).toThrow("original");
   expect(nativeComputer).toHaveBeenCalledTimes(1);
+});
+
+it("preserves read-only access and selection guidance on a reused window attachment", async () => {
+  const selector = "window:read-only";
+  nativeComputer.mockResolvedValue({
+    grant: {
+      selector,
+      readOnly: true,
+      foreground: false,
+      mode: "agent",
+      window: { app: "QA", title: "Report", pid: 42 },
+    },
+  });
+  const file = await selectedNativeWindowAttachmentFile(location, selector);
+  const ref = JSON.parse(await file.text());
+  expect(file.name).toMatch(/^Read only · Report/);
+  expect(ref.target).toEqual({
+    kind: "native-window",
+    app: "QA",
+    title: "Report",
+    selector,
+    readOnly: true,
+  });
+  expect(ref.instructions).toMatch(/read-only.*do not send input/i);
+  expect(ref.instructions).toMatch(/computer_read_text.*selectionOnly=true.*Stop if unavailable/);
+  expect(nativeComputer).toHaveBeenLastCalledWith({ op: "status", threadId: location.threadId });
+});
+
+it("keeps the identifying suffix of a long window title without embedding control characters", async () => {
+  const selector = "window:reviewed";
+  nativeComputer.mockResolvedValue({
+    grant: {
+      selector,
+      window: { app: "QA\u202e", title: "Draft\n" + "🍎".repeat(800) + " — résumé.pdf", pid: 42 },
+    },
+  });
+  const file = await selectedNativeWindowAttachmentFile(location, selector);
+  const { target } = JSON.parse(await file.text());
+  expect(target).toMatchObject({
+    app: "QA",
+    title: expect.stringMatching(/^Draft .*….*résumé\.pdf$/u),
+    selector,
+  });
+  expect(target.title.length).toBeLessThanOrEqual(256);
+  expect(target.title).not.toMatch(/[\p{Cs}\p{Bidi_Control}\p{Cc}]/u);
+  expect(file.name).not.toMatch(/[\p{Cs}\p{Bidi_Control}\p{Cc}]/u);
+});
+
+it("offers to reattach only when the original native window is gone", async () => {
+  const reference = {
+    ...location,
+    version: 1,
+    target: { kind: "native-window", selector: "window:original" },
+  };
+  for (const code of ["window_stale", "window_not_found", "app_not_found"]) {
+    nativeComputer.mockRejectedValueOnce(Object.assign(new Error("Gone"), { code }));
+    await expect(revealSurfaceReference(location, reference)).rejects.toBeInstanceOf(
+      NativeWindowUnavailableError,
+    );
+  }
+  for (const code of [
+    "disabled",
+    "permission_denied",
+    "focus_changed",
+    "settings_unavailable",
+    undefined,
+  ]) {
+    const reason = Object.assign(new Error("Unable to reveal the window"), { code });
+    nativeComputer.mockRejectedValueOnce(reason);
+    await expect(revealSurfaceReference(location, reference)).rejects.toBe(reason);
+  }
 });

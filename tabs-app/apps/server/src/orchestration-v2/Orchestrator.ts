@@ -144,6 +144,7 @@ import {
 import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
+import { ComputerUse } from "../computerUse/ComputerUseService.ts";
 import type { RuntimeMode } from "@tabs/contracts";
 
 import { capRuntimeMode } from "@tabs/shared/serverSettings";
@@ -883,6 +884,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
+  const computer = yield* Effect.serviceOption(ComputerUse);
+  const expiredWindowReturn = (threadId: ThreadId, messageId: MessageId) =>
+    Option.isNone(computer) || !computer.value.hasPendingReturn(threadId, messageId);
   const layerScope = yield* Effect.scope;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -1407,6 +1411,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* cannotStart(selected.commandId, "This message is no longer in the queue.");
         return;
       }
+      const scheduledMessage = projection.messages.find(({ id }) => id === scheduled.userMessageId);
+      // The active turn may already have resumed using this window while
+      // the automatic return waited. Revocation and restart also expire it.
+      if (
+        scheduledMessage?.nativeWindowContinuation &&
+        expiredWindowReturn(threadId, scheduled.userMessageId)
+      ) {
+        if (selected)
+          return yield* cannotStart(
+            selected.commandId,
+            "This desktop handoff is no longer pending.",
+          );
+        const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+        yield* emitQueuedRunCancellation({
+          command: {
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`command:system:expire-window-return:${scheduled.id}`),
+            threadId,
+            runId: scheduled.id,
+          },
+          projection,
+          run: scheduled,
+          events,
+          now: yield* DateTime.now,
+        });
+        return { events: yield* Ref.get(events), effects: [], expiredReturn: true as const };
+      }
       const providerDenial = yield* (
         providerAdapters.policyDenial?.(scheduled.providerInstanceId) ?? Effect.succeed(undefined)
       );
@@ -1433,7 +1464,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "Retry worktree setup or choose a workspace before resuming the queue.",
           );
         }
-        const message = projection.messages.find(({ id }) => id === scheduled.userMessageId);
+        const message = scheduledMessage;
         if (
           !message ||
           message.delegatedCompletion !== undefined ||
@@ -1527,9 +1558,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const rootNode = projection.nodes.find((candidate) => candidate.id === rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
-      const queuedMessage = projection.messages.find(
-        (candidate) => candidate.id === queuedRun.userMessageId,
-      );
+      const queuedMessage = scheduledMessage;
       const legacyQueuedTurnItem = projection.turnItems.find(
         (
           candidate,
@@ -2177,10 +2206,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   const startNextQueuedRun = (threadId: ThreadId, options?: { readonly failedRunId?: RunId }) =>
-    planQueuedRunStart(threadId, options).pipe(
-      Effect.flatMap((plan) => (plan ? writeSystemEvents(plan.events, plan.effects) : Effect.void)),
-      Effect.catch((cause) => failQueuedRunStart(threadId, cause)),
-    );
+    Effect.gen(function* () {
+      // A cancelled return must not strand the next user request. The thread
+      // lock is held across the cancellation and selection of the next run.
+      while (true) {
+        const plan = yield* planQueuedRunStart(threadId, options);
+        if (!plan) return;
+        if (!plan.expiredReturn) return yield* writeSystemEvents(plan.events, plan.effects);
+        yield* eventSink.writeWithEffects({ events: plan.events, effects: [] });
+      }
+    }).pipe(Effect.catch((cause) => failQueuedRunStart(threadId, cause)));
 
   const resumeQueuedRuns = Effect.gen(function* () {
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
@@ -4978,6 +5013,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) =>
     Effect.gen(function* () {
+      if (
+        command.nativeWindowContinuation &&
+        expiredWindowReturn(command.threadId, command.messageId)
+      )
+        return;
       let projection = yield* getProjectionWithPendingEvents(command.threadId, events);
       const freshContext = command.freshContext === true;
       if (
@@ -5636,6 +5676,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const message: OrchestrationV2ConversationMessage = {
           createdBy: command.createdBy ?? "user",
           creationSource: command.creationSource ?? "web",
+          ...(command.nativeWindowContinuation ? { nativeWindowContinuation: true } : {}),
           ...(command.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: command.scheduledTaskId }),
@@ -5999,6 +6040,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const message: OrchestrationV2ConversationMessage = {
           createdBy: command.createdBy ?? "user",
           creationSource: command.creationSource ?? "web",
+          ...(command.nativeWindowContinuation ? { nativeWindowContinuation: true } : {}),
           ...(command.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: command.scheduledTaskId }),
@@ -6731,6 +6773,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const message: OrchestrationV2ConversationMessage = {
         createdBy: command.createdBy ?? "user",
         creationSource: command.creationSource ?? "web",
+        ...(command.nativeWindowContinuation ? { nativeWindowContinuation: true } : {}),
         ...(command.scheduledTaskId === undefined
           ? {}
           : { scheduledTaskId: command.scheduledTaskId }),
@@ -8260,6 +8303,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (
+        queuedMessage.nativeWindowContinuation &&
+        expiredWindowReturn(command.threadId, queuedMessage.id)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This desktop handoff is no longer pending.",
+        });
+      }
+      if (
         queuedMessage.delegatedCompletion !== undefined ||
         queuedMessage.notification !== undefined
       ) {
@@ -8629,6 +8682,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const editedAttachments =
         command.attachments === undefined ? {} : { attachments: command.attachments };
+      // An explicitly rewritten message is a user request in its own right.
+      const { nativeWindowContinuation, ...message } = queuedMessage;
       yield* emitEvent({
         type: "message.updated",
         threadId: command.threadId,
@@ -8637,7 +8692,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
         payload: {
-          ...queuedMessage,
+          ...message,
+          ...(nativeWindowContinuation && command.text === queuedMessage.text
+            ? { nativeWindowContinuation }
+            : {}),
           text: command.text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),
@@ -11522,6 +11580,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // stop that finds nothing running, has nothing to record. That is
         // its expected outcome, not a failure.
         planned.events.length > 0 ||
+        (command.type === "message.dispatch" && command.nativeWindowContinuation) ||
         command.type === "thread.background-work.settle" ||
         command.type === "thread.stop" ||
         command.type === "thread.issue.link" ||

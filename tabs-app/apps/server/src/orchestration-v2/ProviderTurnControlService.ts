@@ -1,4 +1,3 @@
-import { projectComposerContextForProvider } from "@tabs/shared/composerContextReferences";
 import {
   MessageId,
   ProviderSessionId,
@@ -15,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { projectProviderComposerPrompt } from "./ProviderComposerPrompt.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
@@ -310,10 +310,7 @@ export const layer: Layer.Layer<
               ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text: projectComposerContextForProvider({
-                  text: message.text,
-                  records: message.context?.records ?? [],
-                }),
+                ...projectProviderComposerPrompt(loaded.session.value.driver, message),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,

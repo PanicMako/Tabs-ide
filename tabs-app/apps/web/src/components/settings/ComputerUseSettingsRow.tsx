@@ -7,6 +7,7 @@ import { ensureNativeApi } from "~/nativeApi";
 import { useGsapSurface } from "~/hooks/useGsapSurface";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
+import { SegmentedControl } from "../ui/segmented-control";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
@@ -23,50 +24,73 @@ const POLL_MS = 2000;
 
 export function ComputerUseSettingsRow() {
   const enabled = useSettings((settings) => settings.computerUseEnabled);
+  const preferred = useSettings((settings) => settings.computerUsePreferredProvider);
   const { updateSettings } = useUpdateSettings();
   const [state, setState] = useState<CheckState>({ status: "idle" });
   const panelRef = useGsapSurface<HTMLDivElement>(undefined, "panel");
-  const latest = useRef<ComputerUsePermissionStatus | null>(null);
+  const generation = useRef(0);
 
   const check = useCallback(() => {
+    const request = ++generation.current;
     setState((current) => ({
       status: "checking",
-      previous: current.status === "done" ? current.result : latest.current,
+      previous:
+        current.status === "done"
+          ? current.result
+          : current.status === "checking"
+            ? current.previous
+            : null,
     }));
     return ensureNativeApi()
       .server.computerUsePermissions()
       .then((result) => {
-        latest.current = result;
+        if (request !== generation.current) return;
         setState({ status: "done", result });
-        return result;
       })
       .catch(() => {
-        setState({ status: "failed" });
-        return null;
+        if (request === generation.current) setState({ status: "failed" });
       });
   }, []);
 
   // Check when turned on, again whenever the window regains focus (the person is back from
   // System Settings), and every couple of seconds while a required step is still open.
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setState({ status: "idle" });
+      return;
+    }
     void check();
-    const onFocus = () => void check();
+    const onFocus = () => {
+      if (!document.hidden) void check();
+    };
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    return () => {
+      generation.current++;
+      window.removeEventListener("focus", onFocus);
+    };
   }, [enabled, check]);
 
   const result =
     state.status === "done" ? state.result : state.status === "checking" ? state.previous : null;
   const ready = result ? computerUseReady(result) : false;
   const supported = result?.platformSupported !== false;
+  const macSetup = !result?.capabilities || result.capabilities.session === "macos";
   useEffect(() => {
-    if (!enabled || !result || !supported || !result.runtimeAvailable) return;
-    const everythingGranted = result.accessibility && result.screenRecording === "granted";
-    if (everythingGranted) return;
-    const timer = window.setInterval(() => void check(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [enabled, result, supported, check]);
+    // Wait for each check to settle. Only macOS Accessibility is a required, pollable step.
+    if (
+      !enabled ||
+      state.status !== "done" ||
+      !supported ||
+      !macSetup ||
+      !state.result.runtimeAvailable ||
+      state.result.accessibility
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void check();
+    }, POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [enabled, state, supported, macSetup, check]);
 
   const openPane = (url: string) => {
     void ensureNativeApi()
@@ -81,15 +105,17 @@ export function ComputerUseSettingsRow() {
   };
 
   const capabilities = result?.capabilities;
-  const steps =
-    result && supported && (!capabilities || capabilities.session === "macos")
-      ? computerUseSetupSteps(result)
-      : [];
+  const details =
+    result?.maturityNote && capabilities?.details.startsWith(result.maturityNote)
+      ? capabilities.details.slice(result.maturityNote.length).trimStart()
+      : capabilities?.details;
+  const steps = result && supported && macSetup ? computerUseSetupSteps(result) : [];
 
   return (
     <SettingsRow
+      searchId="computer-use"
       title="Computer use"
-      description="Attach a specific desktop window to a thread. Choose whether the thread can use physical mouse and keyboard input. On Windows, enabling this downloads a small PowerShell runtime."
+      description="Use @computer in chat to work with desktop apps. On Windows, enabling this downloads a small PowerShell runtime."
       control={
         <Switch
           aria-label="Computer use"
@@ -100,7 +126,30 @@ export function ComputerUseSettingsRow() {
     >
       <Collapsible open={enabled}>
         <CollapsiblePanel ref={panelRef}>
-          <div className="mt-4 space-y-3" role="status" aria-live="polite">
+          <div className="mt-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm text-foreground">Preferred controller</span>
+              <SegmentedControl<"tabs" | "codex">
+                aria-label="Preferred controller"
+                size="sm"
+                value={preferred}
+                onValueChange={(value) =>
+                  void updateSettings({ computerUsePreferredProvider: value })
+                }
+                options={[
+                  { value: "tabs", label: "Tabs" },
+                  { value: "codex", label: "Codex native" },
+                ]}
+              />
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {preferred === "codex"
+                ? "Codex threads can use the connected desktop plugin with its own approvals. If it’s unavailable, attach a window to use Tabs. Attached windows always use Tabs."
+                : "Attach one window from the chat toolbar. You choose whether to allow mouse and keyboard input, and can take control at any time."}
+            </p>
+          </div>
+          <p className="mt-4 text-sm text-foreground">Tabs permissions</p>
+          <div className="mt-2 space-y-3" role="status" aria-live="polite">
             {state.status === "failed" ? (
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span>Could not read permission status.</span>
@@ -117,8 +166,9 @@ export function ComputerUseSettingsRow() {
             ) : !result.runtimeAvailable ? (
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span>
-                  Could not download the Windows computer-use runtime. Check your connection and try
-                  again.
+                  {result.maturity === "preview" && !capabilities
+                    ? "Could not load the Windows computer-use runtime. Check your connection and try again."
+                    : "Could not start the desktop runtime. Check the desktop session and try again."}
                 </span>
                 <Button size="xs" variant="outline" onClick={() => void check()}>
                   <RefreshCwIcon /> Try again
@@ -134,7 +184,7 @@ export function ComputerUseSettingsRow() {
                     {result.maturityNote}
                   </p>
                 )}
-                <p className="text-xs text-muted-foreground">{capabilities.details}</p>
+                {details && <p className="text-xs text-muted-foreground">{details}</p>}
                 <ul className="space-y-1 text-xs text-muted-foreground">
                   <li>
                     Window selection {capabilities.windowSelection ? "available" : "unavailable"}
@@ -161,7 +211,7 @@ export function ComputerUseSettingsRow() {
               <>
                 <ol className="divide-y divide-border/60 rounded-control border border-border/60">
                   {steps.map((step, index) => (
-                    <li key={step.id} className="flex items-start gap-3 px-3 py-3">
+                    <li key={step.id} className="flex flex-wrap items-start gap-3 px-3 py-3">
                       <span
                         className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-border/60 text-muted-foreground"
                         aria-hidden="true"
@@ -172,7 +222,7 @@ export function ComputerUseSettingsRow() {
                           <span className="text-[10px]">{index + 1}</span>
                         )}
                       </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="min-w-0 flex-[1_1_12rem] space-y-0.5">
                         <p
                           className="text-sm text-foreground"
                           style={{ fontFamily: "var(--font-row, var(--font-sans))" }}
@@ -194,6 +244,7 @@ export function ComputerUseSettingsRow() {
                       ) : (
                         <Button
                           size="xs"
+                          className="ml-8 sm:ml-0"
                           variant={step.optional ? "outline" : "default"}
                           onClick={() => openPane(step.paneUrl)}
                         >
@@ -203,7 +254,7 @@ export function ComputerUseSettingsRow() {
                     </li>
                   ))}
                 </ol>
-                <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
                   {ready ? (
                     <span className="flex items-center gap-1.5 text-foreground">
                       <CheckIcon className="size-3.5" /> Ready to attach a desktop window.

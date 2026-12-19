@@ -2,9 +2,10 @@
 # powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\apps\server\scripts\fixtures\windowsNativeHandoff.ps1
 # Add -SecondMonitor to move to another extended display. Use different Windows scale settings to exercise mixed DPI.
 # Add -Reveal to test foreground input against overlays and a switch to a sibling window.
-# Add -Capture to verify a window PNG and refusal for display affinity and native password controls.
+# Add -Capture to verify a window PNG and refusal of captures and field reads for native password controls.
+# Add -Selection to check an indexed read and a private review of a background UI Automation selection.
 [CmdletBinding()]
-param([switch]$Fixture, [switch]$Reveal, [switch]$SecondMonitor, [switch]$Capture)
+param([switch]$Fixture, [switch]$Reveal, [switch]$SecondMonitor, [switch]$Capture, [switch]$Selection)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -36,6 +37,9 @@ public static class HandoffFixtureWindows {
 if ([HandoffFixtureWindows]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {
   throw 'The fixture requires per-monitor DPI awareness on Windows.'
 }
+$noteText = 'Selected note ' + ('0123456789' * 12) + ' end'
+$selectedText = '0123456789'
+$selectionStart = $noteText.LastIndexOf($selectedText, [StringComparison]::Ordinal)
 if ($Fixture) {
   [AppContext]::SetSwitch('Switch.System.Windows.DoNotScaleForDpiChanges', $false)
   Add-Type -AssemblyName PresentationFramework
@@ -60,6 +64,13 @@ if ($Fixture) {
     $grid = New-Object Windows.Controls.Grid
     [void]$grid.Children.Add($button)
     if ($left -eq 40) {
+      $notes = New-Object Windows.Controls.TextBox
+      $notes.Text = $noteText
+      $notes.Width = 220
+      $notes.Height = 22
+      $notes.VerticalAlignment = 'Bottom'
+      [Windows.Automation.AutomationProperties]::SetName($notes, 'Fixture notes')
+      [void]$grid.Children.Add($notes)
       $cover = New-Object Windows.Controls.Button
       $cover.Content = 'Cover selected control'
       $cover.Width = 160
@@ -95,6 +106,7 @@ if ($Fixture) {
     }
     $window.Content = $grid
     $window.Show()
+    if ($Selection -and $left -eq 40) { $notes.Select($selectionStart, $selectedText.Length) }
   }
   if ($Capture) {
     # A layered top-level window lets another process query display affinity.
@@ -161,10 +173,86 @@ function New-FixtureClick($snapshot, $label = 'Save test item (clicks: 0)') {
   }
 }
 
+function Read-FixtureButtonBounds($token) {
+  # NodeToken includes the live control state between the label and the bounds.
+  $parts = ConvertFrom-Json $token
+  if ($parts.Count -ne 11 -or $parts[1] -ne 'Button' -or $parts[6] -le 0 -or $parts[7] -le 0) {
+    throw 'The fixture could not read the observed button bounds.'
+  }
+  return @{ x=$parts[4]; y=$parts[5]; width=$parts[6]; height=$parts[7] }
+}
+
 function Assert-FixtureRejection($request, $code, $scenario) {
   $reply = Invoke-NativeFixtureRequest $request
   if ($reply.ok -or $reply.code -ne $code) {
     throw ("${scenario}: expected ${code}, got " + (ConvertTo-Json $reply -Depth 12 -Compress))
+  }
+}
+
+function Test-FixtureRead($snapshot, [switch]$Protected) {
+  $match = [regex]::Match($snapshot.treeText, '(?m)^\t*(\d+) Edit (?:\(secure\)|"Fixture notes")')
+  if (!$match.Success) { throw 'Expected a single fixture text field.' }
+  $index = [int]$match.Groups[1].Value
+  $elements = @{}
+  $elements[[string]$index] = $snapshot.elements[$index - 1]
+  $request = @{
+    op='readText'; app=@{kind='window'; id=$snapshot.window.key}; maxNodes=80; elementIndex=$index
+    native=@{foreground=$false; title=$snapshot.window.title; frame=$snapshot.window.frame
+             scale=$snapshot.scale; display=$snapshot.display; elements=$elements}
+  }
+  $before = [HandoffFixtureWindows]::GetForegroundWindow()
+  $reply = Invoke-NativeFixtureRequest $request
+  if ([HandoffFixtureWindows]::GetForegroundWindow() -ne $before) { throw 'Reading the field changed focus.' }
+  if ($Protected) {
+    if ($reply.ok -or $reply.code -ne 'sensitive_field' -or $reply.fieldText) {
+      throw 'Windows did not refuse a protected field read.'
+    }
+  } elseif (!$reply.ok -or $reply.fieldText.value -cne $noteText -or $reply.snapshot -or $reply.action) {
+    throw 'Expected only the exact note, including the text beyond its clipped preview.'
+  }
+  if ($Selection) {
+    $request.selectionOnly = $true
+    $reply = Invoke-NativeFixtureRequest $request
+    if ([HandoffFixtureWindows]::GetForegroundWindow() -ne $before) { throw 'Reading the selection changed focus.' }
+    if ($Protected) {
+      if ($reply.ok -or $reply.code -ne 'sensitive_field' -or $reply.fieldText) {
+        throw 'Windows did not refuse a protected selection read.'
+      }
+    } elseif (!$reply.ok -or $reply.snapshot -or $reply.action -or
+        $reply.fieldText.PSObject.Properties['value'] -or $reply.fieldText.fieldLength -ne $noteText.Length -or
+        -not [string]::Equals($reply.fieldText.selectedText, $selectedText, [StringComparison]::Ordinal) -or
+        $reply.fieldText.selection.start -ne $selectionStart -or
+        $reply.fieldText.selection.end -ne ($selectionStart + $selectedText.Length)) {
+      throw 'Expected the last occurrence of the selected digits, beyond the field preview.'
+    }
+    foreach ($scope in 'focused','review') {
+      $probe = Invoke-NativeFixtureRequest @{
+        op='snapshot'; app=$request.app; maxNodes=80; native=@{foreground=$false; selectionScope=$scope}
+      }
+      $view = $probe.snapshot
+      if (!$probe.ok -or $view.truncated -or $view.window.key -ne $request.app.id -or
+          ($view | ConvertTo-Json -Depth 12 -Compress) -match 'Fixture notes|Fixture password|Selected note|Save test item|value=') {
+        throw 'Selection discovery failed or exposed unrelated controls.'
+      }
+      $tokens = @($view.elements | Where-Object { $_ })
+      if ($Protected -or $scope -eq 'focused') {
+        if ($tokens.Count -or $view.selectionElementIndex) { throw 'Discovery exposed an ineligible selection.' }
+        continue
+      }
+      if ($view.focusedElementIndex -or $view.selectionElementIndex -ne $index -or $tokens.Count -ne 1 -or
+          $view.elements[$index - 1] -cnotmatch '^[a-zA-Z0-9+/]{43}=$') {
+        throw 'Expected one opaque reference for the inactive selection.'
+      }
+      $request.native.elements[[string]$index] = $tokens[0]
+      $request.native.selectionScope = $scope
+      $review = Invoke-NativeFixtureRequest $request
+      if (!$review.ok -or $review.snapshot -or $review.fieldText.PSObject.Properties['value'] -or
+          $review.fieldText.selectedText -cne $selectedText -or $review.fieldText.selection.start -ne $selectionStart -or
+          $review.fieldText.selection.end -ne $selectionStart + $selectedText.Length) {
+        throw 'The private review did not match the indexed selection.'
+      }
+    }
+    if ([HandoffFixtureWindows]::GetForegroundWindow() -ne $before) { throw 'Selection discovery changed focus.' }
   }
 }
 
@@ -207,6 +295,25 @@ function Test-FixtureCapture($selectedWindow, $siblingWindow, $affinityWindow) {
       }
     } finally { $image.Dispose() }
 
+    $button = New-FixtureClick $clear 'Cover selected control'
+    $index = [string]$button.target.index
+    $bounds = Read-FixtureButtonBounds $button.native.elements[$index]
+    $scoped = @{
+      op='screenshot'; app=$button.app; path=(Join-Path $folder 'button.png')
+      native=$button.native; elementIndex=$button.target.index; maxNodes=80
+    }
+    $reply = Invoke-NativeFixtureRequest $scoped
+    $frame = $reply.action.controlFrame
+    if (!$reply.ok -or !(Test-Path -LiteralPath $scoped.path) -or
+        $frame.x -ne $bounds.x -or $frame.y -ne $bounds.y -or
+        $frame.width -ne $bounds.width -or $frame.height -ne $bounds.height) {
+      throw 'The window capture did not confirm the observed button bounds.'
+    }
+    $scoped.path = Join-Path $folder 'stale-button.png'
+    $scoped.native.elements[$index] = 'stale'
+    Assert-FixtureRejection $scoped 'stale_observation' 'Capture with an outdated button reference'
+    if (Test-Path -LiteralPath $scoped.path) { throw 'Stale control capture produced a file.' }
+
     $affinity = Read-FixtureWindow $affinityWindow
     $request.app.id = $affinity.window.key
     $request.path = Join-Path $folder 'display-affinity.png'
@@ -214,10 +321,11 @@ function Test-FixtureCapture($selectedWindow, $siblingWindow, $affinityWindow) {
     Assert-FixtureRejection $request 'permission_denied' 'Capture of a window protected by display affinity'
     if (Test-Path -LiteralPath $request.path) { throw 'Display-protected capture produced a file.' }
 
-    if ($protected.treeText -notmatch 'Edit "Fixture password field" \(secure\)' -or
-        $protected.treeText -match 'fixture-only-password') {
+    if ($protected.treeText -notmatch 'Edit \(secure\)' -or
+        ($protected | ConvertTo-Json -Depth 12 -Compress) -match 'fixture-only-password|Fixture password field') {
       throw 'UI Automation did not redact the fixture password field.'
     }
+    Test-FixtureRead $protected -Protected
     $request.app.id = $protected.window.key
     $request.path = Join-Path $folder 'protected.png'
     $request.native = @{foreground=$false; frame=$protected.window.frame; scale=$protected.scale; display=$protected.display}
@@ -233,6 +341,7 @@ $fixtureArgs = @(
 )
 if ($Capture) { $fixtureArgs += '-Capture' }
 if ($Reveal) { $fixtureArgs += '-Reveal' }
+if ($Selection) { $fixtureArgs += '-Selection' }
 $process = Start-Process $engine -ArgumentList $fixtureArgs -WindowStyle Hidden -PassThru
 try {
   # The application normally supplies these settings when it starts the runtime.
@@ -255,6 +364,7 @@ try {
   $siblingHandle = [IntPtr]([long]($windows[1].id.Split(':')[2]))
   if ($Capture) { Test-FixtureCapture $windows[0] $windows[1] $affinity }
   $selected = Read-FixtureWindow $windows[0]
+  Test-FixtureRead $selected
   $request = New-FixtureClick $selected
   $request.native.scale = $selected.scale + 1
   Assert-FixtureRejection $request 'stale_observation' 'Simulated scale change'
@@ -310,9 +420,9 @@ try {
   }
 
   # Use the current accessibility bounds to cover the exact point used by a physical click.
-  $buttonBounds = ConvertFrom-Json $freshToken
-  $buttonX = [int]($buttonBounds[3] + $buttonBounds[5] / 2)
-  $buttonY = [int]($buttonBounds[4] + $buttonBounds[6] / 2)
+  $buttonBounds = Read-FixtureButtonBounds $freshToken
+  $buttonX = [int]($buttonBounds.x + $buttonBounds.width / 2)
+  $buttonY = [int]($buttonBounds.y + $buttonBounds.height / 2)
   if ($Reveal) { Show-FixtureWindow $windows[0] $selectedHandle }
   if (![HandoffFixtureWindows]::Place($siblingHandle, $process.Id, ($buttonX - 40), ($buttonY - 40), $true)) {
     throw 'Could not place the sibling fixture over the selected button.'
@@ -392,6 +502,7 @@ try {
     staleGeometryRejected=$true; staleElementRejected=$true; covered=$true; occludedInputRejected=$Reveal.IsPresent
     sameWindowOverlayRejected=$Reveal.IsPresent; foregroundClickVerified=$Reveal.IsPresent
     focusChangeRejected=$Reveal.IsPresent
+    fieldReadVerified=$true; selectionReadVerified=$Selection.IsPresent; protectedFieldReadRefused=$Capture.IsPresent
     scopedCaptureVerified=$Capture.IsPresent; protectedCaptureRefused=$Capture.IsPresent
     displayAffinityCaptureRefused=$Capture.IsPresent
   } | ConvertTo-Json

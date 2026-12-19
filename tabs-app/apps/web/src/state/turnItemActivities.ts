@@ -1,7 +1,12 @@
 import { mcpAppFromToolOutput } from "@tabs/shared/mcpApp";
 import { tokenizeCliArgs } from "@tabs/shared/cliArgs";
-import { htmlRenderFromToolItem } from "@tabs/shared/toolOutput";
-import { resolveT3McpToolId } from "@tabs/shared/t3McpToolPresentation";
+import { htmlRenderFromToolItem, isFailedMcpResult } from "@tabs/shared/toolOutput";
+import {
+  computerActivityReceipt,
+  computerActivitySource,
+  computerToolActivity,
+  resolveT3McpToolId,
+} from "@tabs/shared/t3McpToolPresentation";
 /**
  * Turns the work items of a V2 thread projection into activities the timeline can render.
  *
@@ -21,6 +26,7 @@ import {
   DockPresetProposalResult,
   FigmaCanvasResultRef,
   TerminalAgentInputRef,
+  ToolActivitySource,
   type OrchestrationThreadActivity,
 } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
@@ -71,6 +77,7 @@ const isBrowserQuickActionRequest = Schema.is(BrowserQuickActionRequestRef);
 const isBrowserQuickActionFileResult = Schema.is(BrowserQuickActionFileResultRef);
 const isFigmaResult = Schema.is(FigmaCanvasResultRef);
 const isTerminalInput = Schema.is(TerminalAgentInputRef);
+const isToolSource = Schema.is(ToolActivitySource);
 const isDockPresetProposalResult = Schema.is(DockPresetProposalResult);
 
 function text(value: unknown): string | null {
@@ -171,6 +178,171 @@ function toActivity(
   } as OrchestrationThreadActivity;
 }
 
+// Only in-memory rows built from a checked turn item carry a trusted receipt.
+// A serialized ID, summary or detail string cannot prove how a row was built.
+const projectedDesktopRows = new WeakSet<OrchestrationThreadActivity>();
+
+function desktopActivity(
+  item: ItemRecord,
+  computer: NonNullable<ReturnType<typeof computerToolActivity>>,
+) {
+  const output = item.output;
+  const failed =
+    item.status === "failed" || (item.status === "completed" && isFailedMcpResult(output));
+  if (computer.cleanup && !failed) return null;
+  const skipped = item.status === "declined" || item.toolNonExecutionKind !== undefined;
+  const complete = item.status === "completed" && !failed && !skipped;
+  const { definition, controller, inputTool } = computer;
+  const [action, running, completed, object] = definition.labels;
+  let title = `${complete ? completed : running} ${object}`;
+  if (item.status === "cancelled") title = `Cancelled ${object}`;
+  else if (item.status === "interrupted") title = `Interrupted ${object}`;
+  else if (skipped) title = `Skipped ${object}`;
+  // A lost reply or an interrupted gesture can leave real effects in the app.
+  else if (failed && inputTool) title = `Could not confirm ${object}`;
+  else if (failed) title = `Failed to ${action.toLowerCase()} ${object}`;
+  const source = isToolSource(item.toolSource)
+    ? computerActivitySource(item.toolSource)
+    : undefined;
+  const receipt =
+    complete &&
+    controller === "Tabs" &&
+    item.outputOmitted === true &&
+    output &&
+    typeof output === "object" &&
+    "computerUse" in output &&
+    Object.keys(output).length === 1
+      ? computerActivityReceipt(output.computerUse, inputTool)
+      : undefined;
+  const details: string[] = controller ? [controller] : [];
+  if (failed && inputTool && !skipped) details.push("Check the window before trying again");
+  if (source && (source.kind === "computer" || item.toolSurface === "browser")) {
+    details.push(source.name);
+  }
+  if (receipt?.delivery === "background") details.push("Background");
+  if (receipt?.delivery === "foreground") details.push("Physical input");
+  if (receipt?.verificationState === "verified") details.push("Verified");
+  if (receipt?.verificationState === "unchanged") details.push("No change observed");
+  if (receipt?.verificationState === "unverified") details.push("Unverified");
+  if (receipt?.capture === "unavailable") details.push("Image unavailable");
+  if (receipt?.capture === "included" && inputTool) details.push("Image captured");
+  const row = toActivity(item, {
+    tone: failed ? "error" : "tool",
+    kind: lifecycleKind(item.status),
+    summary: title,
+    payload: {
+      itemType: "dynamic_tool_call",
+      toolName: item.toolName,
+      // Keep the fact of non-execution when rows are cached, never a raw provider reason.
+      ...(skipped ? { toolNonExecutionKind: "skipped" } : {}),
+      ...(definition.icon === "computer" || definition.icon === "browser"
+        ? { toolSurface: definition.icon }
+        : {}),
+      ...(source ? { toolSource: source } : {}),
+      ...(details.length ? { detail: details.join(" · ") } : {}),
+    },
+  });
+  projectedDesktopRows.add(row);
+  return row;
+}
+
+function desktopSource(payload: ItemRecord) {
+  const data = payload.data as ItemRecord | undefined;
+  const raw = data?.item as ItemRecord | undefined;
+  const name = text(raw?.tool);
+  const server = text(raw?.server);
+  const metadata = {
+    toolSurface: payload.toolSurface ?? raw?.toolSurface,
+    toolSource: payload.toolSource ?? raw?.toolSource,
+  };
+  for (const toolName of [
+    text(payload.toolName),
+    text(raw?.toolName),
+    name && server ? `${server}.${name}` : name,
+  ]) {
+    if (!toolName) continue;
+    const source = { toolName, ...metadata };
+    const computer = computerToolActivity(source);
+    if (computer) return { source, computer };
+  }
+  const computer = computerToolActivity(metadata);
+  return computer ? { source: metadata, computer } : undefined;
+}
+
+/** A provider may identify the tool only at the start or end of the call.
+ * Classify the whole lifecycle before the log extracts and merges commands,
+ * file paths, titles or details, including from precomputed history. */
+export function projectDesktopActivities(activities: readonly OrchestrationThreadActivity[]) {
+  const desktops = new Map<
+    string | OrchestrationThreadActivity,
+    Map<OrchestrationThreadActivity["turnId"], NonNullable<ReturnType<typeof desktopSource>>>
+  >();
+  const callId = (payload: ItemRecord) =>
+    text(payload.toolCallId) ?? text((payload.data as ItemRecord | undefined)?.toolCallId);
+  for (const activity of activities) {
+    if (
+      activity.kind !== "tool.started" &&
+      activity.kind !== "tool.updated" &&
+      activity.kind !== "tool.completed"
+    )
+      continue;
+    const payload = activity.payload as ItemRecord | null;
+    if (!payload) continue;
+    const desktop = desktopSource(payload);
+    if (!desktop) continue;
+    const id = callId(payload) ?? activity;
+    const turns = desktops.get(id);
+    if (turns) turns.set(activity.turnId, desktop);
+    else desktops.set(id, new Map([[activity.turnId, desktop]]));
+  }
+  if (!desktops.size) return activities;
+  return activities.map((activity) => {
+    if (
+      projectedDesktopRows.has(activity) ||
+      (activity.kind !== "tool.updated" && activity.kind !== "tool.completed")
+    )
+      return activity;
+    const payload = activity.payload as ItemRecord | null;
+    if (!payload) return activity;
+    const id = callId(payload);
+    const turns = desktops.get(id ?? activity);
+    if (!turns) return activity;
+    // Providers can reuse IDs between turns. Older records may lack a turn,
+    // in which case keep any potentially related desktop details private.
+    const desktop =
+      turns.get(activity.turnId) ??
+      (activity.turnId === null ? turns.values().next().value : turns.get(null));
+    if (!desktop) return activity;
+    const { source, computer } = desktop;
+    const raw = (payload.data as ItemRecord | undefined)?.item as ItemRecord | undefined;
+    const status = payload.status ?? raw?.status;
+    const failed =
+      activity.tone === "error" ||
+      isFailedMcpResult(raw) ||
+      isFailedMcpResult(raw?.result) ||
+      isFailedMcpResult(payload.output);
+    const safe = desktopActivity(
+      {
+        ...source,
+        id: id ?? activity.id,
+        status: failed
+          ? "failed"
+          : (status ?? (activity.kind === "tool.completed" ? "completed" : "running")),
+        toolNonExecutionKind:
+          payload.toolNonExecutionKind ?? (status === "declined" ? "declined" : undefined),
+        startedAt: activity.createdAt,
+      },
+      computer,
+    );
+    return {
+      ...activity,
+      tone: safe?.tone ?? activity.tone,
+      summary: safe?.summary ?? computer.definition.displayName,
+      payload: safe?.payload ?? {},
+    };
+  });
+}
+
 /** One activity for a work log item, or null when there is nothing to show. */
 export function activityFromTurnItem(
   item: ItemRecord,
@@ -266,6 +438,9 @@ export function activityFromTurnItem(
       });
     }
     case "dynamic_tool": {
+      // Old projections may still contain raw window text, scripts or images.
+      const computer = computerToolActivity(item);
+      if (computer) return desktopActivity(item, computer);
       const toolName = text(item.toolName);
       const dockPresetProposal =
         item.status === "completed" &&

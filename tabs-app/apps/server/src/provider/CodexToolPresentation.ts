@@ -186,14 +186,10 @@ export function mcpToolPresentation(
   }
   if (surface?.kind === "computerUse") {
     const app = nativeAppReference(surface.app);
-    const args = asUnknownRecord(item.arguments);
-    const argumentAppName =
-      normalizedDisplayName(args?.appName) ??
-      normalizedDisplayName(args?.application) ??
-      normalizedDisplayName(typeof args?.app === "string" ? args.app : undefined);
+    // The app argument can be an opaque selector or a private window title.
+    // Only use provider presentation metadata for the app name.
     const name =
       normalizedDisplayName(appContext?.appName) ??
-      argumentAppName ??
       (app?._tag === "display-name" ? app.displayName : undefined) ??
       (app?._tag === "app-id" ? appDisplayNameFromId(app.appId) : undefined) ??
       "Computer Use";

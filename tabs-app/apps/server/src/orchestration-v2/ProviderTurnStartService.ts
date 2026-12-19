@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ComputerUse } from "../computerUse/ComputerUseService.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -47,6 +48,7 @@ import {
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { projectProviderComposerPrompt } from "./ProviderComposerPrompt.ts";
 import { makeProviderFailure } from "./ProviderFailure.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -114,6 +116,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const computer = yield* Effect.serviceOption(ComputerUse);
     const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     const teammateHooks = yield* TeammateTurnHooks.TeammateTurnHooks;
 
@@ -308,7 +311,7 @@ export const layer: Layer.Layer<
       const settleRunBeforeStart = Effect.fn("orchestrationV2.providerTurnStart.settleBeforeStart")(
         function* (input: {
           readonly signal: string;
-          readonly status: "completed" | "failed";
+          readonly status: "completed" | "failed" | "cancelled";
           readonly now: DateTime.Utc;
           /** Omitted when the run never started, so `startedAt` stays as projected. */
           readonly startedAt?: DateTime.Utc;
@@ -392,6 +395,32 @@ export const layer: Layer.Layer<
           });
         },
       );
+      // Scheduling and performing a return are separate durable operations.
+      // The grant can be revoked, replaced or consumed between them.
+      const expiredWindowReturn = () =>
+        message.nativeWindowContinuation &&
+        (Option.isNone(computer) || !computer.value.hasPendingReturn(input.threadId, message.id));
+      if (expiredWindowReturn()) {
+        const now = yield* DateTime.now;
+        yield* settleRunBeforeStart({
+          signal: "expired-window-return",
+          status: "cancelled",
+          now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "command_execution",
+            title: "Desktop handoff expired",
+            input: "Return to agent",
+          },
+          providerThreadUpdate: {
+            ...providerThread,
+            status: providerThread.nativeThreadRef === null ? "not_loaded" : "idle",
+            updatedAt: now,
+          },
+        });
+        return;
+      }
       const notificationOrigin = message.notification?.sourceProviderThreadId;
       const delegationOrigin = message.delegatedCompletion?.parentRunId;
       if (
@@ -1050,10 +1079,10 @@ export const layer: Layer.Layer<
           (run.contextStartRunId === undefined ||
             (subagent.runId !== null && conversationRunIds.has(subagent.runId))),
       );
-      const visibleUserText = projectComposerContextForProvider({
-        text: message.text,
-        records: message.context?.records ?? [],
-      });
+      const { text: visibleUserText, ...promptIntent } = projectProviderComposerPrompt(
+        session.driver,
+        message,
+      );
       // Delivered once: this run's provider turn marks the work as told. A
       // restart continuation is prompted by its own text or resumes natively.
       const noteContinuation = isRestartNoteContinuation(
@@ -1216,6 +1245,14 @@ export const layer: Layer.Layer<
         compact = false,
       ) =>
         Effect.gen(function* () {
+          const cancelled = () =>
+            new RunExecutionService.ProviderTurnStartCancelled({
+              driver: session.driver,
+              threadId: projection.thread.id,
+              providerThreadId: providerThread.id,
+              runId: run.id,
+            });
+          if (expiredWindowReturn()) return yield* cancelled();
           // A failed turn/start can leave the requested turn absent from
           // native history even when its preceding handoff was injected.
           const retryHandoff =
@@ -1289,6 +1326,8 @@ export const layer: Layer.Layer<
               }),
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
+          // Both history injection and the attempt check can yield to Stop or takeover.
+          if (expiredWindowReturn()) return yield* cancelled();
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
@@ -1360,6 +1399,7 @@ export const layer: Layer.Layer<
         missedItems.length === 0 &&
         sideChatHandoff === undefined &&
         restartNote === "" &&
+        !message.nativeWindowContinuation &&
         !noteContinuation
           ? session
           : makeDeliverySession(session, startWithHandoffs);
@@ -1397,6 +1437,7 @@ export const layer: Layer.Layer<
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         message: {
           messageId: message.id,
+          ...promptIntent,
           text: userText,
           attachments: message.attachments,
           createdBy: message.createdBy,

@@ -1894,6 +1894,8 @@ export interface DesktopBridge {
   writeClipboardText: (text: string) => Promise<void>;
   readClipboardText?: (type?: "clipboard" | "selection") => Promise<string>;
   getDesktopCapturePermissionStatus?: () => Promise<DesktopCapturePermissionStatus>;
+  /** Display label of the registered global shortcut, or null when unavailable. */
+  getPhysicalInputStopShortcut?: () => Promise<string | null>;
   requestDesktopCapturePermission?: () => Promise<boolean>;
   captureDesktopScreen?: (options?: DesktopCaptureOptions) => Promise<DesktopCaptureResult>;
   getClientPlatform?: () => string;
@@ -2371,9 +2373,12 @@ export interface LocalApi {
     prepareAcpRegistryAgent: (input: AcpRegistryPrepareInput) => Promise<AcpRegistryPrepareResult>;
     discoverSourceControl: () => Promise<SourceControlDiscoveryResult>;
     checkSecretSource: (source: SecretReference) => Promise<SecretSourceCheckResult>;
-    /** macOS Accessibility and Screen Recording status for the computer_* agent tools. */
+    /** Native desktop support and permissions for the computer_* agent tools. */
     computerUsePermissions: () => Promise<ComputerUsePermissionStatus>;
-    nativeComputer: (command: NativeComputerCommand) => Promise<NativeComputerState>;
+    nativeComputer: (
+      command: NativeComputerCommand,
+      options?: { readonly signal?: AbortSignal },
+    ) => Promise<NativeComputerState>;
     prepareTriage: () => Promise<ServerPrepareTriageResult>;
     getTraceDiagnostics: () => Promise<ServerTraceDiagnosticsResult>;
     getProcessDiagnostics: () => Promise<ServerProcessDiagnosticsResult>;

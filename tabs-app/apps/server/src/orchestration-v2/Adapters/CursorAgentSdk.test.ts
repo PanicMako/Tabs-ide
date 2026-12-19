@@ -11,6 +11,9 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 const cursorSdkMock = vi.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
   const runOperations: Array<string> = [];
+  const updates: unknown[] = [];
+  const writes: unknown[] = [];
+  const listMessages = vi.fn(async (): Promise<unknown[]> => []);
   let agentCloseFailure: unknown;
   let staleRunActive = false;
   const runWait = vi.fn(async () => ({
@@ -37,6 +40,7 @@ const cursorSdkMock = vi.hoisted(() => {
       if (staleRunActive) {
         throw new Error("Agent agent-cursor-agent-sdk-test already has active run");
       }
+      for (const update of updates.splice(0)) await options.onDelta?.({ update });
       await options.onDelta?.({
         update: {
           type: "assistant-message-chunk",
@@ -82,6 +86,9 @@ const cursorSdkMock = vi.hoisted(() => {
     runOperations,
     runCancel,
     runWait,
+    updates,
+    writes,
+    listMessages,
     send,
     setAgentCloseFailure: (failure: unknown) => {
       agentCloseFailure = failure;
@@ -100,7 +107,7 @@ vi.mock("../../provider/cursorSdk.ts", () => ({
       listRuns: cursorSdkMock.listRuns,
       cancelRun: cursorSdkMock.cancelRun,
       messages: {
-        list: vi.fn(async () => []),
+        list: cursorSdkMock.listMessages,
       },
     },
   }),
@@ -113,6 +120,7 @@ const layerTest = CursorAgentSdk.layer.pipe(
         filePath: "cursor-agent-sdk-test.log",
         write: (event: unknown) =>
           Effect.sync(() => {
+            cursorSdkMock.writes.push(event);
             if (
               typeof event === "object" &&
               event !== null &&
@@ -130,6 +138,62 @@ const layerTest = CursorAgentSdk.layer.pipe(
 );
 
 describe("CursorAgentSdkRunner", () => {
+  it.effect("keeps desktop calls and replayed screen data out of live diagnostics", () =>
+    Effect.gen(function* () {
+      const update = {
+        type: "tool-call-completed",
+        modelCallId: "native-model-call",
+        callId: "desktop",
+        toolCall: {
+          type: "mcp",
+          args: {
+            providerIdentifier: "t3-code",
+            toolName: "computer_type",
+            args: { text: "private-keystrokes" },
+          },
+          result: {
+            status: "success",
+            value: { content: [{ type: "text", text: "private-window" }] },
+          },
+        },
+      };
+      cursorSdkMock.writes.length = 0;
+      cursorSdkMock.updates.push(update);
+      cursorSdkMock.listMessages.mockResolvedValueOnce([{ content: "private-replay" }]);
+      cursorSdkMock.runWait.mockResolvedValueOnce({
+        id: "run-desktop",
+        requestId: "request-desktop",
+        status: "finished",
+        result: "private-readback",
+        model: { id: "default" },
+        durationMs: 1,
+      });
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: { model: { id: "default" }, mode: "agent", local: { cwd: process.cwd() } },
+        threadId: ThreadId.make("thread-cursor-desktop-test"),
+        providerSessionId: ProviderSessionId.make("provider-cursor-desktop-test"),
+      });
+      const updates: unknown[] = [];
+      const run = yield* session.send({
+        message: "private-desktop-prompt",
+        onDelta: (delta) =>
+          Effect.sync(() => {
+            updates.push(delta);
+          }),
+      });
+      assert.equal((yield* run.wait).result, "private-readback");
+      assert.include(JSON.stringify(yield* session.listMessages), "private-replay");
+      assert.deepEqual(updates[0], update);
+      const logged = JSON.stringify(cursorSdkMock.writes);
+      assert.include(logged, "tool-call-completed");
+      assert.include(logged, "finished");
+      assert.include(logged, "agent.messages");
+      assert.notInclude(logged, "private-");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("leaves a resumed agent alone when its next send succeeds", () =>
     Effect.gen(function* () {
       cursorSdkMock.runOperations.length = 0;

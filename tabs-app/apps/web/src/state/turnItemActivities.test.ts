@@ -74,6 +74,191 @@ describe("withoutDisabledMcpSignIns", () => {
 });
 
 describe("activitiesFromTurnItems", () => {
+  it("retains a skipped desktop outcome when the work log is restored from JSON", () => {
+    const activities = activitiesFromTurnItems([
+      {
+        ...failedRead,
+        status: "completed",
+        toolName: "t3-code.computer_type",
+        toolNonExecutionKind: "declined",
+        input: { text: "PRIVATE_TEXT" },
+      },
+    ]);
+    const cached = JSON.parse(JSON.stringify(activities)) as typeof activities;
+    for (const rows of [activities, cached]) {
+      expect(deriveWorkLogEntries(rows, undefined)[0]?.label).toBe("Skipped text");
+      expect(JSON.stringify(rows)).not.toContain("PRIVATE");
+    }
+  });
+
+  it("does not imply that a failed desktop gesture sent no input", () => {
+    for (const status of ["failed", "completed"]) {
+      const [entry] = deriveWorkLogEntries(
+        activitiesFromTurnItems([
+          {
+            ...failedRead,
+            status,
+            title: "Drag PRIVATE_LABEL",
+            toolName: "t3-code.computer_drag",
+            nativeItemRef: { driver: "codex", strength: "strong", nativeId: "desktop" },
+            outputOmitted: true,
+            output: { isError: true },
+          },
+        ]),
+        undefined,
+      );
+      expect(entry).toMatchObject({
+        tone: "error",
+        label: "Could not confirm a drag",
+        detail: "Tabs · Check the window before trying again",
+      });
+    }
+  });
+
+  it("shows the observed outcome of a desktop action without any desktop contents", () => {
+    const item = {
+      ...failedRead,
+      title: "Send PRIVATE_TEXT",
+      status: "completed",
+      toolName: "t3-code.computer_type",
+      nativeItemRef: { driver: "codex", strength: "strong", nativeId: "desktop" },
+      input: { text: "PRIVATE_TEXT", app: "PRIVATE_HANDLE" },
+      outputOmitted: true,
+      output: {
+        computerUse: {
+          delivery: "background",
+          verificationState: "verified",
+          capture: "unavailable",
+        },
+      },
+    };
+    const activities = activitiesFromTurnItems([item]);
+    expect(JSON.stringify(activities)).not.toContain("PRIVATE");
+    expect(deriveWorkLogEntries(activities, undefined)[0]).toMatchObject({
+      toolName: item.toolName,
+      label: "Sent text",
+      detail: "Tabs · Background · Verified · Image unavailable",
+      toolSurface: "computer",
+    });
+    const unchanged = { delivery: "foreground", verificationState: "unchanged" };
+    const [entry] = deriveWorkLogEntries(
+      activitiesFromTurnItems([{ ...item, output: { computerUse: unchanged } }]),
+      undefined,
+    );
+    expect(entry?.detail).toBe("Tabs · Physical input · No change observed");
+    for (const patch of [
+      { toolName: "computer_type" },
+      { outputOmitted: false },
+      { output: { ...item.output, tree: "PRIVATE_LABEL" } },
+      { nativeItemRef: null },
+      { nativeItemRef: { driver: "codex", strength: "weak" } },
+      { status: "failed" },
+      { toolNonExecutionKind: "declined" },
+      { toolSource: { key: "mcp:custom", kind: "integration", name: "Custom" } },
+    ]) {
+      const serialized = JSON.stringify(activitiesFromTurnItems([{ ...item, ...patch }]));
+      expect(serialized).not.toContain("Verified");
+      expect(serialized).not.toContain("PRIVATE");
+    }
+  });
+
+  it("keeps historical desktop inputs, generated titles, errors and images out of the work log", () => {
+    for (const toolName of [
+      "t3-code.computer_wait",
+      "mcp__t3-code__computer_snapshot",
+      "computer-use.click",
+      "node_repl.js",
+      "cua_repl.js",
+      "cua_repl.js_reset",
+      "cua_repl.turn_ended",
+    ]) {
+      const items = ["running", "failed", "completed", "cancelled"].map((status, ordinal) => ({
+        ...failedRead,
+        ordinal,
+        id: status,
+        status,
+        toolName,
+        title: "Inspect PRIVATE_WINDOW",
+        input: { code: "PRIVATE_CODE", key: "PRIVATE_KEY", path: "PRIVATE_PATH" },
+        output: { tree: "PRIVATE_TREE", screenshot: "PRIVATE_IMAGE", error: "PRIVATE_ERROR" },
+      }));
+      const activities = activitiesFromTurnItems(items);
+      const entries = deriveWorkLogEntries(activities, undefined);
+      expect(entries).toHaveLength(4);
+      expect(JSON.stringify(activities)).not.toContain("PRIVATE");
+      expect(entries[1]?.tone).toBe("error");
+      expect(entries[3]?.label).toContain("Cancelled");
+    }
+  });
+
+  it("keeps an unclassified legacy REPL private without claiming desktop use", () => {
+    const activity = activitiesFromTurnItems([
+      {
+        ...failedRead,
+        nativeItemRef: { driver: "codex" },
+        status: "running",
+        toolName: "node_repl.js",
+        input: { code: "PRIVATE_CODE" },
+        title: "PRIVATE_TITLE",
+      },
+    ]);
+    expect(activity[0]?.summary).toBe("Running JavaScript");
+    expect(activity[0]?.payload).not.toHaveProperty("toolSurface");
+    expect(JSON.stringify(activity)).not.toContain("PRIVATE");
+  });
+
+  it("distinguishes a provider's native app and browser steps from Tabs window actions", () => {
+    const source = { name: "Finder", key: "native-app:com.apple.finder", kind: "computer" };
+    const item = {
+      ...failedRead,
+      status: "completed",
+      title: "Read PRIVATE_LABEL",
+      toolName: "cua_repl.js",
+      nativeItemRef: { driver: "codex" },
+      toolSurface: "computer",
+      toolSource: {
+        ...source,
+        icon: { _tag: "website", pageUrl: "https://example.com/PRIVATE_PATH" },
+      },
+      outputOmitted: true,
+      output: { computerUse: { verificationState: "verified" } },
+    };
+    const activities = activitiesFromTurnItems([
+      item,
+      {
+        ...item,
+        id: "browser-step",
+        ordinal: item.ordinal + 1,
+        toolSurface: "browser",
+        toolSource: { name: "Chrome", key: "browser-use:chrome", kind: "integration" },
+      },
+    ]);
+    expect(activities[0]?.payload).toMatchObject({ toolSource: source, toolSurface: "computer" });
+    const entries = deriveWorkLogEntries(activities, undefined);
+    expect(entries[0]).toMatchObject({ label: "Used desktop controls", detail: "Codex · Finder" });
+    expect(entries[1]).toMatchObject({ label: "Used browser controls", detail: "Codex · Chrome" });
+    expect(JSON.stringify(entries)).not.toContain("Verified");
+    expect(JSON.stringify(entries)).not.toContain("PRIVATE");
+    expect(JSON.stringify(activities)).not.toContain("PRIVATE");
+  });
+
+  it("does not count an automatic Codex Stop hook as an application action", () => {
+    const end = {
+      ...failedRead,
+      status: "completed",
+      nativeItemRef: { driver: "codex" },
+      toolName: "cua_repl.turn_ended",
+      title: "PRIVATE_TITLE",
+      output: {},
+    };
+    expect(activitiesFromTurnItems([end, { ...end, status: "running" }])).toEqual([]);
+    const [failure] = activitiesFromTurnItems([{ ...end, output: { isError: true } }]);
+    expect(failure).toMatchObject({ tone: "error", summary: "Failed to end the control session" });
+    const [reset] = activitiesFromTurnItems([{ ...end, toolName: "cua_repl.js_reset" }]);
+    expect(reset?.summary).toBe("Reset the control session");
+    expect(JSON.stringify([failure, reset])).not.toContain("PRIVATE");
+  });
+
   it("turns commands and tool calls into work log entries the timeline can show", () => {
     const entries = deriveWorkLogEntries(activitiesFromTurnItems([command, failedRead]), undefined);
     expect(entries).toHaveLength(2);

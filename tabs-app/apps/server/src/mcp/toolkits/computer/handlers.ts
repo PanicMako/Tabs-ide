@@ -1,8 +1,10 @@
 import { OrchestratorMcpFailure } from "@tabs/contracts";
+import { nativeWindowLabel } from "@tabs/shared/nativeWindowLabel";
 import * as Effect from "effect/Effect";
 import {
   buildClickRequest,
   buildDragRequest,
+  buildReadTextRequest,
   buildSecondaryActionRequest,
   buildSetValueRequest,
   buildKeyRequest,
@@ -28,17 +30,20 @@ const denied = (code: OrchestratorMcpFailure["code"], message: string) =>
 
 const mapFailure = (error: ComputerUse.ComputerUseError) =>
   denied(
-    [
-      "permission_denied",
-      "sensitive_field",
-      "window_grant_required",
-      "foreground_denied",
-      "user_turn",
-    ].includes(error.code)
-      ? "capability_denied"
-      : error.code === "unsupported_capability"
-        ? "provider_unavailable"
-        : "orchestration_error",
+    error.code === "invalid_argument"
+      ? "invalid_request"
+      : [
+            "permission_denied",
+            "read_only",
+            "sensitive_field",
+            "window_grant_required",
+            "foreground_denied",
+            "user_turn",
+          ].includes(error.code)
+        ? "capability_denied"
+        : error.code === "unsupported_capability"
+          ? "provider_unavailable"
+          : "orchestration_error",
     error.message,
   );
 
@@ -77,19 +82,41 @@ const requireAttachment = (
 
 const run = (
   request: Parsed<ComputerRequest>,
-  options?: {
-    readonly treeDiff?: boolean;
-    readonly query?: string;
-    readonly observationId?: string | undefined;
-  },
+  {
+    observationId,
+    query,
+    control,
+    startElementIndex,
+    imageId,
+    region,
+    includeImage,
+    expect,
+  }: ComputerUse.ObservationOptions = {},
 ) =>
   Effect.gen(function* () {
     const session = yield* guard;
     const parsed = yield* fromParsed(request);
     if ("app" in parsed) yield* requireAttachment({ ok: true, value: parsed.app });
     const computer = yield* ComputerUse.ComputerUse;
-    return yield* computer.execute(parsed, session, options).pipe(Effect.mapError(mapFailure));
+    return yield* computer
+      .execute(parsed, session, {
+        observationId,
+        query,
+        control,
+        startElementIndex,
+        imageId,
+        region,
+        includeImage,
+        expect,
+      })
+      .pipe(Effect.mapError(mapFailure));
   });
+
+// Preserve the single display row for older clients. Window names can be
+// supplied by documents and must never add a column or another attachment.
+function windowLabel(text: string): string {
+  return nativeWindowLabel(text).replaceAll("|", " ");
+}
 
 export const layer = ComputerToolkit.toLayer({
   computer_permissions: () =>
@@ -119,11 +146,36 @@ export const layer = ComputerToolkit.toLayer({
       const thread = yield* guard;
       const computer = yield* ComputerUse.ComputerUse;
       const grant = computer.grant(thread);
+      if (!grant)
+        return {
+          mode: "unattached" as const,
+          treeIsDiff: false as const,
+          tree: "Ask the user to attach a window from Desktop window in this thread.",
+        };
+      if (grant.mode === "user")
+        return {
+          mode: "user" as const,
+          treeIsDiff: false as const,
+          tree: "The user has control. Wait for them to return control, then check access again.",
+        };
+      const access = grant.readOnly
+        ? "read-only. Inspect only. No input or saved screenshots. Ask the user for control before acting. Never bypass this restriction or switch controllers."
+        : grant.foreground
+          ? "accessibility and physical input allowed"
+          : "accessibility only";
       return {
-        treeIsDiff: false,
-        tree: grant
-          ? `${grant.selector} | ${grant.window.app} | ${grant.window.title} | ${grant.mode === "user" ? "user has control" : grant.foreground ? "accessibility and physical input allowed" : "accessibility only"}`
-          : "Ask the user to attach a window from Desktop window in this thread.",
+        mode: grant.mode,
+        selector: grant.selector,
+        foreground: grant.readOnly ? false : grant.foreground,
+        ...(grant.readOnly ? { readOnly: true as const } : {}),
+        ...(grant.userDemonstration ? { userDemonstration: grant.userDemonstration } : {}),
+        treeIsDiff: false as const,
+        tree: [
+          grant.selector,
+          windowLabel(grant.window.app),
+          windowLabel(grant.window.title),
+          access,
+        ].join(" | "),
       };
     }),
   computer_focus_app: ({ app }) =>
@@ -131,24 +183,17 @@ export const layer = ComputerToolkit.toLayer({
       (() => {
         const selector = parseAppSelector(app);
         return selector.ok
-          ? { ok: true, value: { op: "focusApp", app: selector.value } }
+          ? { ok: true, value: { op: "windowFrame", app: selector.value } }
           : selector;
       })(),
     ),
-  computer_snapshot: (input) =>
-    run(buildSnapshotRequest(input), {
-      treeDiff: false,
-      observationId: input.observationId,
-      ...(input.query === undefined ? {} : { query: input.query }),
-    }),
-  computer_click: (input) => run(buildClickRequest(input), { observationId: input.observationId }),
-  computer_right_click: (input) =>
-    run(buildClickRequest({ ...input, button: "right" }), { observationId: input.observationId }),
-  computer_drag: (input) => run(buildDragRequest(input), { observationId: input.observationId }),
-  computer_set_value: (input) =>
-    run(buildSetValueRequest(input), { observationId: input.observationId }),
-  computer_secondary_action: (input) =>
-    run(buildSecondaryActionRequest(input), { observationId: input.observationId }),
+  computer_snapshot: (input) => run(buildSnapshotRequest(input), input),
+  computer_read_text: (input) => run(buildReadTextRequest(input), input),
+  computer_click: (input) => run(buildClickRequest(input), input),
+  computer_right_click: (input) => run(buildClickRequest({ ...input, button: "right" }), input),
+  computer_drag: (input) => run(buildDragRequest(input), input),
+  computer_set_value: (input) => run(buildSetValueRequest(input), input),
+  computer_secondary_action: (input) => run(buildSecondaryActionRequest(input), input),
   computer_wait: (input) =>
     Effect.gen(function* () {
       const thread = yield* guard;
@@ -157,24 +202,35 @@ export const layer = ComputerToolkit.toLayer({
       return yield* computer
         .wait(
           app,
-          { text: input.text, enabled: input.enabled, windowTitle: input.windowTitle },
+          {
+            stable: input.stable,
+            text: input.text,
+            enabled: input.enabled,
+            absent: input.absent,
+            control: input.control,
+            windowTitle: input.windowTitle,
+            ...(input.visualChange ? { visualChange: input.visualChange } : {}),
+          },
           input.timeoutMs,
           thread,
         )
         .pipe(Effect.mapError(mapFailure));
     }),
-  computer_type: (input) => run(buildTypeRequest(input), { observationId: input.observationId }),
-  computer_key: (input) =>
-    run(buildKeyRequest(input, process.platform), { observationId: input.observationId }),
-  computer_scroll: (input) =>
-    run(buildScrollRequest(input), { observationId: input.observationId }),
-  computer_screenshot: ({ app, observationId }) =>
+  computer_type: (input) => run(buildTypeRequest(input), input),
+  computer_key: (input) => run(buildKeyRequest(input, process.platform), input),
+  computer_scroll: (input) => run(buildScrollRequest(input), input),
+  computer_screenshot: ({ app, observationId, elementIndex, region, imageId, save }) =>
     Effect.gen(function* () {
       const thread = yield* guard;
       const selector = yield* requireAttachment(parseAppSelector(app));
       const computer = yield* ComputerUse.ComputerUse;
       return yield* computer
-        .screenshot(selector, thread, observationId)
+        .screenshot(selector, thread, observationId, {
+          ...(region ? { region } : {}),
+          ...(imageId !== undefined ? { imageId } : {}),
+          ...(elementIndex !== undefined ? { elementIndex } : {}),
+          save: save === true,
+        })
         .pipe(Effect.mapError(mapFailure));
     }),
 });

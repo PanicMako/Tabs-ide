@@ -9,6 +9,14 @@ export interface SettingSearchEntry {
   readonly pane?: "voice" | "wallpapers" | "agent-theme" | "extensions";
 }
 
+export const COMPUTER_USE_SETTING = {
+  id: "computer-use",
+  section: "labs",
+  title: "Computer use",
+  keywords:
+    "desktop window mouse keyboard accessibility screen recording permissions controller codex native tabs @computer",
+} satisfies SettingSearchEntry;
+
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   {
     id: "zoom",
@@ -209,6 +217,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   },
   { id: "suggest-next-prompt", section: "labs", title: "Suggest next prompt" },
   { id: "session-search", section: "labs", title: "Session search" },
+  COMPUTER_USE_SETTING,
 ];
 
 export function searchSettings(

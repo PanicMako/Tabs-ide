@@ -3809,6 +3809,13 @@ describe("ClaudeAdapterLive", () => {
         errors: [],
         session_id: "sdk-session-native-log",
         uuid: "result-native-log",
+        permission_denials: [
+          {
+            tool_name: "mcp__t3-code__computer_type",
+            tool_use_id: "native-desktop-call",
+            tool_input: { text: "private-keystrokes" },
+          },
+        ],
       } as unknown as SDKMessage);
 
       yield* Effect.yieldNow;
@@ -3817,6 +3824,7 @@ describe("ClaudeAdapterLive", () => {
       assert.equal(turnCompleted._tag, "Some");
 
       assert.equal(nativeEvents.length > 0, true);
+      assert.doesNotMatch(JSON.stringify(nativeEvents), /private-keystrokes/);
       assert.equal(
         nativeEvents.some((record) => record.event?.provider === "claudeAgent"),
         true,

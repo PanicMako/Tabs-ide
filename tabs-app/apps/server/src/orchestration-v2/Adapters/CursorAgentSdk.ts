@@ -275,6 +275,26 @@ export function loggedCursorSendOptions(
   };
 }
 
+// Only the live diagnostic sink gets summaries. The SDK and explicit test
+// recorder still need the original tool events, results and message history.
+function cursorDiagnosticPayload(payload: CursorAgentSdkProtocolLogEvent["payload"]) {
+  switch (payload.type) {
+    case "run.start":
+      return { type: payload.type, options: payload.options };
+    case "interaction.update":
+      return { type: payload.type, runId: payload.runId, update: { type: payload.update.type } };
+    case "run.completed":
+      return {
+        type: payload.type,
+        result: { id: payload.result.id, status: payload.result.status },
+      };
+    case "agent.messages":
+      return { type: payload.type, agentId: payload.agentId, itemCount: payload.messages.length };
+    default:
+      return payload;
+  }
+}
+
 function makeCursorAgentSdkProtocolLogger(input: {
   readonly nativeEventLogger: EventNdjsonLogger | undefined;
   readonly threadId: ThreadId;
@@ -292,7 +312,7 @@ function makeCursorAgentSdkProtocolLogger(input: {
           protocol: CURSOR_AGENT_SDK_PROTOCOL,
           kind: "protocol",
           providerSessionId: input.providerSessionId,
-          event,
+          event: { ...event, payload: cursorDiagnosticPayload(event.payload) },
         },
         input.threadId,
       )

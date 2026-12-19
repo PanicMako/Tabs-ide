@@ -10,10 +10,15 @@ export type ComputerRequest = RuntimeRequest & {
 export interface NativeActionGuard {
   readonly foreground: boolean;
   readonly frame?: NativeWindowFrame;
+  readonly title?: string;
   readonly scale?: number;
   readonly display?: string;
   readonly elements?: Readonly<Record<string, string>>;
+  /** A point from a control crop must still hit that control or one of its descendants. */
+  readonly imageElementIndex?: number;
   readonly focused?: string;
+  /** Omit labels, values and sibling references. Only the local picker may review an inactive selection. */
+  readonly selectionScope?: "focused" | "review";
 }
 
 type RuntimeRequest =
@@ -21,6 +26,15 @@ type RuntimeRequest =
   | { readonly op: "listApps" }
   | { readonly op: "listWindows" }
   | { readonly op: "focusApp"; readonly app: AppSelector }
+  | {
+      readonly op: "readText";
+      readonly app: AppSelector;
+      readonly elementIndex?: number;
+      readonly maxNodes: number;
+      readonly selectionOnly: boolean;
+      readonly start: number;
+      readonly maxCharacters: number;
+    }
   | {
       readonly op: "snapshot";
       readonly app: AppSelector;
@@ -72,7 +86,13 @@ type RuntimeRequest =
       readonly action: string;
       readonly maxNodes: number;
     }
-  | { readonly op: "screenshot"; readonly app: AppSelector; readonly path: string }
+  | {
+      readonly op: "screenshot";
+      readonly app: AppSelector;
+      readonly path: string;
+      readonly elementIndex?: number;
+      readonly maxNodes?: number;
+    }
   | {
       readonly op: "scroll";
       readonly app: AppSelector;
@@ -104,15 +124,24 @@ export type Parsed<A> =
 const fail = (message: string): { ok: false; message: string } => ({ ok: false, message });
 
 export const DEFAULT_MAX_NODES = 400;
+export const MIN_MAX_NODES = 20;
 export const MAX_MAX_NODES = 1500;
 export const MAX_TYPE_LENGTH = 10_000;
+// A native reader may check a larger document locally to verify a short selection.
+export const MAX_SELECTION_FIELD_LENGTH = 250_000;
+export const MAX_TEXT_PAGE = 2_000;
 export const MAX_SCROLL_AMOUNT = 50;
 
-/** Accepts a bundle id, an app name, or `pid:<number>`. */
+// Native text APIs can stop at NUL or replace malformed UTF-16. Refuse
+// before dispatch so a failed readback never leaves a partial edit behind.
+export function invalidFieldText(value: string) {
+  return value.includes("\0") || /\p{Surrogate}/u.test(value);
+}
+
+/** The MCP entry point only accepts attachments. Native fixtures also use names and PIDs. */
 export function parseAppSelector(raw: string): Parsed<AppSelector> {
   const trimmed = raw.trim();
-  if (trimmed === "")
-    return fail("app is required: pass a bundle id or name from computer_list_apps.");
+  if (trimmed === "") return fail("Pass the selector from computer_list_apps as app.");
   if (trimmed.startsWith("window:")) {
     return { ok: true, value: { kind: "attachment", selector: trimmed } };
   }
@@ -135,9 +164,9 @@ function parseIndex(raw: number | undefined, label = "elementIndex"): Parsed<num
 
 function parseMaxNodes(raw: number | undefined): Parsed<number> {
   if (raw === undefined) return { ok: true, value: DEFAULT_MAX_NODES };
-  return Number.isInteger(raw) && raw >= 20 && raw <= MAX_MAX_NODES
+  return Number.isInteger(raw) && raw >= MIN_MAX_NODES && raw <= MAX_MAX_NODES
     ? { ok: true, value: raw }
-    : fail(`maxNodes must be an integer from 20 to ${MAX_MAX_NODES}.`);
+    : fail(`maxNodes must be an integer from ${MIN_MAX_NODES} to ${MAX_MAX_NODES}.`);
 }
 
 /** Exactly one of an element index or a window-local point. */
@@ -219,6 +248,39 @@ export function buildClickRequest(input: {
   };
 }
 
+export function buildReadTextRequest(input: {
+  readonly app: string;
+  readonly elementIndex?: number | undefined;
+  readonly selectionOnly?: boolean | undefined;
+  readonly start?: number | undefined;
+  readonly maxCharacters?: number | undefined;
+}): Parsed<ComputerRequest> {
+  const app = parseAppSelector(input.app);
+  if (!app.ok) return app;
+  const index = parseIndex(input.elementIndex);
+  if (!index.ok) return index;
+  if (index.value === undefined && !input.selectionOnly)
+    return fail("For a whole field, pass its observed elementIndex and observationId.");
+  const start = input.start ?? 0;
+  const maxCharacters = input.maxCharacters ?? 1_000;
+  if (!Number.isInteger(start) || start < 0 || start > MAX_TYPE_LENGTH)
+    return fail("Use zero or the nextStart from the previous page.");
+  if (!Number.isInteger(maxCharacters) || maxCharacters < 1 || maxCharacters > MAX_TEXT_PAGE)
+    return fail(`maxCharacters must be an integer from 1 to ${MAX_TEXT_PAGE}.`);
+  return {
+    ok: true,
+    value: {
+      op: "readText",
+      app: app.value,
+      ...(index.value !== undefined ? { elementIndex: index.value } : {}),
+      maxNodes: DEFAULT_MAX_NODES,
+      selectionOnly: input.selectionOnly === true,
+      start,
+      maxCharacters,
+    },
+  };
+}
+
 export function buildTypeRequest(input: {
   readonly app: string;
   readonly text: string;
@@ -229,6 +291,7 @@ export function buildTypeRequest(input: {
   if (input.text.length === 0) return fail("text must not be empty.");
   if (input.text.length > MAX_TYPE_LENGTH)
     return fail(`text is limited to ${MAX_TYPE_LENGTH} characters.`);
+  if (invalidFieldText(input.text)) return fail("text must be valid Unicode without NUL.");
   const index = parseIndex(input.elementIndex);
   if (!index.ok) return index;
   return {
@@ -281,8 +344,9 @@ export function buildScrollRequest(input: {
 }): Parsed<ComputerRequest> {
   const app = parseAppSelector(input.app);
   if (!app.ok) return app;
+  if (!Object.hasOwn(DIRECTIONS, input.direction))
+    return fail("direction must be up, down, left or right.");
   const direction = DIRECTIONS[input.direction as ScrollDirection];
-  if (!direction) return fail("direction must be up, down, left or right.");
   const amount = input.amount ?? 5;
   if (!Number.isInteger(amount) || amount < 1 || amount > MAX_SCROLL_AMOUNT) {
     return fail(`amount must be an integer from 1 to ${MAX_SCROLL_AMOUNT} lines.`);
@@ -347,6 +411,7 @@ export function buildSetValueRequest(input: {
   if (!index.ok || index.value === undefined) return fail("elementIndex is required.");
   if (input.value.length > MAX_TYPE_LENGTH)
     return fail(`value is limited to ${MAX_TYPE_LENGTH} characters.`);
+  if (invalidFieldText(input.value)) return fail("value must be valid Unicode without NUL.");
   return {
     ok: true,
     value: {
@@ -372,7 +437,9 @@ export function buildSecondaryActionRequest(input: {
   if (!index.ok || index.value === undefined) return fail("elementIndex is required.");
   const action = input.action.trim();
   if (!ACTION_NAME.test(action))
-    return fail("action must be an action name the element lists, such as AXShowMenu or invoke.");
+    return fail(
+      "Provide an accessibility action supported by the control, such as AXPress, click or invoke.",
+    );
   return {
     ok: true,
     value: {

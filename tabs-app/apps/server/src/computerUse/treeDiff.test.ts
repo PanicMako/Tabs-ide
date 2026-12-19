@@ -19,6 +19,15 @@ const BASE = tree([
 ]);
 
 describe("parseComputerTreeText", () => {
+  it("does not turn the runtime's numeric footer into a second copy of the last control", () => {
+    for (const footer of ["2 elements.", "2 elements (snapshot limit reached: raise maxNodes)."]) {
+      const parsed = parseComputerTreeText(tree(["1 Window", "\t2 Button"], footer));
+      expect(parsed.elements.map(({ index }) => index)).toEqual([1, 2]);
+      expect(parsed.footer).toEqual(["", footer]);
+    }
+    expect(parseComputerTreeText(tree([], "0 elements.")).elements).toEqual([]);
+  });
+
   it("splits header, indexed elements and footer", () => {
     const parsed = parseComputerTreeText(BASE);
     expect(parsed.header).toEqual(["App: Notes (com.apple.Notes, pid 1)", 'Window: "A"', ""]);

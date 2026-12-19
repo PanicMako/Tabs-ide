@@ -39,6 +39,18 @@ describe("resolveT3McpToolPresentation", () => {
 });
 
 describe("resolveT3McpToolDefinition", () => {
+  it("describes desktop actions without claiming that the app accepted them", () => {
+    expect(resolveT3McpToolDefinition("t3-code.computer_click")).toMatchObject({
+      labels: ["Send", "Sending", "Sent", "a click"],
+      icon: "computer",
+      summaryAction: "computer",
+    });
+    expect(resolveT3McpToolDefinition("mcp__t3-code__computer_snapshot")?.displayName).toBe(
+      "Inspect a desktop window",
+    );
+    expect(resolveT3McpToolDefinition("cua_repl.js")).toBeNull();
+  });
+
   it("labels connector requests without claiming a verified outcome", () => {
     expect(resolveT3McpToolDefinition("preview_figma_frame")?.labels[2]).toBe("Requested");
     expect(resolveT3McpToolDefinition("preview_partner_center_status")?.labels[2]).toBe("Checked");

@@ -21,13 +21,16 @@ import * as Stream from "effect/Stream";
 import { McpProtocol, McpServer } from "effect/unstable/ai";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
-import { createHash } from "node:crypto";
+import { createHash, randomFillSync } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { PNG } from "pngjs";
 
 import * as ServerConfig from "../../config.ts";
 import { DeviceService } from "../../device/DeviceService.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { makeComputerFixture, region } from "../../mcp/McpComputerToolkit.testkit.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
@@ -114,6 +117,10 @@ const terminalProposal = {
   text: "printf 'approved fixture'",
   pressEnter: true,
 } as const;
+// Keep both private sentinels and the selection beyond the 100-character field preview.
+const fieldPrefix = "Visible preview ".repeat(8) + "Private prefix 💡";
+const selectedText = "料金 📊\n€49\t確認";
+const fieldSuffix = "Private suffix";
 const toolCalls = [
   { name: "device_replay_demonstration", arguments: { runId: deviceRun.runId, approvalId } },
   { name: "device_attach_screenshot", arguments: { tabId: workTab, grantId, selector } },
@@ -121,7 +128,52 @@ const toolCalls = [
   { name: "terminal_input", arguments: terminalProposal },
   { name: "device_record_comparison", arguments: recordingScroll },
   { name: "device_comparison_status", arguments: { runId: deviceRun.runId } },
+  { name: "computer_list_apps", arguments: {} },
+  { name: "computer_read_text", arguments: { selectionOnly: true } },
+  {
+    name: "computer_snapshot",
+    arguments: { control: { role: "Button", label: "Export" }, includeImage: true },
+  },
+  { name: "computer_focus_app", arguments: {} },
+  {
+    name: "computer_snapshot",
+    arguments: { control: { role: "TextField", label: "Report status" }, startElementIndex: 1 },
+  },
+  { name: "computer_read_text", arguments: { selectionOnly: true } },
+  { name: "computer_screenshot", arguments: {} },
+  {
+    name: "computer_click",
+    arguments: {
+      includeImage: true,
+      expect: { control: { role: "Button", label: "Exported" } },
+    },
+  },
+  { name: "computer_wait", arguments: {} },
+  { name: "computer_screenshot", arguments: {} },
 ];
+
+function computerResult(output: unknown) {
+  // Codex may prefix text or add a separate input_text block for timing.
+  const text = Array.isArray(output)
+    ? output
+        .filter((block) => block.type === "input_text")
+        .map((block) => block.text)
+        .join("\n")
+    : output;
+  const json =
+    typeof text === "string" ? text.split("\n").find((line) => line.startsWith("{")) : undefined;
+  if (!json) return {};
+  return JSON.parse(json) as {
+    tree?: string;
+    selector?: string;
+    mode?: string;
+    foreground?: boolean;
+    frontmost?: boolean | null;
+    matchingIndexes?: number[];
+    observationId?: string;
+    screenshot?: { imageId: string; changes?: { pixelBounds?: unknown } };
+  };
+}
 
 function responsesFixture() {
   const requests: Array<{
@@ -139,6 +191,44 @@ function responsesFixture() {
       readonly output?: unknown;
     }>;
   }> = [];
+  const outputAt = (index: number) =>
+    requests[index + 1]?.input?.find(
+      (item) => item.call_id === `call-${index}` && item.type === "function_call_output",
+    )?.output;
+  const outputFor = (name: string) => outputAt(toolCalls.findIndex((call) => call.name === name));
+  // Drive the next step exclusively from what the model saw over the real Codex transport.
+  const desktopArguments = (name: string, index: number) => {
+    if (!name.startsWith("computer_") || name === "computer_list_apps") return {};
+    const app = computerResult(outputFor("computer_list_apps")).selector;
+    const previous = computerResult(outputAt(index - 1));
+    const observationId = previous.observationId;
+    // Checking focus leaves the existing observation available for paging.
+    if (name === "computer_snapshot" && previous.frontmost !== undefined)
+      return { app, observationId: computerResult(outputFor("computer_snapshot")).observationId };
+    if (name === "computer_read_text" && toolCalls[index - 1]?.name === "computer_list_apps")
+      return { app };
+    if (name === "computer_read_text")
+      return { app, observationId, elementIndex: previous.matchingIndexes?.[0] };
+    if (name === "computer_screenshot" && previous.screenshot?.changes?.pixelBounds)
+      return {
+        app,
+        observationId,
+        imageId: previous.screenshot.imageId,
+        region: previous.screenshot.changes.pixelBounds,
+      };
+    if (name === "computer_click" || name === "computer_screenshot")
+      return {
+        app,
+        observationId,
+        elementIndex: computerResult(outputFor("computer_snapshot")).matchingIndexes?.[0],
+      };
+    if (name === "computer_wait")
+      return {
+        app,
+        visualChange: { observationId, imageId: previous.screenshot?.imageId, stable: true },
+      };
+    return { app };
+  };
   const routes = HttpRouter.add("POST", "/v1/responses", (request) =>
     Effect.gen(function* () {
       const body = (yield* request.json) as (typeof requests)[number];
@@ -156,7 +246,7 @@ function responsesFixture() {
             call_id: `call-${index}`,
             namespace: namespace.name,
             name: call.name,
-            arguments: JSON.stringify(call.arguments),
+            arguments: JSON.stringify({ ...call.arguments, ...desktopArguments(call.name, index) }),
           }
         : {
             type: "message",
@@ -176,11 +266,11 @@ function responsesFixture() {
       );
     }).pipe(Effect.orDie),
   );
-  return { requests, routes };
+  return { requests, routes, outputFor, outputAt };
 }
 
 it.live.skipIf(!binary)(
-  "attaches frozen evidence and projects device and terminal approvals from Codex",
+  "projects device and terminal approvals and delivers private window images and selected text to Codex",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -318,6 +408,21 @@ it.live.skipIf(!binary)(
           }),
       });
       const fixture = responsesFixture();
+      const desktop = yield* makeComputerFixture(threadId, instanceId, {
+        size: { width: 1920, height: 1080 },
+      });
+      // Put a high-entropy panel well outside the target. The initial 4K frame
+      // exercises a large provider response, subsequent crops must exclude it.
+      randomFillSync(desktop.png.data, desktop.png.width * 1440 * 4);
+      desktop.scene.changeAfterClick = true;
+      desktop.scene.drawOnCapture = 5;
+      desktop.scene.frontmost = true;
+      desktop.scene.focusedField = true;
+      desktop.scene.fieldValue = fieldPrefix + selectedText + fieldSuffix;
+      desktop.scene.selection = {
+        start: fieldPrefix.length,
+        end: fieldPrefix.length + selectedText.length,
+      };
       const layerMcpRoutes = McpServer.layerHttp({
         protocols: [McpProtocol.v2025_06_18],
         name: "Tabs",
@@ -350,6 +455,7 @@ it.live.skipIf(!binary)(
           Layer.provide(Layer.mergeAll(layerDevices, layerBroker)),
         ),
         McpHttpServer.layerTerminalInputToolkit.pipe(Layer.provide(layerTerminal)),
+        McpHttpServer.layerComputerToolkit.pipe(Layer.provide(desktop.layer)),
       ) as Layer.Layer<never, unknown>;
       yield* Layer.build(
         HttpRouter.serve(
@@ -466,7 +572,7 @@ stream_max_retries = 0
           commandId: CommandId.make("start-codex-mcp-evidence"),
           threadId,
           messageId: MessageId.make("message:codex-mcp-evidence"),
-          text: "Replay the approved demonstration, attach the comparison evidence to Work, then prepare another comparison and the terminal input for my approval. Check the original replay status again after correction.",
+          text: "Replay the approved demonstration, attach the comparison evidence to Work, then prepare another comparison and the terminal input for my approval. Check the original replay status again after correction. In the attached window, check focus, read only the selected report status text, export once and inspect the updated chart.",
           attachments: [],
           createdBy: "user",
           creationSource: "web",
@@ -476,9 +582,8 @@ stream_max_retries = 0
         yield* Fiber.join(turnSettled).pipe(Effect.timeout("10 seconds"));
         yield* worker.drain();
 
-        const projection = projectThreadProjectionForWire(
-          yield* orchestrator.getThreadProjection(threadId),
-        );
+        const thread = yield* orchestrator.getThreadProjection(threadId);
+        const projection = projectThreadProjectionForWire(thread);
         expect(projection.runs.at(-1)?.status).toBe("completed");
         expect(fixture.requests).toHaveLength(toolCalls.length + 1);
         expect(
@@ -492,6 +597,13 @@ stream_max_retries = 0
             "device_attach_screenshot",
             "device_record_comparison",
             "terminal_input",
+            "computer_list_apps",
+            "computer_snapshot",
+            "computer_focus_app",
+            "computer_read_text",
+            "computer_screenshot",
+            "computer_click",
+            "computer_wait",
           ]),
         );
         const terminalDescriptor = fixture.requests[0]?.tools
@@ -528,6 +640,112 @@ stream_max_retries = 0
           (item) => item.call_id === "call-5" && item.type === "function_call_output",
         )?.output;
         expect(correctedOutput).toEqual(expect.stringContaining('"phase":"completed"'));
+        expect(JSON.stringify(fixture.requests[0]?.input)).toContain("use the Tabs computer tools");
+        expect(computerResult(fixture.outputFor("computer_list_apps"))).toMatchObject({
+          selector: desktop.app,
+          mode: "agent",
+          foreground: false,
+        });
+        const focus = computerResult(fixture.outputFor("computer_focus_app"));
+        expect(focus.frontmost).toBe(true);
+        expect(focus).not.toHaveProperty("observationId");
+        const observed = computerResult(fixture.outputFor("computer_snapshot"));
+        const direct = computerResult(fixture.outputFor("computer_read_text"));
+        const selection = {
+          scope: "selection",
+          text: selectedText,
+          start: 0,
+          totalCharacters: Array.from(selectedText).length,
+        };
+        expect(direct).toEqual({
+          observationId: expect.any(String),
+          treeIsDiff: false,
+          textPage: selection,
+        });
+        expect(direct.observationId).not.toBe(observed.observationId);
+        const readIndex = toolCalls.findLastIndex(({ name }) => name === "computer_read_text");
+        const field = computerResult(fixture.outputAt(readIndex - 1));
+        expect(field).toMatchObject({
+          observationId: observed.observationId,
+          matchingIndexes: [4],
+          tree: expect.stringContaining('4 TextField "Report status" value="Visible preview'),
+        });
+        expect(field.tree).not.toContain("料金");
+        const read = computerResult(fixture.outputAt(readIndex));
+        expect(read).toEqual({
+          observationId: observed.observationId,
+          treeIsDiff: false,
+          textPage: selection,
+        });
+        // Include all prompts in the privacy check without dumping large inline images on failure.
+        const firstSnapshot = toolCalls.findIndex(({ name }) => name === "computer_snapshot");
+        for (const [index, request] of fixture.requests.entries()) {
+          const input = JSON.stringify(request.input);
+          // The snapshot result enters the model context on the following request.
+          if (index <= firstSnapshot) {
+            expect(
+              /Visible preview|Report status/.test(input),
+              "Field preview in model request " + index,
+            ).toBe(false);
+          }
+          const leaked = /Private prefix|Private suffix/.test(input);
+          expect(leaked, "Unselected field text in model request " + index).toBe(false);
+        }
+        expect(desktop.scene.focusChecks).toBe(1);
+        expect(desktop.scene.fieldReads).toBe(2);
+        for (const name of [
+          "computer_snapshot",
+          "computer_screenshot",
+          "computer_click",
+          "computer_wait",
+        ]) {
+          const blocks = fixture.outputFor(name);
+          if (!Array.isArray(blocks)) throw new Error(`Missing multimodal response for ${name}`);
+          const images = blocks.filter((block) => block.type === "input_image");
+          expect(images).toMatchObject([
+            { image_url: expect.stringMatching(/^data:image\/png;base64,/) },
+          ]);
+          expect(
+            JSON.stringify(blocks.filter((block) => block.type !== "input_image")),
+          ).not.toContain("iVBOR");
+          const image = PNG.sync.read(Buffer.from(images[0].image_url.split(",")[1], "base64"));
+          if (name === "computer_snapshot") {
+            expect([image.width, image.height]).toEqual([1600, 900]);
+            expect(images[0].image_url.length).toBeGreaterThan(1_000_000);
+            expect(computerResult(blocks).matchingIndexes).toEqual([2]);
+          } else {
+            expect(computerResult(blocks).screenshot).toMatchObject({ region });
+            expect([image.width, image.height]).toEqual([360, 200]);
+            expect(image.data[(100 * image.width + 180) * 4]).toBe(
+              name === "computer_wait" ? 0 : 255,
+            );
+          }
+        }
+        const clicked = computerResult(fixture.outputFor("computer_click"));
+        expect(clicked).toMatchObject({
+          verificationState: "verified",
+          delivery: "background",
+          matchingIndexes: [2],
+        });
+        expect(computerResult(fixture.outputFor("computer_wait"))).toMatchObject({
+          observationId: clicked.observationId,
+          screenshot: { changes: { baseImageId: clicked.screenshot?.imageId, changedTiles: 1 } },
+        });
+        // Feed the reported pixelBounds straight back to computer_screenshot.
+        // The last image must show the changed tile in the original window.
+        const zoomed = fixture.outputAt(toolCalls.length - 1);
+        expect(computerResult(zoomed)).toMatchObject({
+          observationId: clicked.observationId,
+          screenshot: { width: 32, height: 32, region: { x: 110, y: 68, width: 16, height: 16 } },
+        });
+        if (!Array.isArray(zoomed)) throw new Error("Missing the zoomed tile");
+        const tile = zoomed.find((block) => block.type === "input_image");
+        const closeUp = PNG.sync.read(Buffer.from(tile.image_url.split(",")[1], "base64"));
+        expect([closeUp.width, closeUp.height]).toEqual([32, 32]);
+        expect(closeUp.data[(4 * closeUp.width + 20) * 4]).toBe(0);
+        expect(desktop.inputs).toMatchObject([{ op: "click" }]);
+        expect(desktop.paths).toHaveLength(7);
+        expect(desktop.paths.some(existsSync)).toBe(false);
         expect(invocations).toEqual([
           "replay",
           "status",
@@ -541,7 +759,23 @@ stream_max_retries = 0
           "scroll",
           "status",
         ]);
-        expect(projection.turnItems.filter((item) => item.type === "dynamic_tool")).toMatchObject([
+        const tools = projection.turnItems.filter((item) => item.type === "dynamic_tool");
+        const activity = JSON.stringify(
+          tools.filter((item) => item.toolName?.startsWith("t3-code.computer_")),
+        );
+        expect(activity).not.toContain(desktop.app);
+        expect(activity).not.toMatch(/iVBOR|Report|Exported|Label 0|imageId|observationId/);
+        expect(activity).not.toMatch(
+          /Visible preview|Private prefix|Private suffix|料金|確認|€49|textPage/,
+        );
+        const snapshot = thread.turnItems.find(
+          (item) => item.type === "dynamic_tool" && item.toolName === "t3-code.computer_snapshot",
+        );
+        const snapshotResult = snapshot?.type === "dynamic_tool" ? snapshot.output : undefined;
+        // Some app-server versions collapse results over 1 MiB to one text block
+        // and clip the middle of its PNG. Never persist that broken base64 in Tabs.
+        expect(JSON.stringify(snapshotResult)).not.toContain("chars truncated…");
+        expect(tools).toMatchObject([
           {
             status: "completed",
             toolName: "t3-code.device_replay_demonstration",
@@ -572,6 +806,57 @@ stream_max_retries = 0
               deviceCompletion: { runId: deviceRun.runId },
             },
           },
+          { status: "completed", toolName: "t3-code.computer_list_apps", input: null },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_read_text",
+            input: null,
+            outputOmitted: true,
+          },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_snapshot",
+            input: null,
+            output: { computerUse: { capture: "included" } },
+          },
+          { status: "completed", toolName: "t3-code.computer_focus_app", input: null },
+          { status: "completed", toolName: "t3-code.computer_snapshot", input: null },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_read_text",
+            input: null,
+            outputOmitted: true,
+          },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_screenshot",
+            input: null,
+            output: { computerUse: { capture: "included" } },
+          },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_click",
+            input: null,
+            output: {
+              computerUse: {
+                capture: "included",
+                delivery: "background",
+                verificationState: "verified",
+              },
+            },
+          },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_wait",
+            input: null,
+            output: { computerUse: { capture: "included" } },
+          },
+          {
+            status: "completed",
+            toolName: "t3-code.computer_screenshot",
+            input: null,
+            output: { computerUse: { capture: "included" } },
+          },
         ]);
       }).pipe(
         Effect.provide(
@@ -584,7 +869,11 @@ stream_max_retries = 0
             {
               runEffectWorker: false,
               serverConfigLayer: layerConfig,
-              mcp: { registry: Layer.succeedContext(registry), enableAgentDeviceAccess: true },
+              mcp: {
+                registry: Layer.succeedContext(registry),
+                enableAgentDeviceAccess: true,
+                computerUse: desktop.computer,
+              },
             },
           ),
         ),

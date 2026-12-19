@@ -63,6 +63,10 @@ export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePoli
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,
   text: Schema.String,
+  /** Derived locally before expanding references or adding history. Never contains window text. */
+  computerUseIntent: Schema.optionalKey(
+    Schema.Literals(["none", "other-action", "tabs", "continue", "request", "new-target"]),
+  ),
   attachments: Schema.Array(ChatAttachment),
   createdBy: OrchestrationV2ConversationMessage.fields.createdBy,
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,

@@ -440,6 +440,10 @@
       "types": "./src/desktopAppControl.ts",
       "import": "./src/desktopAppControl.ts"
     },
+    "./nativeWindowLabel": {
+      "types": "./src/nativeWindowLabel.ts",
+      "import": "./src/nativeWindowLabel.ts"
+    },
     "./desktopBootstrapToken": {
       "types": "./src/desktopBootstrapToken.ts",
       "import": "./src/desktopBootstrapToken.ts"

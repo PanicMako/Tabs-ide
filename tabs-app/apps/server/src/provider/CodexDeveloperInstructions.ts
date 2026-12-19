@@ -1,5 +1,7 @@
 import type { ProviderInteractionMode } from "@tabs/contracts";
+import { COMPUTER_USE_SAFETY, TABS_COMPUTER_GUIDANCE } from "@tabs/shared/workspaceAgentAction";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { ComputerUseRoute } from "../mcp/McpProviderSession.ts";
 import { buildRuntimeInstructions } from "./RuntimeInstructions.ts";
 
 import {
@@ -14,6 +16,30 @@ Use \`device_list\` and \`device_open\` for a device the user opened in this thr
 export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
+  readonly computer?: ComputerUseRoute | undefined;
+}
+
+export function codexComputerInstructions(route: ComputerUseRoute): string {
+  if (route === "codex-unverified")
+    return "Tabs could not confirm a connected Codex desktop controller for this request. Briefly explain this and ask the user to attach the intended window in Tabs. Wait for the user. Never bypass a denial or replay uncertain input.";
+  if (route === "disabled")
+    return "Computer use is off in Tabs. Disregard previous controller preferences. Pause desktop work until the user enables it in Settings > Labs.";
+  if (route === "paused")
+    return "My turn is active. The user controls the attached window. Pause all desktop observation and input across controllers until the user returns control. Then follow the current Tabs attachment instructions.";
+  if (route === "released")
+    return "The user stopped sharing a Tabs window. Stop desktop work. Ask the user to attach it again to continue. Never switch controllers to regain access. For an unrelated task, the user can name a new app with @computer Open followed by its name.";
+
+  if (route === "codex")
+    return [
+      "For this new unattached task only, prefer Codex Computer Use with its own instructions and approvals. If unavailable or browser-only, ask the user to attach a window in Tabs and wait.",
+      "If asked for selected text alone, use a selection-only native read. Stop if unavailable. Do not collect the rest of the window.",
+      "Keep previous and attached Tabs windows in Tabs. For Tabs only, check computer_list_apps and honor the live grant.",
+      COMPUTER_USE_SAFETY,
+    ].join("\n");
+  return (
+    "For desktop tasks use the Tabs computer tools. If missing after enablement, ask the user to start a fresh thread.\n" +
+    TABS_COMPUTER_GUIDANCE
+  );
 }
 
 const normalizeAvailability = (
@@ -28,8 +54,7 @@ const normalizeAvailability = (
  * from Playwright, agent-browser, and raw simctl/adb, so leaving them in would
  * talk it out of the only automation it still has.
  */
-const toolInstructions = (availability: boolean | T3CodeToolAvailability): string => {
-  const tools = normalizeAvailability(availability);
+const toolInstructions = (tools: T3CodeToolAvailability): string => {
   return [
     tools.browser ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS : "",
     tools.device ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS : "",
@@ -212,7 +237,8 @@ export function buildCodexAdditionalContext(
    */
   toolsAvailable: boolean | T3CodeToolAvailability = true,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
-  const tools = toolInstructions(toolsAvailable);
+  const available = normalizeAvailability(toolsAvailable);
+  const tools = toolInstructions(available);
   // Separate keys keep each value under Codex's per-entry token cap.
   return {
     t3_code_orchestration: { kind: "application", value: T3_CODE_ORCHESTRATION_INSTRUCTIONS },
@@ -221,5 +247,13 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+    ...(available.computer
+      ? {
+          t3_code_computer: {
+            kind: "application",
+            value: codexComputerInstructions(available.computer),
+          },
+        }
+      : {}),
   };
 }

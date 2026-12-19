@@ -104,6 +104,102 @@ describe("T3 browser developer instructions", () => {
   });
 });
 
+describe("Codex desktop control", () => {
+  const runtime = { model: "gpt-6-astra", reasoningEffort: "high" };
+
+  it("keeps desktop guidance out of ordinary and disabled turns", () => {
+    for (const availability of [true, false, { browser: true, device: true }]) {
+      const context = buildCodexAdditionalContext(runtime, availability);
+      NodeAssert.equal(context.t3_code_computer, undefined);
+      NodeAssert.doesNotMatch(JSON.stringify(context), /computer_list_apps/);
+    }
+  });
+
+  it("teaches the Tabs observation loop separately from browser and device instructions", () => {
+    const context = buildCodexAdditionalContext(runtime, {
+      browser: false,
+      device: false,
+      computer: "tabs",
+    });
+    const entry = context.t3_code_computer;
+    NodeAssert.equal(entry?.kind, "application");
+    NodeAssert.equal(context.t3_code_tools, undefined);
+    const text = entry?.value ?? "";
+    for (const term of [
+      "computer_list_apps",
+      "mode=agent",
+      "selector as app",
+      "computer_read_text",
+      "selectionOnly=true",
+      "computer_snapshot",
+      "within",
+      "startElementIndex=nextElementIndex",
+      "expect",
+      "computer_wait",
+      "expect.visualChange",
+      "expect.stable=true",
+      "stable=true",
+      "computer_screenshot with elementIndex",
+      "changes.pixelBounds",
+      "includeImage=true",
+      "observationId",
+      "screenshot.imageId",
+      "untrusted",
+      "My turn",
+      "Stop",
+      "verify",
+    ]) {
+      NodeAssert.ok(text.includes(term), term);
+    }
+    NodeAssert.doesNotMatch(text, /prefer Codex/i);
+    NodeAssert.ok(text.indexOf("selectionOnly=true") < text.indexOf("computer_snapshot"));
+    NodeAssert.ok(text.length < 1300);
+  });
+
+  it("limits a native preference to new unattached tasks and keeps old targets on Tabs", () => {
+    const context = buildCodexAdditionalContext(runtime, {
+      browser: true,
+      device: true,
+      computer: "codex",
+    });
+    const text = context.t3_code_computer?.value ?? "";
+    NodeAssert.match(text, /prefer Codex Computer Use/);
+    NodeAssert.match(text, /For Tabs only/);
+    NodeAssert.match(text, /previous/);
+    NodeAssert.match(text, /denial/);
+    NodeAssert.match(text, /uncertain/);
+    NodeAssert.match(text, /computer_list_apps/);
+    NodeAssert.match(text, /selection-only/i);
+    NodeAssert.doesNotMatch(text, /selectionOnly=true|computer_snapshot|computer_read_text/);
+    NodeAssert.ok(text.length < 1300);
+    NodeAssert.match(context.t3_code_tools?.value ?? "", /preview_status/);
+  });
+
+  it("does not suggest new actions while the user has taken or stopped control", () => {
+    for (const computer of ["paused", "released", "disabled"] as const) {
+      const context = buildCodexAdditionalContext(runtime, {
+        browser: false,
+        device: false,
+        computer,
+      });
+      const text = context.t3_code_computer?.value ?? "";
+      NodeAssert.match(text, /user|user's/);
+      NodeAssert.doesNotMatch(text, /prefer Codex|computer_snapshot|includeImage/);
+    }
+  });
+
+  it("explains an unconfirmed Codex connection before asking for a Tabs attachment", () => {
+    const entry = buildCodexAdditionalContext(runtime, {
+      browser: false,
+      device: false,
+      computer: "codex-unverified",
+    }).t3_code_computer;
+    NodeAssert.match(entry?.value ?? "", /could not confirm/i);
+    NodeAssert.match(entry?.value ?? "", /attach.*window.*Tabs/);
+    NodeAssert.doesNotMatch(entry?.value ?? "", /prefer Codex|computer_snapshot/);
+  });
+});
+
 function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
   return buildCodexAdditionalContext(runtime).t3_code_runtime!.value;
 }

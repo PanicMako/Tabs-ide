@@ -3,6 +3,37 @@ import type { SurfaceLocation } from "./threadSurfaceAttachment";
 
 export const NATIVE_WINDOW_UPDATED_EVENT = "tabs:native-window-updated";
 export const NATIVE_WINDOW_DRAG_MIME = "application/vnd.tabs.native-window-choice";
+export const WINDOW_STOP_UNCONFIRMED = {
+  type: "warning",
+  title: "Could not confirm that window access ended",
+  description: "Check the original thread and choose Stop agent if access is still active.",
+} as const;
+
+export function nativeWindowScope(location: SurfaceLocation) {
+  return JSON.stringify([
+    NATIVE_WINDOW_UPDATED_EVENT,
+    location.environmentId,
+    location.projectId,
+    location.threadId,
+  ]);
+}
+
+export function openControlChannel(scope: string) {
+  try {
+    return new BroadcastChannel(scope);
+  } catch {
+    // Focus, activation and reconnect can still refresh if the document disallows channels.
+    return undefined;
+  }
+}
+
+/** Invalidate only. No title, selector, selection or handoff data crosses the channel. */
+export function notifyWindowAccessChanged(scope: string, listening?: BroadcastChannel) {
+  // The title bar can stop an approval after its composer has unmounted.
+  const sender = listening?.name === scope ? listening : openControlChannel(scope);
+  sender?.postMessage("changed");
+  if (sender !== listening) sender?.close();
+}
 
 type ApproveWindowDrop = (canAttach: () => boolean) => Promise<void>;
 
@@ -74,8 +105,12 @@ export class NativeWindowUnavailableError extends Error {
   }
 }
 
-export function requestNativeWindowAttach(location: SurfaceLocation) {
-  window.dispatchEvent(
-    new CustomEvent<SurfaceLocation>(NATIVE_WINDOW_ATTACH_REQUEST_EVENT, { detail: location }),
+/** Only the active composer for this exact location can acknowledge the request. */
+export function requestNativeWindowAttach(location: SurfaceLocation): boolean {
+  return !window.dispatchEvent(
+    new CustomEvent<SurfaceLocation>(NATIVE_WINDOW_ATTACH_REQUEST_EVENT, {
+      detail: location,
+      cancelable: true,
+    }),
   );
 }

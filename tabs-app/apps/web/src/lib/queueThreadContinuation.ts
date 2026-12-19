@@ -10,6 +10,7 @@ export function queueThreadContinuation({
   text,
   failedTitle,
   verify,
+  nativeWindowContinuation,
 }: {
   id: string;
   threadId: string;
@@ -17,6 +18,7 @@ export function queueThreadContinuation({
   text: string;
   failedTitle: string;
   verify?: (() => Promise<boolean>) | undefined;
+  nativeWindowContinuation?: true;
 }) {
   const send = async () => {
     const api = await environmentApi(environmentId);
@@ -28,6 +30,7 @@ export function queueThreadContinuation({
       type: "message.dispatch",
       commandId: CommandId.makeUnsafe(id),
       messageId: MessageId.makeUnsafe(id),
+      ...(nativeWindowContinuation ? { nativeWindowContinuation } : {}),
       threadId: ThreadId.makeUnsafe(threadId),
       text,
       attachments: [],

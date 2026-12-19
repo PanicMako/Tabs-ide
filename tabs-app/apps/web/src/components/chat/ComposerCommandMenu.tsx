@@ -10,6 +10,7 @@ import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
 } from "@tabs/client-runtime/providerSkills";
+import type { WorkspaceAgentAction } from "@tabs/shared/workspaceAgentAction";
 import { Fragment, memo, useLayoutEffect, useRef } from "react";
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { type ProviderPickerKind } from "../../session-logic";
@@ -21,6 +22,7 @@ import {
   GitPullRequestIcon,
   GlobeIcon,
   MessageSquareIcon,
+  MonitorIcon,
   PackageIcon,
   SettingsIcon,
   SmartphoneIcon,
@@ -67,7 +69,7 @@ export type ComposerCommandItem =
   | {
       id: string;
       type: "workspace-action";
-      name: "dock" | "browser" | "devices";
+      name: WorkspaceAgentAction;
       label: string;
       description: string;
     }
@@ -204,6 +206,7 @@ const HEADING_BY_GROUP: Record<string, string> = {
 const WORKSPACE_ACTION_ICONS = {
   dock: TerminalIcon,
   browser: GlobeIcon,
+  computer: MonitorIcon,
   devices: SmartphoneIcon,
 };
 

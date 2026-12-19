@@ -16,7 +16,7 @@ import {
   REQUEST_ENV,
   runtimePlatformSupported,
 } from "./runtimeInvocation.ts";
-import { parseRuntimeResponse } from "./runtimeResponse.ts";
+import { failureAdvice, parseRuntimeResponse } from "./runtimeResponse.ts";
 import { BLOCKED_APP_FRAGMENTS, isBlockedApp, SENSITIVE_LABEL_SOURCE } from "./sensitive.ts";
 import {
   evaluateWaitCondition,
@@ -240,6 +240,20 @@ describe("runtime invocation", () => {
 });
 
 describe("response parsing across runtimes", () => {
+  it("directs recovery to the attached window and checks the result before repeating input", () => {
+    for (const error of ["app_not_found", "window_not_found"]) {
+      expect(failureAdvice(error)).toContain("computer_list_apps");
+      expect(failureAdvice(error)).toContain("selector");
+      expect(failureAdvice(error)).not.toContain("bundle id");
+    }
+    expect(failureAdvice("element_not_enabled")).toContain("computer_wait");
+    expect(failureAdvice("target_occluded")).toContain("computer_snapshot");
+    expect(failureAdvice("input_busy")).toMatch(/keyboard or pointer.*computer_snapshot/i);
+    expect(failureAdvice("focus_unconfirmed")).toMatch(/computer_snapshot.*elementIndex/);
+    expect(failureAdvice("value_not_settable")).toContain("before");
+    expect(failureAdvice("app_blocked")).not.toContain("password managers");
+  });
+
   it("reads PowerShell and Python one-line JSON", () => {
     const ok = parseRuntimeResponse(
       '{"ok":true,"permissions":{"accessibility":true,"screenRecording":"granted"}}\r\n',

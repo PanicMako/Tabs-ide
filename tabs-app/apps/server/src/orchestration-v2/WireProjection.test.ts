@@ -389,6 +389,225 @@ describe("device comparison wire output", () => {
   });
 });
 
+describe("computer activity wire output", () => {
+  const nativeItemRef = {
+    driver: ProviderDriverKind.make("codex"),
+    nativeId: "computer-tool-call",
+    strength: "strong" as const,
+  };
+  const raw = {
+    action: "updated PRIVATE_FIELD",
+    treeIsDiff: false,
+    delivery: "background",
+    verificationState: "verified",
+    verification: "verified: PRIVATE_READBACK",
+    tree: "PRIVATE_CONTENT",
+    userDemonstration: "PRIVATE_DESCRIPTION",
+    threadId: "PRIVATE_THREAD",
+    imageUnavailable: "PRIVATE_ERROR",
+  };
+  const item = {
+    ...base,
+    nativeItemRef,
+    title: "Enter PRIVATE_TEXT",
+    toolName: "t3-code.computer_set_value",
+    viewedImagePath: "PRIVATE_PATH",
+    input: { app: "PRIVATE_TARGET", value: "PRIVATE_TEXT" },
+    output: raw,
+  };
+  const evidence = {
+    computerUse: { delivery: "background", verificationState: "verified", capture: "unavailable" },
+  };
+
+  it.each([
+    ["codex", item.toolName, raw],
+    [
+      "claudeAgent",
+      "mcp__t3-code__computer_set_value",
+      [{ type: "text", text: JSON.stringify(raw) }],
+    ],
+    ["pi", "mcp__t3-code__computer_set_value", JSON.stringify(raw)],
+    [
+      "cursor",
+      "mcp__t3-code__computer_set_value",
+      { content: [{ text: { text: JSON.stringify(raw) } }] },
+    ],
+    ["opencode", "t3-code-thread-1_computer_set_value", { structuredContent: raw }],
+  ] as const)(
+    "forwards only delivery and observed evidence from %s",
+    (driver, toolName, output) => {
+      const candidate = {
+        ...item,
+        toolName,
+        output,
+        nativeItemRef: { ...nativeItemRef, driver: ProviderDriverKind.make(driver) },
+      };
+      const wire = projectTurnItemForWire(candidate);
+      expect(wire).toMatchObject({ input: null, outputOmitted: true, output: evidence });
+      expect(JSON.stringify(wire)).not.toContain("PRIVATE");
+      expect(projectTurnItemForWire(wire)).toEqual(wire);
+      expect(decodeTurnItemJson(encodeTurnItemJson(wire))).toMatchObject({ output: evidence });
+      expect(projectTurnItemForDetail(candidate)).toMatchObject({ input: item.input });
+    },
+  );
+
+  it("keeps screenshot pixels, reviewed text and titles out of snapshots and updates", () => {
+    const screenshot = {
+      imageId: "PRIVATE_HANDLE",
+      mimeType: "image/png",
+      width: 200,
+      height: 100,
+    };
+    const output = {
+      structuredContent: { screenshot, path: "PRIVATE_PATH", tree: "PRIVATE_TREE" },
+      content: [{ type: "image", mimeType: "image/png", data: "PRIVATE_IMAGE" }],
+    };
+    const shot = { ...item, toolName: "t3-code.computer_screenshot", output };
+    const wire = projectTurnItemForWire(shot);
+    expect(wire).toHaveProperty("output", { computerUse: { capture: "included" } });
+    expect(JSON.stringify(wire)).not.toContain("PRIVATE");
+    const detail = projectTurnItemForDetail(shot);
+    expect(detail).toHaveProperty("output.structuredContent.path", "PRIVATE_PATH");
+    expect(JSON.stringify(detail)).not.toContain("PRIVATE_IMAGE");
+    const running = projectTurnItemForWire({ ...item, status: "running", output: undefined });
+    expect(JSON.stringify(running)).not.toContain("PRIVATE");
+    expect(running).not.toHaveProperty("outputOmitted");
+  });
+
+  it("redacts both projection collections and the encoded live RPC event", () => {
+    const event = projectDomainEventForWire({
+      id: EventId.make("computer-update"),
+      type: "turn-item.updated",
+      threadId: item.threadId,
+      occurredAt: item.updatedAt,
+      payload: item,
+    });
+    const codec = Schema.toCodecJson(OrchestrationV2RpcSchemas.subscribeThread.output);
+    const chunk = Schema.encodeSync(codec)({ kind: "event", sequence: 1, event });
+    expect(chunk).toHaveProperty("event.payload.input", null);
+    expect(chunk).toHaveProperty("event.payload.output", evidence);
+    expect(JSON.stringify(chunk)).not.toContain("PRIVATE");
+    expect(projectDomainEventForWire(event)).toEqual(event);
+    const projection = projectThreadProjectionForWire({
+      contextHandoffs: [],
+      turnItems: [item],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: item.threadId,
+          sourceItemId: item.id,
+          item,
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection);
+    expect(projection.turnItems[0]).toEqual(event.payload);
+    expect(projection.visibleTurnItems[0]?.item).toEqual(event.payload);
+    expect(JSON.stringify(projection)).not.toContain("PRIVATE");
+    expect(item.input.value).toBe("PRIVATE_TEXT");
+  });
+
+  it("keeps only a failure marker when a provider wraps or unwraps a refused input", () => {
+    const denied = { code: "capability_denied", message: "PRIVATE_REASON" };
+    for (const output of [
+      denied,
+      { isError: true, structuredContent: denied },
+      [{ type: "text", text: JSON.stringify(denied) }],
+      { ...raw, success: false },
+    ]) {
+      const wire = projectTurnItemForWire({ ...item, output });
+      expect(wire).toHaveProperty("output", { isError: true });
+      expect(projectTurnItemForWire(wire)).toEqual(wire);
+      expect(JSON.stringify(wire)).not.toContain("PRIVATE");
+    }
+  });
+
+  it("retains browser attribution but suppresses page URLs returned by unified computer use", () => {
+    const wire = projectTurnItemForWire({
+      ...item,
+      toolName: "cua_repl.js",
+      toolSurface: "browser",
+      toolIcon: { _tag: "website", pageUrl: "https://example.org/?q=PRIVATE_SEARCH" },
+      toolSource: {
+        name: "Chrome",
+        key: "browser-use:chrome",
+        kind: "integration",
+        icon: { _tag: "themed-logo", logoUrl: "https://example.test/icon?token=PRIVATE_ICON" },
+      },
+    });
+    expect(wire).toHaveProperty("toolSource.name", "Chrome");
+    expect(wire).not.toHaveProperty("toolIcon");
+    expect(JSON.stringify(wire)).not.toContain("PRIVATE");
+  });
+
+  it.each(["cua_repl", "node_repl"])(
+    "hides %s code from the first update and preserves actual app attribution",
+    (server) => {
+      for (const status of ["inProgress", "completed"] as const) {
+        const projection = projectCodexDynamicToolItem({
+          type: "mcpToolCall",
+          id: "cua",
+          server,
+          tool: "js",
+          status,
+          arguments: { title: "Write PRIVATE_TEXT", code: "PRIVATE_CODE", app: "PRIVATE_WINDOW" },
+          ...(status === "completed"
+            ? {
+                result: {
+                  content: [{ type: "text", text: "PRIVATE_TREE" }],
+                  _meta: {
+                    "codex/toolSurface": {
+                      kind: "computerUse",
+                      app: { kind: "appId", appId: "com.apple.finder" },
+                    },
+                  },
+                },
+              }
+            : {}),
+        });
+        const wire = projectTurnItemForWire({ ...base, nativeItemRef, ...projection });
+        expect(JSON.stringify(wire)).not.toContain("PRIVATE");
+        expect(wire).toHaveProperty("toolSource", projection.toolSource);
+        if (status === "completed") expect(wire).toHaveProperty("toolSource.name", "Finder");
+      }
+    },
+  );
+
+  it("never promotes aliases, failed calls, untrusted fields or non-executed actions to evidence", () => {
+    const cases = [
+      { toolName: "computer_set_value" },
+      { nativeItemRef: { ...nativeItemRef, strength: "weak" as const } },
+      { toolName: "mcp__t3-code__computer_set_value" },
+      {
+        toolName: "t3-code-other-thread_computer_set_value",
+        nativeItemRef: { ...nativeItemRef, driver: ProviderDriverKind.make("opencode") },
+      },
+      { toolSource: { name: "Custom", kind: "integration" as const, key: "other" } },
+      { toolNonExecutionKind: "declined" },
+      { status: "failed" as const },
+      { status: "running" as const },
+      { output: { isError: true, structuredContent: raw } },
+      { output: { ...raw, success: false } },
+      {
+        output: {
+          ...raw,
+          delivery: "PRIVATE",
+          verificationState: "PRIVATE",
+          imageUnavailable: null,
+          verification: "verified: PRIVATE_VALUE",
+        },
+      },
+      { output: evidence },
+      { toolName: "t3-code.computer_snapshot", output: raw },
+    ];
+    for (const candidate of cases) {
+      const wire = projectTurnItemForWire({ ...item, ...candidate });
+      expect(JSON.stringify(wire)).not.toContain("PRIVATE");
+      expect(wire).not.toHaveProperty("output.computerUse.verificationState");
+    }
+  });
+});
+
 describe("terminal input approval wire output", () => {
   const requestId = "890a6a1f-d885-46cf-a648-7e0653d85477";
   const item = {

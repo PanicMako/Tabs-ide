@@ -49,6 +49,7 @@ import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { ThreadToolkit } from "./thread/tools.ts";
 import { WorktreeToolkit } from "./worktree/tools.ts";
 import { DeviceToolkit } from "./device/tools.ts";
+import { ComputerToolkit } from "./computer/tools.ts";
 import { DockPresetsToolkit } from "./dockPresets.ts";
 
 // Effect returns a declared tool failure as `isError` with its encoded payload
@@ -81,6 +82,7 @@ it("publishes unique tool names with reference-free object-root inputs", () => {
     EnvironmentToolkit,
     PreviewControlsToolkit,
     DeviceToolkit,
+    ComputerToolkit,
     DockPresetsToolkit,
     PullRequestsToolkit,
     HtmlToolkit,

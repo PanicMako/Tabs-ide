@@ -4,17 +4,25 @@ import {
   normalizeMcpAppToolResult,
   mcpAppToolResourceUri,
 } from "@tabs/shared/mcpApp";
+import { stripGeneratedComputerGuidance } from "@tabs/shared/workspaceAgentAction";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ProviderMcpSignInError } from "@tabs/contracts";
 import { makeCodexMcpSignIn } from "../../providerMcp/CodexMcpSignIn.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import {
+  clippedWindowImageMetadata,
+  codexComputerSurface,
+  isCodexComputerServer,
+  resolveCodexComputerUse,
+} from "./CodexComputerUse.ts";
+import {
   openCodexFigmaMcp,
   readCodexMcpRegistrations,
   type CodexConfigClient,
 } from "./CodexFigmaMcp.ts";
 import { historyResponseItems } from "../ContextHandoffBudget.ts";
+import { computerUseIntent } from "../ProviderComposerPrompt.ts";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
@@ -48,6 +56,7 @@ import {
 import { replaceComposerSkillMentions } from "@tabs/shared/composerInlineTokens";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { dynamicToolTitle } from "@tabs/shared/toolActivity";
+import { computerToolActivity } from "@tabs/shared/t3McpToolPresentation";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@tabs/shared/model";
 import { resolveSpawnCommand } from "@tabs/shared/shell";
 import type {
@@ -108,6 +117,7 @@ import { expandHomePath } from "../../pathExpansion.ts";
 import {
   buildCodexAdditionalContext,
   buildCodexDeveloperInstructions,
+  codexComputerInstructions,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -488,6 +498,13 @@ function codexMcpToolOutput(
         : item.result.content;
 
   if (item.error === null || item.error === undefined) {
+    if (
+      item.server === "t3-code" &&
+      item.tool.startsWith("computer_") &&
+      item.status === "completed"
+    ) {
+      return clippedWindowImageMetadata(resultOutput) ?? resultOutput;
+    }
     return resultOutput;
   }
   return resultOutput === undefined
@@ -726,6 +743,7 @@ export function buildCodexTurnStartParams(input: {
   readonly hasT3Mcp?: boolean;
   readonly browserToolsAvailable?: boolean;
   readonly deviceToolsAvailable?: boolean;
+  readonly computerUseRoute?: McpProviderSession.ComputerUseRoute | undefined;
   /** ChatGPT token sharing does not accept service tiers. */
   readonly omitServiceTier?: boolean;
   readonly appContext?: ProviderAdapterV2TurnInput["appContext"];
@@ -778,6 +796,10 @@ export function buildCodexTurnStartParams(input: {
             {
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
+              computer:
+                input.runtimePolicy.interactionMode === "default"
+                  ? input.computerUseRoute
+                  : undefined,
             },
           )
         : undefined;
@@ -1435,8 +1457,10 @@ export function makeCodexAppServerProtocolLogger(input: {
           event.direction === "outgoing" &&
           Predicate.isObject(params) &&
           (method === "config/read" ||
-            (method === "mcpServer/tool/call" && params.server === "figma") ||
-            (method === "mcpServerStatus/list" && params.serverName === "figma"))
+            (method === "mcpServer/tool/call" &&
+              (params.server === "figma" || privateComputerCall(params.server, params.tool))) ||
+            (method === "mcpServerStatus/list" &&
+              (params.serverName === "figma" || isCodexComputerServer(params.serverName))))
         ) {
           privateConnectorRequests.add(id);
           return Effect.void;
@@ -1462,6 +1486,14 @@ export function makeCodexAppServerProtocolLogger(input: {
       )
       .pipe(Effect.ignore);
   };
+}
+
+function privateComputerCall(server: unknown, tool: unknown): boolean {
+  return (
+    typeof server === "string" &&
+    typeof tool === "string" &&
+    computerToolActivity({ toolName: `${server}.${tool}` }) !== undefined
+  );
 }
 
 function redactCodexProtocolValue(value: unknown): unknown {
@@ -1491,6 +1523,17 @@ function redactCodexProtocolValue(value: unknown): unknown {
     } catch {
       return value;
     }
+  }
+  // Lifecycle notifications and turn history include whole tool calls.
+  // Keep the diagnostic identity without code, keystrokes or screen data.
+  if (
+    Predicate.isObject(value) &&
+    value.type === "mcpToolCall" &&
+    (privateComputerCall(value.server, value.tool) ||
+      (Predicate.isObject(value.result) && codexComputerSurface(value.result._meta)))
+  ) {
+    const { type, id, server, tool, status } = value;
+    return { type, id, server, tool, status };
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, nested]) => [
@@ -1723,20 +1766,60 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             NonNullable<CodexTurnStartParamsWithCollaborationMode["additionalContext"]>
           >(),
         );
+        // Steers and compactions may narrow the current controller, but
+        // choosing Codex requires a fresh request and a live inventory check.
+        const activeComputerContext = (
+          active: ActiveCodexTurnContext | undefined,
+          previous: CodexSchema.V2TurnStartParams__AdditionalContextEntry | undefined,
+          steer?: ProviderAdapterV2SteerInput["message"],
+        ): CodexSchema.V2TurnStartParams__AdditionalContextEntry | undefined => {
+          if (active?.input.runtimePolicy.interactionMode !== "default") return undefined;
+          const current = McpProviderSession.readMcpProviderSession(
+            active.input.threadId,
+          )?.computerUse?.();
+          const intent = steer ? computerUseIntent(steer) : "none";
+          if (!current && !previous && intent === "none") return undefined;
+          let route = current ?? "disabled";
+          if (route === "codex") {
+            if (intent === "tabs") route = "tabs";
+            else if (previous || intent === "none") return previous;
+            // A first desktop request in a steer has no verified controller.
+            // Only a new turn can perform the inventory check.
+            else route = "codex-unverified";
+          }
+          return { kind: "application", value: codexComputerInstructions(route) };
+        };
         // Codex drops client developer messages during compaction but only
         // resends additionalContext when it changes. Restore the current entries.
-        const restoreAdditionalContext = (threadId: string) =>
+        const restoreAdditionalContext = (threadId: string, turnId: string) =>
           Effect.gen(function* () {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
             if (!context) return;
-            yield* client.request("thread/inject_items", {
-              threadId,
-              items: Object.entries(context).map(([key, entry]) => ({
+            // Compaction can race My turn or Stop. Never restore an old access
+            // hint or upgrade a Tabs turn to native control during a run.
+            const entries = { ...context };
+            const active = (yield* Ref.get(activeTurns)).get(turnId);
+            const computer = activeComputerContext(active, context.t3_code_computer);
+            if (computer) entries.t3_code_computer = computer;
+            else delete entries.t3_code_computer;
+            // Match Codex's own trust boundary when re-injecting MCP app notes.
+            const items = Object.entries(entries).map(([key, entry]) => {
+              const tag = entry.kind === "untrusted" ? `external_${key}` : key;
+              return {
                 type: "message",
-                role: "developer",
-                content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }],
-              })),
+                role: entry.kind === "untrusted" ? "user" : "developer",
+                content: [{ type: "input_text", text: `<${tag}>${entry.value}</${tag}>` }],
+              };
             });
+            if (items.length) yield* client.request("thread/inject_items", { threadId, items });
+            if (computer?.value !== context.t3_code_computer?.value) {
+              // A new turn or steer may already have supplied newer context.
+              yield* Ref.update(additionalContextByThread, (current) =>
+                current.get(threadId) === context
+                  ? new Map(current).set(threadId, entries)
+                  : current,
+              );
+            }
           }).pipe(
             Effect.timeout("10 seconds"),
             Effect.catch((cause) =>
@@ -3103,8 +3186,14 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
         ) =>
           Effect.gen(function* () {
             const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+            // Direct adapter calls can arrive without composer projection.
+            // Never strip a matching suffix inside a projected note or history.
+            const prompt =
+              turnInput.message.computerUseIntent === undefined
+                ? stripGeneratedComputerGuidance(turnInput.message.text)
+                : turnInput.message.text;
             const text = providerMessageTextWithAttachmentPaths({
-              text: codexSkillMentionText(turnInput.message.text),
+              text: codexSkillMentionText(prompt),
               attachments: turnInput.message.attachments,
               attachmentsDir: serverConfig.attachmentsDir,
             });
@@ -4647,7 +4736,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             if (payload.item.type === "contextCompaction")
               // The notification callback runs on the input reader. Let it read
               // the injection response while the session-scoped request waits.
-              yield* restoreAdditionalContext(payload.threadId).pipe(
+              yield* restoreAdditionalContext(payload.threadId, payload.turnId).pipe(
                 Effect.forkIn(scope, { startImmediately: true }),
               );
             if (
@@ -6155,6 +6244,25 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           Effect.gen(function* () {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             const mcpSession = McpProviderSession.readMcpProviderSession(turnInput.threadId);
+            const computerCheck = mcpSession?.computerUse
+              ? McpProviderSession.beginCodexComputerCheck(mcpSession, turnInput.message.messageId)
+              : undefined;
+            const computerUseRoute =
+              turnInput.runtimePolicy.interactionMode === "default" && computerCheck
+                ? yield* resolveCodexComputerUse({
+                    nativeThreadId: threadId,
+                    message: turnInput.message,
+                    hadComputerContext: !!(yield* Ref.get(additionalContextByThread)).get(threadId)
+                      ?.t3_code_computer,
+                    continuation:
+                      codexInput.length === 0 ||
+                      turnInput.message.createdBy !== "user" ||
+                      turnInput.message.senderThreadId !== undefined ||
+                      turnInput.message.scheduledTaskId !== undefined,
+                    readRoute: computerCheck.readRoute,
+                    list: (params) => client.request("mcpServerStatus/list", params),
+                  })
+                : undefined;
             const turnStartParams = yield* buildCodexTurnStartParams({
               nativeThreadId: threadId,
               codexInput,
@@ -6163,6 +6271,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               hasT3Mcp: mcpSession !== undefined,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              computerUseRoute,
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
             });
@@ -6179,6 +6288,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               return next;
             });
             const started = yield* client.request("turn/start", turnStartParams);
+            computerCheck?.accept(computerUseRoute);
             yield* registerRootTurn({
               turnInput,
               nativeTurnId: started.turn.id,
@@ -6673,12 +6783,28 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
               const sentContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
+              const previousComputer = sentContext?.t3_code_computer;
+              const computer = activeComputerContext(
+                activeTurn,
+                previousComputer,
+                turnInput.message,
+              );
+              const computerUpdate =
+                computer?.value !== previousComputer?.value ? computer : undefined;
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
               yield* client.request("turn/steer", {
                 expectedTurnId: activeTurn.nativeTurnId,
                 input: [
+                  ...(computerUpdate
+                    ? [
+                        {
+                          type: "text" as const,
+                          text: `<t3_code_computer>${computerUpdate.value}</t3_code_computer>`,
+                        },
+                      ]
+                    : []),
                   ...unsentNotes.map((entry) => ({
                     type: "text" as const,
                     text: `<external_${entry.key}>${entry.text}</external_${entry.key}>`,
@@ -6687,11 +6813,12 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 ],
                 threadId,
               });
-              if (unsentNotes.length > 0) {
+              if (unsentNotes.length > 0 || computerUpdate) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);
                   next.set(threadId, {
                     ...current.get(threadId),
+                    ...(computerUpdate ? { t3_code_computer: computerUpdate } : {}),
                     ...Object.fromEntries(
                       unsentNotes.map((entry) => [
                         entry.key,

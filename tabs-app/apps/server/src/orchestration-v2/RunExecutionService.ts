@@ -55,6 +55,9 @@ import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import { makeProviderFailure, makeProviderFailureTurnItem } from "./ProviderFailure.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 
+/** Delivery became invalid after the run started but before the adapter accepted it. */
+export class ProviderTurnStartCancelled extends ProviderAdapterTurnStartError {}
+
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
   // Set once this run's root turn ended. A child thread created after that
@@ -844,8 +847,8 @@ export const layer: Layer.Layer<
               ),
             ),
           );
-          const makeFailedTerminalEvent = (
-            failure: OrchestrationV2ProviderFailure,
+          const makeUnstartedTerminalEvent = (
+            failure: OrchestrationV2ProviderFailure | null,
             failureItemOrdinal: number,
           ): ProviderTerminalEvent => ({
             type: "turn.terminal",
@@ -855,12 +858,12 @@ export const layer: Layer.Layer<
               input.attempt.providerTurnId ??
               idAllocator.derive.providerTurn({
                 driver: input.providerThread.driver,
-                nativeTurnId: `failed:${input.attempt.id}`,
+                nativeTurnId: `${failure === null ? "cancelled" : "failed"}:${input.attempt.id}`,
               }),
             runOrdinal: input.run.ordinal,
-            failureItemOrdinal,
-            status: "failed",
-            failure,
+            ...(failure === null
+              ? { status: "cancelled" as const, failure: null }
+              : { status: "failed" as const, failure, failureItemOrdinal }),
             threadDisposition: "reusable",
           });
           const responseStreamingMode = yield* Effect.gen(function* () {
@@ -903,7 +906,7 @@ export const layer: Layer.Layer<
                   checkpointScope: input.checkpointScope,
                   providerThread: input.providerThread,
                   attempt: input.attempt,
-                  terminal: makeFailedTerminalEvent(
+                  terminal: makeUnstartedTerminalEvent(
                     makeProviderFailure({
                       cause: Cause.squash(cause),
                       // Keep exact underlying text in the logged cause only;
@@ -1400,7 +1403,7 @@ export const layer: Layer.Layer<
                                           expectedStatus: "running",
                                         },
                                         openRunOwnedSubagents: openSubagents,
-                                        terminal: makeFailedTerminalEvent(
+                                        terminal: makeUnstartedTerminalEvent(
                                           makeProviderFailure({
                                             cause: Cause.squash(cause),
                                             class: "unknown",
@@ -1498,46 +1501,43 @@ export const layer: Layer.Layer<
             : input.session.startTurn(turnInput);
           yield* Effect.andThen(shouldStart, startTurn).pipe(
             Effect.catchCause((cause) =>
-              Effect.logError("orchestration V2 provider turn start failed", {
-                runId: input.run.id,
-                cause,
-              }).pipe(
-                Effect.andThen(Fiber.interrupt(providerEventFiber)),
-                Effect.andThen(Ref.get(latestProviderThread)),
-                Effect.flatMap((providerThread) =>
-                  Ref.get(latestTurnItemOrdinal).pipe(
-                    Effect.flatMap((latestItemOrdinal) =>
-                      Ref.get(openRunOwnedSubagents).pipe(
-                        Effect.flatMap((openSubagents) =>
-                          writeFinalRunEvents({
-                            run: input.run,
-                            rootNode: input.rootNode,
-                            checkpointScope: input.checkpointScope,
-                            providerThread,
-                            attempt: input.attempt,
-                            // Checked in the write transaction, not by another
-                            // read that can fail like the one before the start.
-                            writeIfRunCurrent: {
-                              activeAttemptId: input.attempt.id,
-                              expectedStatus: "running",
-                            },
-                            openRunOwnedSubagents: openSubagents,
-                            terminal: makeFailedTerminalEvent(
-                              makeProviderFailure({
-                                cause: Cause.squash(cause),
-                                // A failed ownership read is not the provider's fault.
-                                class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                              }),
-                              latestItemOrdinal + 1,
-                            ),
-                            failureItemPersisted: false,
-                            refreshAfterTurn,
-                          }),
-                        ),
-                      ),
-                    ),
+              Effect.gen(function* () {
+                const error = Cause.squash(cause);
+                const cancelled = error instanceof ProviderTurnStartCancelled;
+                if (!cancelled) {
+                  yield* Effect.logError("orchestration V2 provider turn start failed", {
+                    runId: input.run.id,
+                    cause,
+                  });
+                }
+                yield* Fiber.interrupt(providerEventFiber);
+                yield* writeFinalRunEvents({
+                  run: input.run,
+                  rootNode: input.rootNode,
+                  checkpointScope: input.checkpointScope,
+                  providerThread: yield* Ref.get(latestProviderThread),
+                  attempt: input.attempt,
+                  // Checked in the write transaction, not by another
+                  // read that can fail like the one before the start.
+                  writeIfRunCurrent: {
+                    activeAttemptId: input.attempt.id,
+                    expectedStatus: "running",
+                  },
+                  openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
+                  terminal: makeUnstartedTerminalEvent(
+                    cancelled
+                      ? null
+                      : makeProviderFailure({
+                          cause: error,
+                          // A failed ownership read is not the provider's fault.
+                          class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                        }),
+                    (yield* Ref.get(latestTurnItemOrdinal)) + 1,
                   ),
-                ),
+                  failureItemPersisted: false,
+                  refreshAfterTurn,
+                });
+              }).pipe(
                 Effect.mapError(
                   (writeCause) =>
                     new RunExecutionStartError({

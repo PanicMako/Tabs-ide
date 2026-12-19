@@ -21,6 +21,16 @@ const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
+
+it("keeps native computer use opt-in and remembers the preferred controller separately", () => {
+  const defaults = decodeServerSettings({});
+  expect(defaults.computerUseEnabled).toBe(false);
+  expect(defaults.computerUsePreferredProvider).toBe("tabs");
+  const patch = { computerUsePreferredProvider: "codex" };
+  expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+  expect(decodeServerSettings(patch).computerUseEnabled).toBe(false);
+  expect(() => decodeServerSettingsPatch({ computerUsePreferredProvider: "unknown" })).toThrow();
+});
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("startup and close animation defaults", () => {

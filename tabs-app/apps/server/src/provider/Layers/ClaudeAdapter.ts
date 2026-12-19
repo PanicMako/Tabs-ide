@@ -208,6 +208,7 @@ export class ClaudeAdapter extends Context.Service<ClaudeAdapter, ClaudeAdapterS
   "tabs/provider/Services/ClaudeAdapter",
 ) {}
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
+import { summarizeClaudeSdkMessage } from "../NativeProtocolLogging.ts";
 import {
   teardownChildProcessTree,
   teardownProviderProcessTree,
@@ -2062,7 +2063,7 @@ export function makeClaudeAdapter(
                 : {}),
               ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
               ...(itemId ? { itemId: ProviderItemId.makeUnsafe(itemId) } : {}),
-              payload: message,
+              payload: summarizeClaudeSdkMessage(message),
             },
           },
           context.session.threadId,

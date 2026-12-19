@@ -42,6 +42,23 @@ interface CompactToolOutput {
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
 }
 
+function isErrorEnvelope(value: Record<PropertyKey, unknown>) {
+  return (
+    value.isError === true ||
+    value.is_error === true ||
+    value._tag === "OrchestratorMcpFailure" ||
+    value.error != null
+  );
+}
+
+/** An explicit provider or tool failure prevents a completion from serving as evidence. */
+export function isFailedMcpResult(value: unknown): boolean {
+  return (
+    Predicate.isObject(value) &&
+    (isErrorEnvelope(value) || value.success === false || value._tag === "DeviceComparisonError")
+  );
+}
+
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
   if (depth > MAX_ENVELOPE_DEPTH || budget.remainingNodes-- <= 0) {
     budget.exceeded = true;
@@ -85,11 +102,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     return { ...(data === undefined ? {} : { data }), failed };
   }
   if (!Predicate.isObject(value)) return { failed: false };
-  const failed =
-    value.isError === true ||
-    value.is_error === true ||
-    value._tag === "OrchestratorMcpFailure" ||
-    value.error != null;
+  const failed = isErrorEnvelope(value);
   const content = value.structuredContent ?? value.content;
   if (content !== undefined) {
     const nested = readResult(content, budget, depth + 1);

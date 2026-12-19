@@ -1,11 +1,85 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
+import { DESKTOP_STOP_PHYSICAL_INPUT } from "@tabs/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
+  backendStdio,
   formatAboutCommitHash,
   normalizeCommitHash,
+  physicalInputStopShortcut,
   resolveBackendCommitHash,
+  stopBackendPhysicalInput,
   writeBackendBootstrap,
 } from "./backendBootstrap";
+
+describe("desktop emergency stop", () => {
+  it("advertises the registered shortcut only with the backend IPC channel connected", () => {
+    const registered = vi.fn((key: string) => key === "CommandOrControl+Alt+Shift+X");
+    expect(physicalInputStopShortcut(null, registered, "darwin")).toBeNull();
+    expect(physicalInputStopShortcut({ connected: false }, registered, "win32")).toBeNull();
+    expect(registered).not.toHaveBeenCalled();
+    const child = { connected: true };
+    expect(physicalInputStopShortcut(child, registered, "darwin")).toBe("Cmd+Option+Shift+X");
+    expect(physicalInputStopShortcut(child, registered, "win32")).toBe("Ctrl+Alt+Shift+X");
+    expect(physicalInputStopShortcut(child, registered, "linux")).toBe("Ctrl+Alt+Shift+X");
+    registered.mockReturnValue(false);
+    expect(physicalInputStopShortcut(child, registered, "darwin")).toBeNull();
+  });
+
+  it("delivers Stop to a Node child without disturbing the bootstrap or telemetry pipes", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `
+      const { Socket } = require("node:net");
+      const { text } = require("node:stream/consumers");
+      const { once } = require("node:events");
+      const pipe = (fd) => text(new Socket({ fd, readable: true, writable: false }));
+      Promise.all([once(process, "message"), pipe(3), pipe(4)]).then(([[message], bootstrap, telemetry]) => {
+        process.send({ message, bootstrap, telemetry }, () => process.disconnect());
+      });
+    `,
+      ],
+      { stdio: backendStdio, timeout: 4_000 },
+    );
+    const onError = vi.fn();
+    const received = once(child, "message");
+    const closed = once(child, "exit");
+    try {
+      for (const [index, text] of ["bootstrap", "telemetry"].entries()) {
+        const pipe = child.stdio[index + 3];
+        if (!pipe || !("end" in pipe)) throw new Error(`Missing ${text} pipe`);
+        pipe.end(text);
+      }
+      stopBackendPhysicalInput(child, onError);
+      const [reply] = await Promise.race([received, closed]);
+      expect(reply).toEqual({
+        message: DESKTOP_STOP_PHYSICAL_INPUT,
+        bootstrap: "bootstrap",
+        telemetry: "telemetry",
+      });
+      expect((await closed)[0]).toBe(0);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+    }
+  });
+
+  it("never queues a stop for a different process and handles a closing channel", () => {
+    const failed = vi.fn();
+    const send = vi.fn(() => {
+      throw new Error("channel closed");
+    });
+    stopBackendPhysicalInput(null, failed);
+    stopBackendPhysicalInput({ connected: false, send }, failed);
+    expect(send).not.toHaveBeenCalled();
+    stopBackendPhysicalInput({ connected: true, send }, failed);
+    expect(failed).toHaveBeenCalledOnce();
+  });
+});
 
 describe("writeBackendBootstrap", () => {
   it("waits for the shell, then snapshots and ends the bootstrap pipe", async () => {

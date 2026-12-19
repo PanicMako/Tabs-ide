@@ -2258,6 +2258,8 @@ const UsageHistoryRetentionDays = Schema.Union([
   Schema.Literal("unlimited"),
 ]);
 
+const ComputerUsePreferredProvider = Schema.Literals(["tabs", "codex"]);
+
 export const ServerSettings = Schema.Struct({
   // Null means the environment has never saved this setting. Empty values are explicit clears.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -2599,6 +2601,10 @@ export const ServerSettings = Schema.Struct({
    * user opts in; macOS also needs Accessibility (and Screen Recording for screenshots).
    */
   computerUseEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Codex can prefer its own tools for unattached tasks. Window grants always stay with Tabs. */
+  computerUsePreferredProvider: ComputerUsePreferredProvider.pipe(
+    Schema.withDecodingDefault(Effect.succeed("tabs" as const)),
+  ),
   /** Retention for cached usage after its original transcripts are gone. */
   usageHistoryRetentionDays: UsageHistoryRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(92)),
@@ -3145,6 +3151,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   cursorKeychainUsageEnabled: Schema.optionalKey(Schema.Boolean),
   computerUseEnabled: Schema.optionalKey(Schema.Boolean),
+  computerUsePreferredProvider: Schema.optionalKey(ComputerUsePreferredProvider),
   usageHistoryRetentionDays: Schema.optionalKey(UsageHistoryRetentionDays),
   usageModelFilter: Schema.optionalKey(UsageModelFilter),
   /** Each entry replaces one model's rates; `null` restores automatic pricing. */

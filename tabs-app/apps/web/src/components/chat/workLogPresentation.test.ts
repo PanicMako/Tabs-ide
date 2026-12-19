@@ -8,6 +8,15 @@ describe("work log presentation", () => {
     expect(workStepKind({ tone: "tool", changedFiles: ["a.ts"] })).toBe("edit");
     expect(workStepKind({ tone: "tool", itemType: "web_search" })).toBe("search");
     expect(workStepKind({ tone: "tool", itemType: "mcp_tool_call" })).toBe("tool");
+    expect(workStepKind({ tone: "tool", toolSurface: "computer" })).toBe("computer");
+    expect(workStepKind({ tone: "error", toolSurface: "computer" })).toBe("error");
+    expect(
+      summarizeWorkSteps([
+        { tone: "tool", toolSurface: "computer" },
+        { tone: "tool", toolSurface: "computer" },
+        { tone: "tool", itemType: "dynamic_tool_call" },
+      ]),
+    ).toBe("Ran 2 desktop steps · Used 1 tool");
     expect(workStepKind({ tone: "error", command: "bun test" })).toBe("error");
     expect(workStepKind({ tone: "tool", requestKind: "file-read" })).toBe("read");
   });

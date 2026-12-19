@@ -11,6 +11,7 @@ export default defineConfig({
     "src/serverEntrypoint.ts",
     "src/claudeHistoryWorker.ts",
     "src/sessionSearchWorker.ts",
+    "src/windowImageWorker.ts",
   ],
   format: devBundle ? ["esm"] : ["esm", "cjs"],
   checks: {

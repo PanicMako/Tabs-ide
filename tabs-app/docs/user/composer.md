@@ -16,3 +16,10 @@ Press the same keys on text that is already formatted to take the formatting off
 plain Markdown, so what you send is exactly what you see.
 
 Turn the shortcuts off in **Settings → General → Message box**.
+
+## Work in a desktop app
+
+Choose **Desktop window → Selected text** to review a highlight and attach a copy
+without sharing the window. For a live task, start a message with `@computer` or
+`/computer`. [Computer use](computer-use.md) explains how to choose a controller,
+share one window and take control back.

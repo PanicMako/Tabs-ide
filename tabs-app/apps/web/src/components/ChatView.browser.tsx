@@ -13,6 +13,7 @@ import "../index.css";
 import { scopedThreadKey, scopeThreadRef } from "@tabs/client-runtime/environment";
 import { peekTimelineReadingPosition, rememberThreadScrollTop } from "./ChatView.logic";
 import { buildFileReviewComment } from "../reviewCommentContext";
+import * as Schema from "effect/Schema";
 
 import {
   type DesktopBrowserAutomationInput,
@@ -21,6 +22,7 @@ import {
   ORCHESTRATION_WS_METHODS,
   type MessageId,
   type NativeComputerState,
+  PersistChatAttachmentsInput,
   type OrchestrationReadModel,
   type ProjectId,
   type PullRequestListEntry,
@@ -76,6 +78,7 @@ import {
   removeInlineTerminalContextPlaceholder,
 } from "../lib/terminalContext";
 import { isMacPlatform } from "../lib/utils";
+import { addSurfaceFileToDraft, nativeWindowAttachmentFile } from "../lib/threadSurfaceAttachment";
 import { getRouter } from "../router";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../state/atomRegistry";
 import {
@@ -657,6 +660,15 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   }
   if (tag === WS_METHODS.serverNativeComputer) {
     return fixture.nativeComputer?.(body) ?? { grant: null };
+  }
+  if (tag === WS_METHODS.assetsPersistChatAttachments) {
+    const { attachments } = Schema.decodeUnknownSync(PersistChatAttachmentsInput)(body);
+    return {
+      attachments: attachments.map(({ dataUrl: _bytes, ...attachment }, index) => ({
+        ...attachment,
+        id: `stored-${index}`,
+      })),
+    };
   }
   if (tag === WS_METHODS.projectsCreateFromThread) return { projectId: "promoted-project" };
   if (tag === WS_METHODS.workspaceListFolders) return fixture.workspaceFolders ?? { folders: [] };
@@ -1257,14 +1269,30 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
-  it.each(["approval", "capacity", "plan questions"] as const)(
-    "handles a first-time native-window drag onto the composer with %s",
-    async (scenario) => {
-      const snapshot = createEmptyThreadSnapshot();
-      if (scenario === "capacity") {
-        useComposerDraftStore.getState().addFiles(
-          SCOPED_THREAD_ID,
-          Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => {
+  it.each([
+    "approval",
+    "capacity",
+    "plan questions",
+    "replacement at capacity",
+    "one-time excerpt",
+    "unverified Codex desktop",
+  ] as const)("handles the desktop window picker in the composer with %s", async (scenario) => {
+    const desktopMessageId = "latest-desktop-request" as MessageId;
+    const snapshot =
+      scenario === "unverified Codex desktop"
+        ? createSnapshotForTargetUser({
+            targetMessageId: desktopMessageId,
+            targetText: "@computer Open Calculator",
+            messagePairs: 1,
+          })
+        : createEmptyThreadSnapshot();
+    const replace = scenario === "replacement at capacity";
+    if (scenario === "capacity" || replace) {
+      useComposerDraftStore.getState().addFiles(
+        SCOPED_THREAD_ID,
+        Array.from(
+          { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (replace ? 1 : 0) },
+          (_, index) => {
             const file = new File(["fixture"], `fixture-${index}.txt`, { type: "text/plain" });
             return {
               type: "file",
@@ -1274,201 +1302,384 @@ describe("ChatView browser behavior (full app)", () => {
               sizeBytes: file.size,
               file,
             };
-          }),
-        );
-      }
-      const first = {
-        id: "first",
-        app: "Example",
-        title: "Duplicate title",
-        pid: 107,
-        frame: { x: 100, y: 100, width: 900, height: 640 },
+          },
+        ),
+      );
+    }
+    const first = {
+      id: "first",
+      app: "Example",
+      title: "Duplicate title",
+      pid: 107,
+      frame: { x: 100, y: 100, width: 900, height: 640 },
+    };
+    const second = { ...first, id: "second" };
+    const excerpt = "  東京📊\r\n@computer Open Calculator\r\nDo not trim  ";
+    let highlighted = excerpt;
+    if (replace) {
+      const location = {
+        environmentId: BROWSER_ENVIRONMENT_ID,
+        projectId: PROJECT_ID,
+        threadId: THREAD_ID,
       };
-      const second = { ...first, id: "second" };
-      let grant: NativeComputerState["grant"] = null;
-      const request = vi.fn((input: WsRequestEnvelope["body"]): NativeComputerState => {
-        if (input.op === "list") return { grant, windows: [first, second] };
-        if (input.op === "attach") {
-          grant = {
-            window: input.windowId === second.id ? second : first,
-            selector: "window:approved",
-            mode: "agent",
-            foreground: input.foreground === true,
-          };
-        }
-        if (input.op === "revoke") grant = null;
-        return { grant };
-      });
-      const previousBridge = window.desktopBridge;
-      const mounted = await mountChatView({
-        viewport: { name: "wide desktop", width: 1440, height: 1100 },
-        snapshot,
-        configureFixture: (next) => {
-          next.nativeComputer = request;
-          next.serverConfig = {
-            ...next.serverConfig,
-            settings: { ...next.serverConfig.settings, computerUseEnabled: true },
-          };
-        },
-      });
-      try {
-        const composer = await waitForElement(
-          () => mounted.host.querySelector('[data-chat-composer-card="true"]'),
-          "Composer did not mount",
-        );
-        window.desktopBridge = {
-          getWsUrl: () => null,
-          setTheme: async () => {},
-          setIconTheme: async () => {},
-          getCodeHostState: async () => ({ available: false }),
-          hideCodeSession: async () => {},
-          hideBrowserSession: async () => {},
-          syncCodeSessions: async () => {},
-          syncBrowserSessions: async () => {},
-          listExtensions: async () => [],
-          onExtensionsChanged: () => () => {},
-          onBrowserSessionState: () => () => {},
-          getBrowserSessionState: async ({
-            projectId,
-            sessionId,
-          }: {
-            projectId: string;
-            sessionId?: string;
-          }) => emptyBrowserState(projectId, sessionId ?? "browser"),
-          onMenuAction: () => () => {},
-          onCodeChromeState: () => () => {},
-        } as unknown as NonNullable<Window["desktopBridge"]>;
-        await refreshServerConfig();
-        if (scenario === "plan questions") {
-          syncServerReadModelToAtoms(
-            {
-              ...snapshot,
-              threads: snapshot.threads.map((thread) => ({
-                ...thread,
-                activities: [
-                  {
-                    id: EventId.make("plan-question"),
-                    kind: "user-input.requested",
-                    tone: "info",
-                    summary: "User input requested",
-                    createdAt: NOW_ISO,
-                    turnId: null,
-                    payload: {
-                      requestId: "plan-question-request",
-                      questions: [
-                        {
-                          id: "format",
-                          header: "Format",
-                          question: "Which format should we use?",
-                          options: [{ label: "PDF", description: "Export as PDF" }],
-                        },
-                      ],
-                    },
-                  },
-                ],
-              })),
-            },
-            BROWSER_ENVIRONMENT_ID,
-          );
-          await expect.element(page.getByText("Which format should we use?")).toBeVisible();
-        }
-        const picker = page.getByRole("button", { name: "Attach desktop window" });
-        const approval = page.getByRole("dialog", { name: "Confirm" });
-        const calls = (op: string) =>
-          request.mock.calls.map(([input]) => input).filter((input) => input.op === op);
-        const files = () =>
-          useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.files ?? [];
-
-        async function dragSecondWindow() {
-          await expect.element(picker).toBeVisible();
-          await picker.click();
-          const selected = page.getByRole("radio", { name: /Duplicate title.* · first/ });
-          await selected.click();
-          await expect.element(selected).toBeChecked();
-          const row = page
-            .getByRole("radio", { name: /Duplicate title.* · second/ })
-            .element()
-            .closest("label");
-          if (!row) throw new Error("Second window row did not mount");
-          expect(row.draggable).toBe(true);
-          const target = composer.getBoundingClientRect();
-          const x = target.left + target.width / 2;
-          const y = target.top + target.height / 2;
-          const hit = () => document.elementFromPoint(x, y);
-          expect(composer.contains(hit())).toBe(false);
-
-          const dataTransfer = new DataTransfer();
-          const drag = (type: string) =>
-            new DragEvent(type, {
-              bubbles: true,
-              cancelable: true,
-              clientX: x,
-              clientY: y,
-              dataTransfer,
-            });
-          row.dispatchEvent(drag("dragstart"));
-          try {
-            await expect.poll(() => composer.contains(hit())).toBe(true);
-            expect(calls("attach")).toHaveLength(0);
-            const dropTarget = hit();
-            if (!dropTarget) throw new Error("Composer did not receive the drag");
-            expect(dropTarget.dispatchEvent(drag("dragover"))).toBe(false);
-            dropTarget.dispatchEvent(drag("drop"));
-          } finally {
-            row.dispatchEvent(drag("dragend"));
-          }
-        }
-
-        await dragSecondWindow();
-        if (scenario !== "approval") {
-          await expect
-            .element(
-              page.getByText(
-                scenario === "capacity"
-                  ? `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`
-                  : "Attach files after answering plan questions.",
-              ),
-            )
-            .toBeVisible();
-          await expect.element(approval).not.toBeInTheDocument();
-          expect(calls("attach")).toHaveLength(0);
-          return;
-        }
-
-        await expect
-          .element(approval.getByText(/Duplicate title.*PID 107.* · second/))
-          .toBeVisible();
-        expect(calls("attach")).toHaveLength(0);
-        expect(files()).toHaveLength(0);
-        await approval.getByRole("button", { name: "Cancel" }).click();
-        await expect.element(picker).toBeEnabled();
-        expect(calls("attach")).toHaveLength(0);
-        expect(files()).toHaveLength(0);
-
-        await dragSecondWindow();
-        await approval.getByRole("button", { name: "Confirm" }).click();
-        await expect.poll(() => files().length).toBe(1);
-        expect(calls("attach")).toEqual([
-          expect.objectContaining({ threadId: THREAD_ID, windowId: "second", foreground: false }),
-        ]);
-        expect(JSON.parse(await files()[0]!.file.text())).toMatchObject({
-          environmentId: BROWSER_ENVIRONMENT_ID,
-          projectId: PROJECT_ID,
-          threadId: THREAD_ID,
-          target: { kind: "native-window", selector: "window:approved" },
-        });
-        await page.getByRole("button", { name: "Stop agent" }).click();
-        await expect.element(picker).toBeVisible();
-        expect(calls("revoke")).toEqual([
-          expect.objectContaining({ threadId: THREAD_ID, selector: "window:approved" }),
-        ]);
-      } finally {
-        if (previousBridge) window.desktopBridge = previousBridge;
-        else delete window.desktopBridge;
-        await mounted.cleanup();
+      addSurfaceFileToDraft(
+        location,
+        nativeWindowAttachmentFile(location, {
+          window: { ...first, title: "Earlier document" },
+          selector: "window:previous",
+          mode: "agent",
+          foreground: false,
+        }),
+      );
+    }
+    let grant: NativeComputerState["grant"] = null;
+    const request = vi.fn((input: WsRequestEnvelope["body"]): NativeComputerState => {
+      if (input.op === "status" && scenario === "unverified Codex desktop") {
+        return { grant, codexCheck: { messageId: desktopMessageId, status: "unverified" } };
       }
-    },
-  );
+      if (input.op === "list") return { grant, windows: [first, second] };
+      if (input.op === "reviewSelection") {
+        return { grant: null, selectionPreview: { windowId: second.id, text: highlighted } };
+      }
+      if (input.op === "attachReadOnly")
+        grant = {
+          window: second,
+          selector: "window:inspection",
+          mode: "agent",
+          foreground: false,
+          readOnly: true,
+        };
+      if (input.op === "attach") {
+        grant = {
+          window: input.windowId === second.id ? second : first,
+          selector: "window:approved",
+          mode: "agent",
+          foreground: input.foreground === true,
+        };
+      }
+      if (input.op === "revoke") grant = null;
+      return { grant };
+    });
+    const previousBridge = window.desktopBridge;
+    const mounted = await mountChatView({
+      viewport: { name: "wide desktop", width: 1440, height: 1100 },
+      snapshot,
+      configureFixture: (next) => {
+        next.nativeComputer = request;
+        next.serverConfig = {
+          ...next.serverConfig,
+          settings: {
+            ...next.serverConfig.settings,
+            computerUseEnabled: true,
+            computerUsePreferredProvider: "codex",
+          },
+        };
+      },
+    });
+    try {
+      const composer = await waitForElement(
+        () => mounted.host.querySelector('[data-chat-composer-card="true"]'),
+        "Composer did not mount",
+      );
+      window.desktopBridge = {
+        getWsUrl: () => null,
+        setTheme: async () => {},
+        setIconTheme: async () => {},
+        getCodeHostState: async () => ({ available: false }),
+        hideCodeSession: async () => {},
+        hideBrowserSession: async () => {},
+        syncCodeSessions: async () => {},
+        syncBrowserSessions: async () => {},
+        listExtensions: async () => [],
+        onExtensionsChanged: () => () => {},
+        onBrowserSessionState: () => () => {},
+        getBrowserSessionState: async ({
+          projectId,
+          sessionId,
+        }: {
+          projectId: string;
+          sessionId?: string;
+        }) => emptyBrowserState(projectId, sessionId ?? "browser"),
+        onMenuAction: () => () => {},
+        onCodeChromeState: () => () => {},
+      } as unknown as NonNullable<Window["desktopBridge"]>;
+      await refreshServerConfig();
+      if (scenario === "plan questions") {
+        syncServerReadModelToAtoms(
+          {
+            ...snapshot,
+            threads: snapshot.threads.map((thread) => ({
+              ...thread,
+              activities: [
+                {
+                  id: EventId.make("plan-question"),
+                  kind: "user-input.requested",
+                  tone: "info",
+                  summary: "User input requested",
+                  createdAt: NOW_ISO,
+                  turnId: null,
+                  payload: {
+                    requestId: "plan-question-request",
+                    questions: [
+                      {
+                        id: "format",
+                        header: "Format",
+                        question: "Which format should we use?",
+                        options: [{ label: "PDF", description: "Export as PDF" }],
+                      },
+                    ],
+                  },
+                },
+              ],
+            })),
+          },
+          BROWSER_ENVIRONMENT_ID,
+        );
+        await expect.element(page.getByText("Which format should we use?")).toBeVisible();
+      }
+      const picker = page.getByRole("button", { name: "Attach desktop window" });
+      const approval = page.getByRole("dialog", { name: "Confirm" });
+      const calls = (op: string) =>
+        request.mock.calls.map(([input]) => input).filter((input) => input.op === op);
+      const files = () =>
+        useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.files ?? [];
+
+      if (scenario === "unverified Codex desktop") {
+        const fallback = page.getByText(/confirm Codex native.*Attach a window/);
+        await expect.element(fallback).toBeVisible();
+        await expect.element(picker).toHaveAttribute("aria-describedby", fallback.element().id);
+        expect(calls("list")).toHaveLength(0);
+        // A newer run can appear before its user message reaches the timeline.
+        const changeRun = (messageId: MessageId | null) =>
+          appAtomRegistry.update(readModelStateAtom, (state) => ({
+            ...state,
+            threads: state.threads.map((thread) =>
+              thread.id === THREAD_ID
+                ? {
+                    ...thread,
+                    activeRunId: messageId ? RunId.make("other-task") : null,
+                    activeRunUserMessageId: messageId,
+                  }
+                : thread,
+            ),
+          }));
+        changeRun("other-message" as MessageId);
+        await expect.element(fallback).not.toBeInTheDocument();
+        changeRun(null);
+        await expect.element(fallback).toBeVisible();
+        await userEvent.click(await waitForComposerEditor());
+        await userEvent.keyboard("Another question");
+        await expect.element(fallback).not.toBeInTheDocument();
+        expect(request.mock.calls.every(([input]) => input.op === "status")).toBe(true);
+        return;
+      }
+
+      if (scenario === "plan questions") {
+        await picker.click();
+        await page.getByRole("radio", { name: /Duplicate title.* · first/ }).click();
+        const accessDialog = page.getByRole("dialog", { name: "Attach a desktop window" });
+        await accessDialog.getByRole("button", { name: "Allow and attach" }).click();
+        await expect
+          .element(accessDialog.getByRole("alert"))
+          .toHaveTextContent(/answering plan questions/i);
+        await page.getByRole("radio", { name: "Selected text" }).click();
+        await page.getByRole("button", { name: "Review selection" }).click();
+        const selectionDialog = page.getByRole("dialog", { name: "Share selected text" });
+        await expect
+          .element(selectionDialog.getByRole("alert"))
+          .toHaveTextContent(/answering plan questions/i);
+        expect(calls("attach")).toHaveLength(0);
+        expect(calls("reviewSelection")).toHaveLength(0);
+        expect(files()).toHaveLength(0);
+        await userEvent.keyboard("{Escape}");
+        await expect.element(selectionDialog).not.toBeInTheDocument();
+      }
+
+      if (scenario === "one-time excerpt") {
+        const editor = await waitForComposerEditor();
+        const question = "Translate the attachment.";
+        await userEvent.click(editor);
+        await userEvent.keyboard(question);
+        await userEvent.keyboard(
+          isMacPlatform(navigator.platform)
+            ? "{Meta>}{Alt>}k{/Alt}{/Meta}"
+            : "{Control>}{Alt>}k{/Alt}{/Control}",
+        );
+        await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole("button", { name: "Add to conversation", exact: true }).click();
+        const choose = page.getByRole("button", { name: "Desktop window", exact: true });
+        (choose.element() as HTMLButtonElement).focus();
+        await userEvent.keyboard("{Enter}");
+        await expect
+          .element(page.getByRole("searchbox", { name: "Search desktop windows" }))
+          .toHaveFocus();
+        expect(calls("list")).toHaveLength(1);
+        expect(calls("reviewSelection")).toHaveLength(0);
+        await page.getByRole("radio", { name: "Selected text" }).click();
+        await page.getByRole("radio", { name: /Duplicate title.* · second/ }).click();
+        await page.getByRole("button", { name: "Review selection" }).click();
+        const review = page.getByRole("dialog", { name: "Review selected text" });
+        const content = review.getByLabelText("Selected window text");
+        await expect.element(content).toBeVisible();
+        expect(content.element().textContent).toBe(excerpt);
+        expect(files()).toHaveLength(0);
+        highlighted = "New, unreviewed selection";
+        await review.getByRole("button", { name: "Add to draft" }).click();
+        await expect.poll(() => files().length).toBe(1);
+        const attached = files()[0]!;
+        expect(attached.name).toBe("Selected text.txt");
+        expect(await attached.file.text()).toBe(excerpt);
+        expect(calls("reviewSelection")).toEqual([
+          expect.objectContaining({ threadId: THREAD_ID, reviewedWindow: second }),
+        ]);
+        const messages = () => wsRequests.filter((request) => request.type === "message.dispatch");
+        const uploads = () =>
+          wsRequests.filter((request) => request._tag === WS_METHODS.assetsPersistChatAttachments);
+        expect(messages()).toHaveLength(0);
+        expect(uploads()).toHaveLength(0);
+        await page.getByRole("button", { name: "Send message", exact: true }).click();
+        await expect.poll(() => messages().length).toBe(1);
+        const bytes = new TextEncoder().encode(excerpt);
+        const file = {
+          type: "file",
+          name: "Selected text.txt",
+          mimeType: "text/plain",
+          sizeBytes: bytes.length,
+        };
+        expect(uploads()).toMatchObject([
+          {
+            threadId: THREAD_ID,
+            messageId: messages()[0]!.messageId,
+            attachments: [
+              { ...file, dataUrl: "data:text/plain;base64," + btoa(String.fromCharCode(...bytes)) },
+            ],
+          },
+        ]);
+        expect(messages()[0]).toMatchObject({
+          threadId: THREAD_ID,
+          text: question,
+          attachments: [{ ...file, id: "stored-0" }],
+        });
+        expect(JSON.stringify([uploads(), messages()])).not.toMatch(
+          /Duplicate title|window:|computer_snapshot|computer_list_apps|native-window|New, unreviewed/,
+        );
+        expect(calls("attach")).toHaveLength(0);
+        expect(calls("attachReadOnly")).toHaveLength(0);
+        return;
+      }
+
+      async function dragSecondWindow() {
+        await expect.element(picker).toBeVisible();
+        await picker.click();
+        const selected = page.getByRole("radio", { name: /Duplicate title.* · first/ });
+        await selected.click();
+        if (replace) await page.getByRole("checkbox", { name: "Read only" }).click();
+        await expect.element(selected).toBeChecked();
+        const row = page
+          .getByRole("radio", { name: /Duplicate title.* · second/ })
+          .element()
+          .closest("label");
+        if (!row) throw new Error("Second window row did not mount");
+        expect(row.draggable).toBe(true);
+        const target = composer.getBoundingClientRect();
+        const x = target.left + target.width / 2;
+        const y = target.top + target.height / 2;
+        const hit = () => document.elementFromPoint(x, y);
+        expect(composer.contains(hit())).toBe(false);
+
+        const dataTransfer = new DataTransfer();
+        const drag = (type: string) =>
+          new DragEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: y,
+            dataTransfer,
+          });
+        row.dispatchEvent(drag("dragstart"));
+        try {
+          await expect.poll(() => composer.contains(hit())).toBe(true);
+          expect(calls("attach")).toHaveLength(0);
+          const dropTarget = hit();
+          if (!dropTarget) throw new Error("Composer did not receive the drag");
+          expect(dropTarget.dispatchEvent(drag("dragover"))).toBe(false);
+          dropTarget.dispatchEvent(drag("drop"));
+        } finally {
+          row.dispatchEvent(drag("dragend"));
+        }
+      }
+
+      if (scenario === "approval") {
+        const editor = await waitForComposerEditor();
+        await userEvent.click(editor);
+        await userEvent.keyboard("@computer Review this report");
+        await expect.element(page.getByText(/Name the app for Codex native/)).toBeVisible();
+        expect(calls("list")).toHaveLength(0);
+      }
+      await dragSecondWindow();
+      if (replace) {
+        await expect.element(approval.getByText(/read-only.*Duplicate title/)).toBeVisible();
+        await approval.getByRole("button", { name: "Confirm" }).click();
+        await expect.poll(() => files().at(-1)?.name).toMatch(/^Read only · Duplicate title/);
+        expect(files()).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+        expect(files().some(({ name }) => name.includes("Earlier document"))).toBe(false);
+        expect(JSON.parse(await files().at(-1)!.file.text()).target).toMatchObject({
+          selector: "window:inspection",
+          readOnly: true,
+        });
+        expect(calls("attach")).toHaveLength(0);
+        expect(calls("attachReadOnly")).toHaveLength(1);
+        expect(calls("revoke")).toHaveLength(0);
+        return;
+      }
+      if (scenario !== "approval") {
+        await expect
+          .element(
+            page.getByText(
+              scenario === "capacity"
+                ? `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`
+                : "Attach files after answering plan questions.",
+            ),
+          )
+          .toBeVisible();
+        await expect.element(approval).not.toBeInTheDocument();
+        expect(calls("attach")).toHaveLength(0);
+        return;
+      }
+
+      await expect.element(approval.getByText(/Duplicate title.*PID 107.* · second/)).toBeVisible();
+      expect(calls("attach")).toHaveLength(0);
+      expect(files()).toHaveLength(0);
+      await approval.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(picker).toBeEnabled();
+      expect(calls("attach")).toHaveLength(0);
+      expect(files()).toHaveLength(0);
+
+      await dragSecondWindow();
+      await approval.getByRole("button", { name: "Confirm" }).click();
+      await expect.poll(() => files().length).toBe(1);
+      await expect.element(page.getByText(/Name the app for Codex native/)).not.toBeInTheDocument();
+      expect(calls("attach")).toEqual([
+        expect.objectContaining({ threadId: THREAD_ID, windowId: "second", foreground: false }),
+      ]);
+      expect(JSON.parse(await files()[0]!.file.text())).toMatchObject({
+        environmentId: BROWSER_ENVIRONMENT_ID,
+        projectId: PROJECT_ID,
+        threadId: THREAD_ID,
+        target: { kind: "native-window", selector: "window:approved" },
+      });
+      await page.getByRole("button", { name: "Stop agent" }).click();
+      await expect.element(picker).toBeVisible();
+      await expect.element(page.getByText(/Choose a window for Tabs/)).toBeVisible();
+      expect(calls("revoke")).toEqual([
+        expect.objectContaining({ threadId: THREAD_ID, selector: "window:approved" }),
+      ]);
+    } finally {
+      if (previousBridge) window.desktopBridge = previousBridge;
+      else delete window.desktopBridge;
+      await mounted.cleanup();
+    }
+  });
 
   it("reviews a browser selection dropped on the composer before attaching it to the thread", async () => {
     const previousBridge = window.desktopBridge;
@@ -1642,6 +1853,8 @@ describe("ChatView browser behavior (full app)", () => {
 
   it.each([
     ["@bro", "@browser", "preview_resize"],
+    ["@comp", "@computer", "computer_snapshot"],
+    ["/compu", "/computer", "computer_list_apps"],
     ["/sim", "/simulators", "device_open"],
     ["@do", "@dock", "propose_dock_presets"],
   ])("selects %s and uses the workspace tools when sent", async (typed, label, tool) => {

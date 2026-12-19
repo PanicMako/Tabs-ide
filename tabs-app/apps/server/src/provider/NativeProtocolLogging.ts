@@ -1,7 +1,29 @@
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { errorTag } from "@tabs/shared/observability";
 
 export function structuralProtocolMethod(value: string): string {
   return value.length <= 128 && /^[A-Za-z][A-Za-z0-9._:/-]*$/.test(value) ? value : "unknown";
+}
+
+// A replayed SDK result can contain window pixels and text without a preceding
+// named tool call. Denials and summaries can repeat the same inputs. Select
+// only lifecycle fields before traversing any content, even for tiny frames.
+export function summarizeClaudeSdkMessage(message: SDKMessage) {
+  return {
+    type: message.type,
+    ...("subtype" in message ? { subtype: message.subtype } : {}),
+    ...("uuid" in message ? { uuid: message.uuid } : {}),
+    session_id: message.session_id,
+    ...(message.type === "stream_event" ? { event: { type: message.event.type } } : {}),
+    ...(message.type === "result"
+      ? {
+          is_error: message.is_error,
+          num_turns: message.num_turns,
+          terminal_reason: message.terminal_reason,
+          stop_reason: message.stop_reason,
+        }
+      : {}),
+  };
 }
 
 /**

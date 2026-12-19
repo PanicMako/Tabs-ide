@@ -1,3 +1,5 @@
+import type { ToolActivitySource } from "@tabs/contracts";
+
 export type T3McpToolLogo = "t3-code";
 
 export interface T3McpToolPresentation {
@@ -63,6 +65,7 @@ export type T3McpToolSummaryAction =
   | "write-pr-guides"
   | "read-pr-guide"
   | "browser"
+  | "computer"
   | "device"
   | "terminal"
   | "html-preview"
@@ -71,7 +74,7 @@ export type T3McpToolSummaryAction =
 export interface T3McpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
-  readonly icon: "t3-code" | "browser" | "device" | "pull-request";
+  readonly icon: "t3-code" | "browser" | "computer" | "device" | "pull-request";
   readonly summaryAction: T3McpToolSummaryAction;
 }
 
@@ -86,7 +89,32 @@ function tool(
 
 const T3_MCP_SERVER_ALIASES = new Set(["t3-code", "t3_code", "t3code"]);
 
+function desktop(labels: T3McpToolDefinition["labels"]) {
+  return tool(labels, "computer", "computer");
+}
+
+// Delivery and a verified change are separate facts. The lifecycle label describes
+// the request, even when a window has not yet reflected the input.
+const COMPUTER_INPUTS = {
+  computer_click: desktop(["Send", "Sending", "Sent", "a click"]),
+  computer_right_click: desktop(["Send", "Sending", "Sent", "a right-click"]),
+  computer_drag: desktop(["Send", "Sending", "Sent", "a drag"]),
+  computer_type: desktop(["Send", "Sending", "Sent", "text"]),
+  computer_set_value: desktop(["Request", "Requesting", "Requested", "a field update"]),
+  computer_key: desktop(["Send", "Sending", "Sent", "a key press"]),
+  computer_scroll: desktop(["Send", "Sending", "Sent", "a scroll"]),
+  computer_secondary_action: desktop(["Request", "Requesting", "Requested", "a control action"]),
+};
+
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
+  ...COMPUTER_INPUTS,
+  computer_permissions: desktop(["Check", "Checking", "Checked", "desktop permissions"]),
+  computer_list_apps: desktop(["Check", "Checking", "Checked", "the window attachment"]),
+  computer_focus_app: desktop(["Check", "Checking", "Checked", "window focus"]),
+  computer_snapshot: desktop(["Inspect", "Inspecting", "Inspected", "a desktop window"]),
+  computer_read_text: desktop(["Read", "Reading", "Read", "field text"]),
+  computer_wait: desktop(["Wait", "Waiting", "Waited", "for a window update"]),
+  computer_screenshot: desktop(["Capture", "Capturing", "Captured", "a window image"]),
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -457,6 +485,111 @@ type SummaryInput = Readonly<Record<string, unknown>>;
 
 const asSummaryInput = (input: unknown): SummaryInput | undefined =>
   typeof input === "object" && input !== null ? (input as SummaryInput) : undefined;
+
+/** Only the provider's exact Tabs namespace can attest to a built-in result.
+ * ACP can infer a dotted name from a title, so a display label alone is insufficient. */
+export function providerTabsMcpToolName(item: SummaryInput): string | undefined {
+  const { toolName, threadId } = item;
+  if (typeof toolName !== "string" || item.toolSource !== undefined) return undefined;
+  const strip = (prefix: string) =>
+    toolName.startsWith(prefix) ? toolName.slice(prefix.length) : undefined;
+  switch (asSummaryInput(item.nativeItemRef)?.driver) {
+    case "codex":
+      return strip("t3-code.");
+    case "claudeAgent":
+    case "pi":
+    case "cursor":
+      return strip("mcp__t3-code__");
+    case "opencode":
+      return (
+        strip("t3-code_") ??
+        (typeof threadId === "string"
+          ? strip(`t3-code-${threadId.replaceAll(/[^a-zA-Z0-9_-]/g, "_")}_`)
+          : undefined)
+      );
+    default:
+      return undefined;
+  }
+}
+
+const desktopControls = desktop(["Use", "Using", "Used", "desktop controls"]);
+const browserControls = tool(["Use", "Using", "Used", "browser controls"], "browser", "browser");
+const resetControls = desktop(["Reset", "Resetting", "Reset", "the control session"]);
+const endControls = desktop(["End", "Ending", "Ended", "the control session"]);
+const javascript = tool(["Run", "Running", "Ran", "JavaScript"], "computer");
+
+// A provider logo or favicon can contain the active page URL, credentials or pixels.
+// The same sanitization applies to live projections and old cached activities.
+export function computerActivitySource(source: ToolActivitySource | undefined) {
+  if (!source?.icon || source.icon._tag === "native-app") return source;
+  return { key: source.key, kind: source.kind, name: source.name };
+}
+
+/** Recognize sensitive desktop calls even before the provider sends its surface metadata.
+ * Recognizing a name for privacy is intentionally broader than trusting its outcome. */
+export function computerToolActivity(item: SummaryInput) {
+  const name = typeof item.toolName === "string" ? item.toolName : "";
+  const id = name.includes("computer_") ? resolveT3McpToolId(name) : null;
+  const definition = id ? T3_MCP_TOOLS[id] : undefined;
+  if (id && definition?.summaryAction === "computer") {
+    const tabs =
+      item.toolSurface === undefined &&
+      asSummaryInput(item.nativeItemRef)?.strength === "strong" &&
+      providerTabsMcpToolName(item) === id;
+    return {
+      definition,
+      controller: tabs ? "Tabs" : undefined,
+      inputTool: Object.hasOwn(COMPUTER_INPUTS, id),
+      cleanup: false,
+    } as const;
+  }
+  const source = asSummaryInput(item.toolSource);
+  // Before unified computer use the bundled plugin shared the node_repl
+  // namespace with ordinary JavaScript. Protect both until the surface is known.
+  const legacy = /^(?:node_repl\.|mcp__node_repl__)(?:js|js_reset|turn_ended)$/u.test(name);
+  if (
+    !legacy &&
+    item.toolSurface !== "computer" &&
+    source?.kind !== "computer" &&
+    !/^(?:computer|computer-use|unified-computer-use|cua_repl)\./u.test(name) &&
+    !/^mcp__(?:computer|computer-use|unified-computer-use|cua_repl)__/u.test(name)
+  )
+    return undefined;
+  const codex = asSummaryInput(item.nativeItemRef)?.driver === "codex";
+  // This automatic Stop/Interrupt hook can run without any desktop input.
+  const cleanup = codex && (name === "cua_repl.turn_ended" || name === "node_repl.turn_ended");
+  const reset = codex && (name === "cua_repl.js_reset" || name === "node_repl.js_reset");
+  const controls =
+    item.toolSurface === "browser"
+      ? browserControls
+      : legacy && item.toolSurface !== "computer" && source?.kind !== "computer"
+        ? javascript
+        : desktopControls;
+  return {
+    definition: cleanup ? endControls : reset ? resetControls : controls,
+    controller: codex ? "Codex" : undefined,
+    inputTool: false,
+    cleanup,
+  } as const;
+}
+
+/** Rebuild both wire and historical receipts exclusively from enumerated values. */
+export function computerActivityReceipt(value: unknown, inputTool: boolean) {
+  const data = asSummaryInput(value);
+  if (!data) return undefined;
+  const { delivery, verificationState, capture } = data;
+  const receipt = {
+    ...(inputTool && (delivery === "background" || delivery === "foreground") ? { delivery } : {}),
+    ...(inputTool &&
+    (verificationState === "verified" ||
+      verificationState === "unverified" ||
+      verificationState === "unchanged")
+      ? { verificationState }
+      : {}),
+    ...(capture === "included" || capture === "unavailable" ? { capture } : {}),
+  };
+  return Object.keys(receipt).length ? receipt : undefined;
+}
 
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {

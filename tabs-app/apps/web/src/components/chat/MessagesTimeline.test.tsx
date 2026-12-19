@@ -105,6 +105,34 @@ async function renderBrowserWorkflowTimeline(
 }
 
 describe("MessagesTimeline", { timeout: 30000 }, () => {
+  it("renders a desktop step with its outcome and stops animating completed inputs", async () => {
+    const { WorkLogGroup } = await import("./WorkLogGroup");
+    const markup = renderToStaticMarkup(
+      <WorkLogGroup
+        entries={[
+          {
+            id: "computer",
+            createdAt: "2026-03-17T19:12:20.000Z",
+            label: "Sent a click",
+            detail: "Tabs · Physical input · No change observed",
+            tone: "tool",
+            itemType: "dynamic_tool_call",
+            toolSurface: "computer",
+            taskStatus: "completed",
+          },
+        ]}
+        expanded={false}
+        onToggle={() => {}}
+        active
+      />,
+    );
+    expect(markup).toContain('data-step-kind="computer"');
+    expect(markup).toContain("1 desktop step");
+    expect(markup).toContain("Sent a click");
+    expect(markup).toContain("Tabs · Physical input · No change observed");
+    expect(markup).not.toContain("animate-pulse");
+  });
+
   it("shows multiline Codex summaries and marks a summary active only while it streams", async () => {
     const { WorkLogGroup } = await import("./WorkLogGroup");
     const detail = "Checking the worker.\n\nReviewing its response.";

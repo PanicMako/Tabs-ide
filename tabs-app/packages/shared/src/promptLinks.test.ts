@@ -6,11 +6,20 @@ import {
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   promptLinkDeepLink,
   readPromptLinkTarget,
+  revealHiddenCharacters,
 } from "./promptLinks";
 
 const promptSearch = (prompt: string) => new URLSearchParams({ prompt }).toString();
 
 describe("prompt links", () => {
+  it("marks hidden controls for review without normalizing selected text or breaking emoji", () => {
+    const visible = "  مرحبا · 👩🏽‍💻 · 👨‍👩‍👧‍👦 · 漢字\r\nGo\t";
+    expect(revealHiddenCharacters(visible)).toBe(visible);
+    expect(revealHiddenCharacters("a\u202Etxt\u202C\u200b\u200D\u{E0061}")).toBe(
+      "a⟦U+202E⟧txt⟦U+202C⟧⟦U+200B⟧⟦U+200D⟧⟦U+E0061⟧",
+    );
+  });
+
   it("round-trips a draft and context without putting them in the landing request", () => {
     const link = buildNewThreadLink({
       prompt: "Fix 2 + 2 & check #42.\nTest again.",

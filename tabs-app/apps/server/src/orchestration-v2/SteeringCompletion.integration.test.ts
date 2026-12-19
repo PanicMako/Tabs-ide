@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CommandId,
+  ComposerContextId,
   MessageId,
   EventId,
   NodeId,
@@ -12,15 +14,21 @@ import {
   RunId,
   ThreadId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type OrchestrationV2DomainEvent,
 } from "@tabs/contracts";
+import { appendWorkspaceAgentGuidance } from "@tabs/shared/workspaceAgentAction";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { ComputerUse } from "../computerUse/ComputerUseService.ts";
+import { makeComputerFixture, fixtureWindow } from "../mcp/McpComputerToolkit.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { resolveCodexComputerUse } from "./Adapters/CodexComputerUse.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -427,6 +435,10 @@ const composerSelection = {
 const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function* (
   name: string,
   providerDriver = driver,
+  beforeSessionOpen: Effect.Effect<void> = Effect.void,
+  firstMessage?: Pick<ProviderAdapterV2TurnInput["message"], "text" | "attachments"> & {
+    readonly context: OrchestrationMessageContext;
+  },
 ) {
   const cwd = yield* checkpointWorkspace(name);
   const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
@@ -448,6 +460,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
+        yield* beforeSessionOpen;
         const now = yield* DateTime.now;
         const startTurn = (turn: ProviderAdapterV2TurnInput) =>
           Effect.gen(function* () {
@@ -565,8 +578,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       commandId: CommandId.make("first"),
       threadId,
       messageId: MessageId.make("message:first"),
-      text: "first",
-      attachments: [],
+      ...(firstMessage ?? { text: "first", attachments: [] }),
       modelSelection: runSelection,
       dispatchMode: { type: "start_immediately" },
       createdBy: "user",
@@ -576,8 +588,212 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     yield* Fiber.join(running);
     return threadId;
   });
-  return { events, started, steered, interrupted, layer, startFirstTurn };
+  return { events, started, steered, interrupted, layer, startFirstTurn, cwd };
 });
+
+it.effect(
+  "routes a Codex desktop request before projecting file context on starts and steers",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = {
+          type: "file" as const,
+          id: ChatAttachmentId.make("invoice"),
+          name: "Invoice.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 48,
+        };
+        const request = {
+          text: appendWorkspaceAgentGuidance(
+            "@computer Open Calculator [Invoice.pdf](t3-context://v1/file/invoice)",
+          ),
+          attachments: [file],
+          context: {
+            version: 1 as const,
+            records: [
+              {
+                version: 1 as const,
+                contextId: ComposerContextId.make("invoice"),
+                kind: "file" as const,
+                label: file.name,
+                name: file.name,
+                attachmentId: file.id,
+                mimeType: file.mimeType,
+                sizeBytes: file.sizeBytes,
+              },
+            ],
+          },
+        };
+        const { layer, startFirstTurn, started, steered } = yield* nextTurnSelectionHarness(
+          "codex-desktop-context",
+          driver,
+          Effect.void,
+          request,
+        );
+        yield* Effect.gen(function* () {
+          const threadId = yield* startFirstTurn;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("desktop-steer"),
+            threadId,
+            messageId: MessageId.make("message:desktop-steer"),
+            ...request,
+            modelSelection: runSelection,
+            dispatchMode: { type: "steer_active", targetRunId: started[0]!.runId },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const message = started[0]!.message;
+          assert.equal(message.attachments[0]?.name, file.name);
+          assert.lengthOf(steered, 1);
+          for (const text of [message.text, steered[0]!]) {
+            assert.include(text, "<t3_context");
+            assert.include(text, file.name);
+            assert.notInclude(text, "<tabs_workspace_action_guidance>");
+          }
+          const resolve = (preface: string, current: typeof message) =>
+            resolveCodexComputerUse({
+              nativeThreadId: "native-thread",
+              readRoute: () => "codex",
+              message: { ...current, text: preface + current.text },
+              list: () => Effect.succeed({ data: [] }),
+            });
+          // The plugin is absent. A request for it must surface the missing
+          // controller even when the history contains a previous Tabs selector.
+          assert.equal(yield* resolve("", message), "codex-unverified");
+          assert.equal(
+            yield* resolve("Previous window:abc\n\nUser message:\n", message),
+            "codex-unverified",
+          );
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
+);
+
+it.effect.each([
+  "pending",
+  "stopped",
+  "replaced during startup",
+  "observed during startup",
+] as const)("rechecks a desktop handoff before sending the provider turn (%s)", (timing) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("desktop-handoff");
+      const { app, computer } = yield* makeComputerFixture(threadId, instanceId);
+      const taken = yield* computer.control({ op: "take", threadId, selector: app });
+      const returned = yield* computer.control({
+        op: "resume",
+        threadId,
+        selector: app,
+        takeoverId: taken.grant!.takeoverId!,
+        meaning: "Selected the correct report.",
+      });
+      const receipt = MessageId.make(returned.continuationId!);
+      let opened = false;
+      const beforeSessionOpen = Effect.gen(function* () {
+        opened = true;
+        if (timing === "replaced during startup") {
+          yield* computer.control({
+            op: "attachReadOnly",
+            threadId,
+            reviewedWindow: fixtureWindow,
+          });
+        } else if (timing === "observed during startup") {
+          yield* computer.execute(
+            { op: "snapshot", app: { kind: "attachment", selector: app }, maxNodes: 40 },
+            threadId,
+          );
+        }
+      }).pipe(Effect.orDie);
+      const { layer, started, cwd } = yield* nextTurnSelectionHarness(
+        "desktop-handoff",
+        driver,
+        beforeSessionOpen,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("desktop-handoff"),
+          title: "Desktop handoff",
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const dispatch = (id: MessageId) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(id),
+            threadId,
+            messageId: id,
+            text: id === receipt ? "I returned control." : "Review this code.",
+            ...(id === receipt ? { nativeWindowContinuation: true as const } : {}),
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        yield* dispatch(receipt);
+        const next = MessageId.make("next-request");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.runs[0]?.status, "starting");
+        assert.isTrue(
+          before.messages.find((message) => message.id === receipt)?.nativeWindowContinuation,
+        );
+        if (timing === "stopped") {
+          yield* computer.control({ op: "revoke", threadId, selector: app });
+        } else {
+          yield* dispatch(next);
+        }
+        yield* worker.drain();
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const handoff = after.runs.find((run) => run.userMessageId === receipt)!;
+        if (timing === "pending") {
+          assert.equal(handoff.status, "running");
+          assert.deepEqual(
+            started.map((turn) => turn.message.messageId),
+            [receipt],
+          );
+          return;
+        }
+        assert.equal(opened, timing !== "stopped");
+        assert.isFalse(started.some((turn) => turn.message.messageId === receipt));
+        assert.equal(handoff.status, "cancelled");
+        assert.equal(
+          after.attempts.find((attempt) => attempt.id === handoff.activeAttemptId)?.status,
+          "cancelled",
+        );
+        assert.equal(
+          after.nodes.find((node) => node.id === handoff.rootNodeId)?.status,
+          "cancelled",
+        );
+        assert.isFalse(
+          after.providerTurns.some((turn) => turn.runAttemptId === handoff.activeAttemptId),
+        );
+        assert.isFalse(after.turnItems.some((item) => item.type === "error"));
+        if (timing === "stopped") yield* dispatch(next);
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        assert.deepEqual(
+          started.map((turn) => turn.message.messageId),
+          [next],
+        );
+        assert.equal(started[0]?.message.text, "Review this code.");
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(Layer.succeed(ComputerUse, computer)))));
+    }),
+  ),
+);
 
 it.effect.each([
   { key: "set", text: "/goal ship it", goalStatus: null, stops: true },

@@ -2,6 +2,18 @@
 
 This is a short demo you can follow on your own Mac. The trial logs, timings, log links and regression notes are in [computer-use-evidence.md](computer-use-evidence.md). The first-run checklist and the live checks still open are in [computer-use-acceptance.md](computer-use-acceptance.md).
 
+## Try a selection, then a window
+
+This exercise needs only Tabs and a text editor. Use a disposable document.
+
+1. Enable **Settings → Labs → Computer use** and choose **Tabs**. Open two editor windows with the same title. Put different sample text in each.
+2. Highlight one sentence in the first window. In chat choose **Desktop window → Selected text**. Check the title, position and size, then choose **Review selection**. The same picker is available under **Quick Actions → More actions → Add to conversation → Desktop window**.
+3. Confirm that the preview shows only the sentence you highlighted and choose **Add to draft**. Change the original sentence in the editor. Send `Suggest a shorter version of the attached sentence.` The agent should see the original copy in `Selected text.txt`. Neither editor has been shared.
+4. Now choose **Desktop window → Window access**, select the first editor, turn on **Read only** and choose **Attach read-only**. The grant covers the whole window immediately. Send `@computer Read this window and tell me which sentence changed. Leave the document untouched.` Check that both documents stay as you left them.
+5. Choose **Stop agent**. To try **Codex native**, select it under **Preferred controller** in Settings. In a Codex conversation, send `@computer Open Calculator and check what 183 × 24 equals.` Codex handles its own approvals. Check the visible result against **4,392**. If Tabs can’t confirm the plugin, the composer offers the window picker. The old editor stays stopped.
+
+The [computer use guide](../tabs-app/docs/user/computer-use.md) covers background edits, physical input, image checks and returning control after a correction.
+
 ## Prerequisites
 
 - A Mac with Xcode and an iOS Simulator runtime. Boot an iPhone simulator. `xcrun simctl list devices available` lists simulator UDIDs.
@@ -39,7 +51,7 @@ Use this when an agent is about to act on a page and you want to show it a bette
 
 Tabs queues a continuation in the original thread, even if the earlier turn has ended.
 
-Keyboard: **Mod+Alt+Shift+Y** gives **My turn** on the active agent target. **Mod+Alt+Shift+X** stops agent control in this conversation. A global **Ctrl/Cmd+Alt+Shift+X** stops all agent control, even when Tabs is not focused.
+**Mod+Alt+Shift+Y** gives **My turn** on the active agent target. **Mod+Alt+Shift+X** requests Stop in the open conversation. When you select physical input in the window picker, look for **Cmd+Option+Shift+X** on Mac or **Ctrl+Alt+Shift+X** on Windows and Linux. If registered, it can revoke physical input across the local Tabs desktop even with another app in front. If the shortcut is unavailable, use **Stop agent** in Tabs. When the title bar shows physical input activity, its square Stop button ends the displayed window grant. Use Codex’s own controls for Codex native.
 
 Detail: [Correct one click](computer-use-evidence.md#correct-one-click).
 
@@ -77,7 +89,7 @@ Detail: [Upload and Submit workflows](computer-use-evidence.md#upload-and-submit
 
 - **Terminals.** Drag a terminal session into the composer, or focus it and choose **Use this in thread** in Quick Actions. Ask for a command, then click **Review terminal input** in the work log. Check the session, directory, text and Enter, then approve. Approval expires when you type, when the session restarts, or when a different program runs. Expired requests offer **Ask the agent again**.
 - **Toolbar apps.** Drag a project toolbar button into the composer. Clicking the sent attachment returns to that tab.
-- **Native windows.** Turn on **Settings → Labs → Computer use**, choose **Desktop window**, and drag a window from the picker into the composer. Windows native control is labelled **Preview** and is not yet verified on a live desktop. Wayland window capture and physical input remain unavailable.
+- **Native windows.** Turn on **Settings → Labs → Computer use**. To try Tabs, choose **Desktop window**, select a disposable window and choose **Allow and attach**. Start the message with `@computer`. To try Codex native, select it in Settings and name the app in a new Codex task without attaching a window. See [Computer use](../tabs-app/docs/user/computer-use.md) for permissions, handoffs and how to read the result. Windows native control is in preview. Wayland window capture and physical input remain unavailable.
 
 Detail: [Attachments, terminals and native windows](computer-use-evidence.md#attachments-terminals-and-native-windows).
 
@@ -86,7 +98,7 @@ Detail: [Attachments, terminals and native windows](computer-use-evidence.md#att
 | Platform | Exercised | Still needs a live trial |
 | --- | --- | --- |
 | macOS 27.2.1 | An iPhone 16 simulator supplied a PNG. Two same-title AppKit windows took scoped background clicks, and refusals were verified. | Screen Recording granted, physical input, multiple monitors, full Electron conversation |
-| Linux X11 | Debian 13 VM with GTK and AT-SPI on Xvfb. Background clicks reached only the selected window. | Physical mixed-scale displays, full Electron conversation |
+| Linux X11 | Debian 13 VM with GTK, Qt, Xvfb and two virtual Xorg outputs. Tests covered background edits, one-time reviews, long selections, capture, Stop during a drag and a foreground click below 1,420 rows. | Physical mixed-scale displays, full Electron conversation |
 | Linux Wayland | Weston and Sway in a VM. One background click each, and ScreenCast detected on Sway. | Live graphical desktops and more compositors. Physical input and capture are unavailable. |
 | Windows (Preview) | Guard tests and simulations passed. The runtime parsed and its pinned asset staged. | Live UI Automation, mixed DPI, protected windows, physical input, capture, full Electron conversation |
 | Android | A Pixel 7 emulator replayed an iPhone demonstration. Both frozen PNGs reached the Work draft. | Electron rendering of the Android stream, physical devices |

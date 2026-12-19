@@ -141,13 +141,13 @@ const KEY_ALIASES: Readonly<Record<string, string>> = {
 };
 
 const SINGLE_KEY_HINT =
-  "press_key accepts one key only, e.g. Return, Escape, Tab, or +. Use a chord like Cmd+A with a modifier for shortcuts.";
+  "computer_key accepts one key or shortcut, such as Return, Escape, Tab, or Ctrl+A.";
 
 function normalizeKeyName(raw: string, platform: NodeJS.Platform): string {
   const lower = raw.trim().toLowerCase();
   // macOS sends "Delete" as the backspace key; elsewhere it is the forward delete key.
   if (lower === "delete" && platform !== "darwin") return "forwarddelete";
-  return KEY_ALIASES[lower] ?? lower;
+  return Object.hasOwn(KEY_ALIASES, lower) ? KEY_ALIASES[lower]! : lower;
 }
 
 /** Splits `Cmd+Shift+P` into modifiers and a final key; the lone key `+` is allowed. */
@@ -159,8 +159,8 @@ function splitChord(spec: string): { mods: string[]; key: string } | null {
     const mods = trimmed
       .slice(0, -2)
       .split("+")
-      .map((part) => part.trim())
-      .filter((part) => part !== "");
+      .map((part) => part.trim());
+    if (mods.some((part) => !part)) return null;
     return { mods, key: "+" };
   }
   const parts = trimmed.split("+").map((part) => part.trim());
@@ -176,7 +176,8 @@ export function parseKeySpec(spec: string, platform: NodeJS.Platform = "darwin")
   const modifiers: KeyModifier[] = [];
   const aliases = platform === "darwin" ? MAC_MODIFIERS : OTHER_MODIFIERS;
   for (const raw of chord.mods) {
-    const modifier = aliases[raw.toLowerCase().replaceAll(/[\s_-]/g, "")];
+    const name = raw.toLowerCase().replaceAll(/[\s_-]/g, "");
+    const modifier = Object.hasOwn(aliases, name) ? aliases[name] : undefined;
     if (!modifier) {
       return { ok: false, message: `Unknown modifier '${raw}'. Use Cmd, Ctrl, Option or Shift.` };
     }
@@ -187,7 +188,7 @@ export function parseKeySpec(spec: string, platform: NodeJS.Platform = "darwin")
     name = "=";
     if (!modifiers.includes("shift")) modifiers.push("shift");
   }
-  const keyCode = KEY_CODES[name];
+  const keyCode = Object.hasOwn(KEY_CODES, name) ? KEY_CODES[name] : undefined;
   if (keyCode === undefined) {
     return {
       ok: false,

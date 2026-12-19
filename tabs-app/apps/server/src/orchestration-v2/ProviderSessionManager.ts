@@ -49,6 +49,7 @@ import {
   runtimeModeLimitReason,
 } from "../policy/runtimeModeLimit.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { ComputerUse } from "../computerUse/ComputerUseService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
@@ -376,6 +377,29 @@ export const layerWithOptions = (
        * reverse costs an agent one toolset and is visible immediately (#7083).
        */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const computer = yield* Effect.serviceOption(ComputerUse);
+      // Observe only the preference. Reading all settings on every turn would also
+      // materialize provider secrets, even when computer use is switched off.
+      let computerPreference: McpProviderSession.ComputerUseRoute | undefined;
+      if (Option.isSome(serverSettings) && serverSettings.value.observeCommits) {
+        yield* serverSettings.value
+          .observeCommits((settings) => {
+            computerPreference = settings.computerUseEnabled
+              ? settings.computerUsePreferredProvider
+              : undefined;
+          })
+          .pipe(
+            Effect.catch(() => Effect.logWarning("Could not observe the computer use preference.")),
+          );
+      }
+      const computerUseForThread =
+        (threadId: ThreadId): McpProviderSession.ComputerUseRouteReader =>
+        (options) => {
+          if (!computerPreference || Option.isNone(computer)) return undefined;
+          // Attach and Stop can both happen between turns or while the provider is offline.
+          const probe = computerPreference === "codex" ? options : undefined;
+          return computer.value.windowAccess(threadId, probe) ?? computerPreference;
+        };
       const suggestions = yield* SubscriptionRef.make(
         new Map<ThreadId, { completedAtMs: number; suggestion: OrchestrationV2PromptSuggestion }>(),
       );
@@ -581,7 +605,10 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                 });
-                McpProviderSession.setMcpProviderSession(credential.config);
+                McpProviderSession.setMcpProviderSession({
+                  ...credential.config,
+                  computerUse: computerUseForThread(threadId),
+                });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),

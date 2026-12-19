@@ -49,6 +49,21 @@ const isEmojiPart = (codePoint: number | undefined) =>
     (codePoint >= 0x2190 && codePoint <= 0x2bff) ||
     codePoint === 0xfe0f);
 
+/** A selection review must show hidden formatting without modifying what the user shares. */
+export function revealHiddenCharacters(raw: string): string {
+  // Match the original emoji before inserting any markers. A lookahead
+  // lets the next pictograph start another pair in a family sequence.
+  const joined = raw.replace(
+    /\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?\u200D(?=\p{Extended_Pictographic})|\u200D/gu,
+    (part) => (part === "\u200D" ? "⟦U+200D⟧" : part),
+  );
+  return joined.replace(
+    HIDDEN_CHARACTERS,
+    (character) =>
+      "⟦U+" + character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "⟧",
+  );
+}
+
 export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
   let hiddenCharacters = 0;
   const visible = Array.from(

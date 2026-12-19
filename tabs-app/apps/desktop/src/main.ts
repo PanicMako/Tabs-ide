@@ -37,8 +37,12 @@ import {
 import { generateCommitDraft } from "./commitDraftClient";
 import { extensionHostVersion } from "./extensionHostVersion";
 import {
+  AGENT_STOP_ALL_ACCELERATOR,
+  backendStdio,
   formatAboutCommitHash,
+  physicalInputStopShortcut,
   resolveBackendCommitHash,
+  stopBackendPhysicalInput,
   writeBackendBootstrap,
 } from "./backendBootstrap";
 import { waitForBackendListener } from "./backendReadiness";
@@ -129,6 +133,7 @@ import type {
 } from "@tabs/contracts";
 import {
   BrowserImportInput,
+  DESKTOP_PHYSICAL_INPUT_STOPPED,
   DesktopBrowserAnnotationCompleteSchema,
   DesktopBrowserAnnotationOpenSchema,
   DesktopBrowserAnnotationStateSchema,
@@ -364,6 +369,7 @@ const WRITE_CLIPBOARD_TEXT_CHANNEL = "desktop:clipboard:write-text";
 const READ_CLIPBOARD_TEXT_CHANNEL = "desktop:clipboard:read-text";
 const DESKTOP_CAPTURE_SCREEN_CHANNEL = "desktop:capture:screen";
 const DESKTOP_CAPTURE_GET_PERMISSION_CHANNEL = "desktop:capture:get-permission";
+const PHYSICAL_INPUT_STOP_SHORTCUT_CHANNEL = "desktop:physical-input:stop-shortcut";
 const DESKTOP_CAPTURE_REQUEST_PERMISSION_CHANNEL = "desktop:capture:request-permission";
 const BROWSER_HOST_GET_SESSION_STATE_CHANNEL = "desktop:browser-host:get-session-state";
 const BROWSER_HOST_ENSURE_SESSION_CHANNEL = "desktop:browser-host:ensure-session";
@@ -1736,24 +1742,30 @@ function registerDesktopProtocol(): void {
 
 /**
  * Emergency "stop all agent control" chord. It is global so the user can stop an
- * agent that is driving another app while Tabs is in the background. It only
- * notifies the renderer (without focusing a window); the renderer revokes the
- * grants. Always registered because the renderer cannot report activity yet.
+ * agent that is driving another app while Tabs is in the background. Withdraw
+ * physical input directly and let the renderers stop their conversation's
+ * other targets. Neither path needs to activate a window.
  */
-const AGENT_STOP_ALL_ACCELERATOR = "CommandOrControl+Alt+Shift+X";
 function registerAgentStopAllShortcut(): void {
   try {
     const registered = globalShortcut.register(AGENT_STOP_ALL_ACCELERATOR, () => {
-      for (const window of [mainWindow, ...popoutWindows]) {
-        if (window && !window.isDestroyed()) {
-          window.webContents.send(MENU_ACTION_CHANNEL, "agent-stop-all");
-        }
-      }
+      stopBackendPhysicalInput(backendProcess, () =>
+        writeDesktopLogHeader("Could not deliver the physical input stop to the backend"),
+      );
+      broadcastAgentControl("agent-stop-all");
     });
     if (!registered) console.warn("Could not register the stop-all-agent-control shortcut");
     app.once("will-quit", () => globalShortcut.unregister(AGENT_STOP_ALL_ACCELERATOR));
   } catch (error) {
     console.warn("Could not register the stop-all-agent-control shortcut", error);
+  }
+}
+
+function broadcastAgentControl(action: "agent-stop-all" | typeof DESKTOP_PHYSICAL_INPUT_STOPPED) {
+  for (const window of [mainWindow, ...popoutWindows]) {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send(MENU_ACTION_CHANNEL, action);
+    }
   }
 }
 
@@ -2870,7 +2882,7 @@ function startBackend(): void {
       ...backendChildEnv(),
       ELECTRON_RUN_AS_NODE: "1",
     },
-    stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+    stdio: backendStdio,
   });
   const bootstrapStream = child.stdio[3];
   if (bootstrapStream && "write" in bootstrapStream) {
@@ -2935,6 +2947,10 @@ function startBackend(): void {
   child.once("exit", stopResourceTelemetry);
   child.once("error", stopResourceTelemetry);
   backendProcess = child;
+  child.on("message", (message) => {
+    if (backendProcess === child && message === DESKTOP_PHYSICAL_INPUT_STOPPED)
+      broadcastAgentControl(message);
+  });
   let backendSessionClosed = false;
   const closeBackendSession = (details: string) => {
     if (backendSessionClosed) return;
@@ -4601,6 +4617,11 @@ function registerIpcHandlers(): void {
     if (!notificationOverlayManager.ownsWebContents(event.sender)) return;
     notificationOverlayManager.restoreFocus();
   });
+
+  ipcMain.removeHandler(PHYSICAL_INPUT_STOP_SHORTCUT_CHANNEL);
+  handleTabsIpc(PHYSICAL_INPUT_STOP_SHORTCUT_CHANNEL, () =>
+    physicalInputStopShortcut(backendProcess, (key) => globalShortcut.isRegistered(key)),
+  );
 
   ipcMain.removeHandler(DESKTOP_CAPTURE_GET_PERMISSION_CHANNEL);
   handleTabsIpc(DESKTOP_CAPTURE_GET_PERMISSION_CHANNEL, async () =>

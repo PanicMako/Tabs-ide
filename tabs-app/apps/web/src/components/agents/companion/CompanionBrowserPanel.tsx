@@ -68,10 +68,7 @@ import {
 import { BrowserHandoffControls } from "~/components/browser/BrowserHandoffControls";
 import { BrowserAnnotationDraft } from "~/components/BrowserAnnotationDraft";
 import { BrowserComparisonView } from "~/components/browser/BrowserComparisonView";
-import {
-  BrowserSelectionReview,
-  type BrowserSelectionResult,
-} from "~/components/browser/BrowserSelectionReview";
+import { SelectionReview, type SelectionResult } from "~/components/browser/BrowserSelectionReview";
 import {
   isNativeBrowserRecordingActive,
   startNativeBrowserRecording,
@@ -110,7 +107,7 @@ interface BrowserSelectionRequest {
     profileId: string;
     controlEpoch: number | undefined;
   };
-  selection: Promise<BrowserSelectionResult>;
+  selection: Promise<SelectionResult>;
 }
 
 interface ComparisonScreenshotPair {
@@ -684,7 +681,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
       )
         return;
       const profileId = state.profileId ?? "default";
-      const read = async (): Promise<BrowserSelectionResult> => {
+      const read = async (): Promise<SelectionResult> => {
         try {
           const result = await bridge.runBrowserAutomation({
             projectId: selectionLocation.projectId,
@@ -1383,7 +1380,7 @@ export const CompanionBrowserPanel = memo(function CompanionBrowserPanel({
         selectionReview.location.threadId === selectionLocation.threadId &&
         selectionReview.location.environmentId === selectionLocation.environmentId &&
         selectionReview.location.projectId === selectionLocation.projectId && (
-          <BrowserSelectionReview
+          <SelectionReview
             selection={selectionReview.selection}
             origin={new URL(selectionReview.page.url).origin}
             profile={

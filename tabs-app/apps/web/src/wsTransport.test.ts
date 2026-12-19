@@ -472,6 +472,62 @@ describe("stock T3 worker transport", () => {
 });
 
 describe("WsTransport", () => {
+  it("interrupts a dismissed desktop review and never replays an offline approval", async () => {
+    const transport = new WsTransport({ url: "ws://localhost:3020", protocol: "rpc" });
+    try {
+      const api = createWsNativeApi({ transport, singleton: false });
+      const socket = getSocket();
+      const threadId = ThreadId.make("desktop");
+      const reviewedWindow = {
+        id: "selected",
+        title: "Draft",
+        app: "Notes",
+        pid: 12,
+        frame: { x: 3, y: 0, width: 600, height: 480 },
+      };
+      const preview = { op: "reviewSelection", threadId, reviewedWindow } as const;
+      for (const command of [
+        preview,
+        { op: "attach", threadId, windowId: reviewedWindow.id, foreground: true },
+        { op: "attachReadOnly", threadId, reviewedWindow },
+        { op: "reveal", threadId, selector: "window:previous" },
+        { op: "resume", threadId, selector: "window:previous", takeoverId: "handoff" },
+      ] as const) {
+        await expect(api.server.nativeComputer(command)).rejects.toThrow("disconnected");
+      }
+      const stop = api.server.nativeComputer({
+        op: "revoke",
+        threadId,
+        selector: "window:previous",
+      });
+      socket.open();
+      const requests = () =>
+        socket.sent
+          .map((line) => JSON.parse(line))
+          .filter((req) => req.tag === WS_METHODS.serverNativeComputer);
+      expect(requests().map((req) => req.payload.op)).toEqual(["revoke"]);
+      socket.serverMessage(
+        JSON.stringify({
+          _tag: "Exit",
+          requestId: requests()[0].id,
+          exit: { _tag: "Success", value: { grant: null } },
+        }),
+      );
+      await expect(stop).resolves.toEqual({ grant: null });
+      const controller = new AbortController();
+      const pending = api.server.nativeComputer(preview, { signal: controller.signal });
+      expect(requests()[1].payload).toEqual(preview);
+      controller.abort();
+      await expect(pending).rejects.toThrow("Request aborted");
+      expect(JSON.parse(socket.sent.at(-1)!)).toEqual({
+        _tag: "Interrupt",
+        requestId: requests()[1].id,
+      });
+    } finally {
+      transport.dispose();
+    }
+  });
+
   it("sends a source-device tap only on the current connection", async () => {
     vi.useFakeTimers();
     const transport = new WsTransport({ url: "ws://localhost:3020", protocol: "rpc" });

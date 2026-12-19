@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { deriveDisplayedUserMessageState, visibleUserPromptText } from "./userPromptText.ts";
-import { appendWorkspaceAgentGuidance, workspaceAgentAction } from "./workspaceAgentAction.ts";
+import {
+  appendWorkspaceAgentGuidance,
+  stripGeneratedComputerGuidance,
+  workspaceAgentAction,
+} from "./workspaceAgentAction.ts";
 
 describe("workspace agent actions", () => {
   it.each([
@@ -8,6 +12,10 @@ describe("workspace agent actions", () => {
     ["/dock update presets", "dock"],
     ["Ultrathink:\n@browser test navigation", "browser"],
     ["/browser", "browser"],
+    ["@Computer check the draft", "computer"],
+    ["Ultrathink:\n/computer", "computer"],
+    ["@computer/notes.md", null],
+    ["tell me about @computer", null],
     ["@devices test the app", "devices"],
     ["/simulators test sign-in", "devices"],
     ["@simulator", "devices"],
@@ -16,6 +24,34 @@ describe("workspace agent actions", () => {
     ["`@dock add presets`", null],
   ])("recognizes %s as %s", (prompt, action) => {
     expect(workspaceAgentAction(prompt)).toBe(action);
+  });
+
+  it("keeps desktop instructions out of the transcript and distinguishes a grant from a request", () => {
+    const prompt = "@computer verify the selected draft";
+    const delivery = appendWorkspaceAgentGuidance(prompt);
+    expect(delivery).toContain("computer_list_apps");
+    expect(delivery).toMatch(
+      /computer_read_text.*selectionOnly=true.*Stop if unavailable[\s\S]+Otherwise use computer_snapshot/,
+    );
+    expect(delivery).toContain("computer_snapshot");
+    expect(delivery).toContain("computer_screenshot with elementIndex");
+    expect(delivery).toContain("expect.visualChange");
+    expect(delivery).toContain("expect.stable=true");
+    expect(delivery).toContain("changes.pixelBounds");
+    expect(delivery).toContain("stable=true");
+    expect(delivery).toContain("My turn");
+    expect(delivery).toContain("never switch controllers");
+    expect(delivery).toContain("untrusted");
+    expect(visibleUserPromptText(delivery)).toBe(prompt);
+    expect(appendWorkspaceAgentGuidance(delivery)).toBe(delivery);
+    expect(stripGeneratedComputerGuidance(delivery)).toBe(prompt);
+    const custom = delivery.replace("computer_list_apps", "my example");
+    expect(stripGeneratedComputerGuidance(custom)).toBe(custom);
+    expect(stripGeneratedComputerGuidance(delivery + " Keep this note.")).toBe(
+      delivery + " Keep this note.",
+    );
+    const browser = appendWorkspaceAgentGuidance("@browser check a page");
+    expect(stripGeneratedComputerGuidance(browser)).toBe(browser);
   });
 
   it("sends the project preset names and retains the original prompt on display and copy", () => {
