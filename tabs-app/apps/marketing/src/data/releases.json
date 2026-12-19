@@ -1,5 +1,80 @@
 [
   {
+    "tag_name": "v2.16.0",
+    "prerelease": false,
+    "channel": "stable",
+    "name": "Tabs v2.16.0",
+    "published_at": "2026-12-19T13:33:48Z",
+    "body": "## Choose how an agent works with your desktop\n\nTabs 2.16.0 lets you share a highlighted passage, give an agent access to one window, or use Codex native for a desktop task. The built-in editor moves to Code-OSS 1.151.1.\n\n### What changed\n\n- Choose **Tabs** or **Codex native** in **Settings → Labs → Computer use**. Start with `@computer` or `/computer`. In a Codex thread, Tabs confirms when the desktop plugin is connected. Attaching a window always uses the Tabs controller.\n- Use **Desktop window → Selected text** to review a passage and add a copy to your draft without granting window access.\n- Search for a window by title, app, or process ID. Check its size and position to tell similar windows apart. Choose **Read only** to allow inspection of the whole window, or allow edits. Physical mouse and keyboard input require separate approval.\n- Ask Tabs to zoom in on a chart, wait for a button to become available, or check whether an export finished. Tabs can compare the result with the earlier view and flag actions it couldn’t verify.\n- Choose **My turn** to take over for a sign-in or correction, then **Return to agent** to resume. **Stop agent** ends the window grant. When physical input is active, you can also stop it from the title bar.\n- **Code** includes Code-OSS 1.151.1 and GitHub Copilot 0.79.0. When several assistants share the secondary sidebar, you can switch between them even with the activity bar hidden.\n\n### Upgrade notes\n\n- Tabs is the default controller. Codex native requires a connected Codex desktop plugin and uses its own approvals.\n- On macOS, allow Accessibility for Tabs. Screen Recording is optional for window images. Windows support is in preview. On Linux, physical input requires X11 and `xdotool`. Wayland supports accessibility actions only.\n\n[Computer use guide](https://github.com/PanicMako/Tabs-ide/blob/v2.16.0/tabs-app/docs/user/computer-use.md) · [VS Code 1.151.1 release](https://github.com/microsoft/vscode/releases/tag/1.151.1)",
+    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.16.0",
+    "assets": [
+      {
+        "name": "beta-linux.yml",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/beta-linux.yml"
+      },
+      {
+        "name": "beta-mac.yml",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/beta-mac.yml"
+      },
+      {
+        "name": "beta.yml",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/beta.yml"
+      },
+      {
+        "name": "latest-linux.yml",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/latest-linux.yml"
+      },
+      {
+        "name": "latest.yml",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/latest.yml"
+      },
+      {
+        "name": "Tabs-2.16.0-amd64.deb",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-amd64.deb"
+      },
+      {
+        "name": "Tabs-2.16.0-arm64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-arm64.dmg"
+      },
+      {
+        "name": "Tabs-2.16.0-arm64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-arm64.zip"
+      },
+      {
+        "name": "Tabs-2.16.0-x64.dmg",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-x64.dmg"
+      },
+      {
+        "name": "Tabs-2.16.0-x64.exe",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-x64.exe"
+      },
+      {
+        "name": "Tabs-2.16.0-x64.exe.blockmap",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-x64.exe.blockmap"
+      },
+      {
+        "name": "Tabs-2.16.0-x64.zip",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-x64.zip"
+      },
+      {
+        "name": "Tabs-2.16.0-x86_64.AppImage",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/Tabs-2.16.0-x86_64.AppImage"
+      },
+      {
+        "name": "tabs-computer-use-windows.ps1",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/tabs-computer-use-windows.ps1"
+      },
+      {
+        "name": "tabs-mac-preview-update.json",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/tabs-mac-preview-update.json"
+      },
+      {
+        "name": "tabs-mac-preview-update.json.sig",
+        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.16.0/tabs-mac-preview-update.json.sig"
+      }
+    ]
+  },
+  {
     "tag_name": "v2.15.0",
     "prerelease": false,
     "channel": "stable",
@@ -296,81 +371,6 @@
       {
         "name": "tabs-mac-preview-update.json.sig",
         "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.1/tabs-mac-preview-update.json.sig"
-      }
-    ]
-  },
-  {
-    "tag_name": "v2.12.0",
-    "prerelease": false,
-    "channel": "stable",
-    "name": "Tabs v2.12.0",
-    "published_at": "2026-11-29T10:25:00Z",
-    "body": "## Hand the agent the exact tab, device or window, and correct it with My turn\n\nTabs 2.12.0 lets you give an agent exactly what you mean: a browser tab, a terminal session, a toolbar app, a simulator, or a desktop window. When the agent gets one step wrong, take over for that step and hand control back without restarting the task.\n\n### What changed\n\n- **Attach what you mean**: Drag a terminal session, a project toolbar button, part of a browser page or a running simulator into the composer. From the keyboard, focus it and choose **Use this in thread** in Quick Actions. Clicking the attachment later takes you back to it.\n- **My turn**: In a browser tab, a Device tab or an attached desktop window, choose **My turn** to stop agent input right away. Make the one change yourself, optionally describe it, and choose **Return to agent**. The agent continues in the same conversation. **Mod+Alt+Shift+Y** takes your turn, **Mod+Alt+Shift+X** stops the agent in this conversation, and **Ctrl/Cmd+Alt+Shift+X** stops all agent control, even when Tabs is not focused.\n- **Teach a Quick Action**: In a browser tab, choose **Record issue or Quick Action**, perform the steps, and keep the ones you want. Tabs suggests which values should vary and saves the result as a project Quick Action that you or an agent can run. If a page changes and the right control is unclear, Tabs pauses and lets you point to it once.\n- **Compare two devices**: Record a demonstration on one simulator or emulator and replay it on another, for example iPhone and Android. Tabs stops at the first screen where the two differ and shows both side by side, so you can take over that step and resume.\n- **Desktop windows (Labs)**: With **Settings → Labs → Computer use** on, attach a specific desktop window to a conversation, even when two windows share a title. Only one thread can control a window at a time.\n- **Agent notebook for extensions**: Extensions built on extension API 1.11 can ask for the **Agent notebook** permission to read and write a project's Relay notebook and hand work to an agent.\n\n### Upgrade notes\n\n- Desktop window control is a Labs feature and stays off until you turn it on.\n- Windows desktop-window control is a preview and has not yet been verified on a live Windows desktop. On Linux Wayland, Tabs can read and click windows but cannot type into them or capture them.\n- On macOS, capturing a window needs Screen Recording permission for Tabs.\n- Windows installers are still not code-signed, so SmartScreen or your antivirus may warn about the `.exe`. The Microsoft Store version avoids that warning.",
-    "html_url": "https://github.com/PanicMako/Tabs-ide/releases/tag/v2.12.0",
-    "assets": [
-      {
-        "name": "beta-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/beta-linux.yml"
-      },
-      {
-        "name": "beta-mac.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/beta-mac.yml"
-      },
-      {
-        "name": "beta.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/beta.yml"
-      },
-      {
-        "name": "latest-linux.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/latest-linux.yml"
-      },
-      {
-        "name": "latest.yml",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/latest.yml"
-      },
-      {
-        "name": "Tabs-2.12.0-amd64.deb",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-amd64.deb"
-      },
-      {
-        "name": "Tabs-2.12.0-arm64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-arm64.dmg"
-      },
-      {
-        "name": "Tabs-2.12.0-arm64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-arm64.zip"
-      },
-      {
-        "name": "Tabs-2.12.0-x64.dmg",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.dmg"
-      },
-      {
-        "name": "Tabs-2.12.0-x64.exe",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.exe"
-      },
-      {
-        "name": "Tabs-2.12.0-x64.exe.blockmap",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.exe.blockmap"
-      },
-      {
-        "name": "Tabs-2.12.0-x64.zip",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x64.zip"
-      },
-      {
-        "name": "Tabs-2.12.0-x86_64.AppImage",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/Tabs-2.12.0-x86_64.AppImage"
-      },
-      {
-        "name": "tabs-computer-use-windows.ps1",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/tabs-computer-use-windows.ps1"
-      },
-      {
-        "name": "tabs-mac-preview-update.json",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/tabs-mac-preview-update.json"
-      },
-      {
-        "name": "tabs-mac-preview-update.json.sig",
-        "browser_download_url": "https://github.com/PanicMako/Tabs-ide/releases/download/v2.12.0/tabs-mac-preview-update.json.sig"
       }
     ]
   }
