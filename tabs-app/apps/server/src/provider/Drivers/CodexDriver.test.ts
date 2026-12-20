@@ -1,3 +1,4 @@
+import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -316,6 +317,89 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
         Effect.scoped,
       ),
+  );
+
+  // Shadow home regressions adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+  it.effect("points a shadow home's bundled marketplace at the shadow CODEX_HOME", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = NodePath;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-codex-driver-" });
+      const sharedHome = path.join(tempDir, "codex home");
+      const shadowHome = path.join(tempDir, "codex shadow");
+      const launches: Array<
+        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-shadow"),
+        displayName: "Codex test",
+        enabled: false,
+        environment: [{ name: "CODEX_HOME", value: sharedHome, sensitive: false }],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          shadowHomePath: shadowHome,
+          launchArgs: "-c model_auto_compact_token_limit=250000",
+        },
+      }).pipe(
+        Effect.provideService(
+          CodexAdapterV2.CodexAppServerClientFactory,
+          CodexAdapterV2.CodexAppServerClientFactory.of({
+            open: (launch) =>
+              Effect.sync(() => launches.push(launch)).pipe(
+                Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+              ),
+          }),
+        ),
+      );
+
+      yield* instance
+        .orchestrationAdapter!.openSession({
+          threadId: ThreadId.make("shadow-home-thread"),
+          providerSessionId: ProviderSessionId.make("shadow-home-session"),
+          modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+          runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: tempDir,
+          }),
+        })
+        .pipe(Effect.scoped, Effect.exit);
+
+      expect(launches).toHaveLength(1);
+      const settings = launches[0]!.settings;
+      expect(settings.homePath).toBe(shadowHome);
+      expect(yield* fs.readLink(path.join(shadowHome, "sessions"))).toBe(
+        path.join(sharedHome, "sessions"),
+      );
+      expect(launches[0]!.environment.CODEX_SQLITE_HOME).toBe(sharedHome);
+      const bundledSource = path.join(shadowHome, ".tmp", "bundled-marketplaces", "openai-bundled");
+      expect(codexAppServerArgs(settings.launchArgs)).toEqual([
+        "app-server",
+        "-c",
+        `marketplaces.openai-bundled.source=${JSON.stringify(bundledSource)}`,
+        "-c",
+        "model_auto_compact_token_limit=250000",
+      ]);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
+  it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = NodePath;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-codex-driver-" });
+      for (const [index, account] of ["work", "personal", "work "].entries()) {
+        const codexHome = path.join(tempDir, account);
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make(`account-${index}`),
+          displayName: account,
+          enabled: false,
+          environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
+          config: CodexDriver.defaultConfig(),
+        });
+        expect(instance.continuationIdentity.continuationKey).toBe(`codex:home:${codexHome}`);
+      }
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
   it.effect("stays manual-only when the configured executable does not exist", () =>

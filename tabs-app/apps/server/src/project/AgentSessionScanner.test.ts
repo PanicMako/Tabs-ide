@@ -689,7 +689,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             [ProviderInstanceId.make("codex")]: {
               driver: ProviderDriverKind.make("codex"),
               environment: [{ name: "CODEX_HOME", value: codexEnvironmentHome, sensitive: false }],
-              config: {},
+              config: { shadowHomePath: path.join(codexEnvironmentHome, "account") },
             },
           },
         });

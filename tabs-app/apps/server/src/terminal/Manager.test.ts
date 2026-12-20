@@ -15,7 +15,11 @@ import {
   type TerminalAgentInputResult,
   ThreadId,
 } from "@tabs/contracts";
-import { HostProcessPlatform, HostProcessArchitecture } from "@tabs/shared/hostProcess";
+import {
+  HostProcessPlatform,
+  HostProcessArchitecture,
+  HostProcessEnvironment,
+} from "@tabs/shared/hostProcess";
 import * as Data from "effect/Data";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -2742,6 +2746,47 @@ it.layer(
         }),
       ),
     ),
+  );
+
+  it.effect(
+    "sets a shared SQLite path only for shadow terminals and respects inherited values",
+    () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const path = yield* Path.Path;
+        const resolve = (id: string, env: Record<string, string> = {}) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            serverSettings,
+            path,
+            rawProviderInstanceId: id,
+            env,
+          });
+        const shadow = yield* resolve("shadow");
+        expect(shadow.CODEX_HOME).toBe(path.resolve("/credential"));
+        expect(shadow.CODEX_SQLITE_HOME).toBe(path.resolve("/history"));
+        const direct = yield* resolve("codex", { CODEX_HOME: "./relative" });
+        expect(direct.CODEX_HOME).toBe("./relative");
+        expect(direct.CODEX_SQLITE_HOME).toBeUndefined();
+        const custom = yield* resolve("shadow", { CODEX_SQLITE_HOME: "/other" });
+        expect(custom.CODEX_SQLITE_HOME).toBe("/other");
+      }).pipe(
+        Effect.provideService(HostProcessEnvironment, { CODEX_HOME: "/host" }),
+        Effect.provide(
+          ServerSettings.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("shadow")]: {
+                driver: ProviderDriverKind.make("codex"),
+                environment: [{ name: "CODEX_HOME", value: "/history", sensitive: false }],
+                config: { shadowHomePath: "/credential" },
+              },
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                config: {},
+              },
+            },
+          }),
+        ),
+      ),
   );
 
   it.effect("resolves the legacy Codex default instance", () =>

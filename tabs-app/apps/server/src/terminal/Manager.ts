@@ -49,7 +49,11 @@ import {
 } from "@tabs/contracts";
 import { makeKeyedCoalescingWorker } from "@tabs/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@tabs/shared/KeyedLock";
-import { HostProcessArchitecture, HostProcessPlatform } from "@tabs/shared/hostProcess";
+import {
+  HostProcessArchitecture,
+  HostProcessEnvironment,
+  HostProcessPlatform,
+} from "@tabs/shared/hostProcess";
 import { mergePathEntries } from "@tabs/shared/shell";
 
 import { acpRegistryManagedBinaryDirectories } from "../provider/acp/AcpRegistrySupport.ts";
@@ -74,7 +78,10 @@ import * as ServerConfig from "../config.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import { hasActiveMcpThreadSession } from "../mcp/McpSessionRegistry.ts";
 import { mergeProviderInstanceEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
-import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import {
+  resolveCodexHomeLayout,
+  withCodexSqliteHome,
+} from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1523,11 +1530,25 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   if (instance.driver === "codex") {
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
-      const layout = yield* resolveCodexHomeLayout(config.value).pipe(
-        Effect.provideService(Path.Path, input.path),
-      );
-      if (layout.effectiveHomePath)
-        resolved = { ...resolved, CODEX_HOME: layout.effectiveHomePath };
+      // The PTY overlays the instance variables on the host. Preserve an inherited relative
+      // CODEX_HOME unchanged for direct terminals, but resolve the shared DB path for an overlay.
+      const effective = { ...(yield* HostProcessEnvironment), ...resolved };
+      const layout = yield* resolveCodexHomeLayout(
+        config.value,
+        config.value.shadowHomePath.trim() && config.value.setupMode !== "managed"
+          ? effective
+          : undefined,
+      ).pipe(Effect.provideService(Path.Path, input.path));
+      if (layout.effectiveHomePath) {
+        const sqliteHome = withCodexSqliteHome(layout, effective).CODEX_SQLITE_HOME;
+        resolved = {
+          ...resolved,
+          CODEX_HOME: layout.effectiveHomePath,
+          ...(sqliteHome && sqliteHome !== effective.CODEX_SQLITE_HOME
+            ? { CODEX_SQLITE_HOME: sqliteHome }
+            : {}),
+        };
+      }
     }
   } else if (instance.driver === "claudeAgent") {
     const config = decodeClaudeSettings(instance.config ?? {});

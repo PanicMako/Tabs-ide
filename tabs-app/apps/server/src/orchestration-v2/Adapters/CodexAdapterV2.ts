@@ -124,8 +124,10 @@ import {
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
+  codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
   boundProviderEventForLogging,
@@ -1632,31 +1634,38 @@ export const createCodexAdapterV2 = (
     const hostEnvironment = yield* HostProcessEnvironment;
     const idAllocator = yield* IdAllocatorV2;
     const serverConfig = yield* ServerConfig;
-    const homeLayout = yield* resolveCodexHomeLayout(config);
-
-    yield* materializeCodexShadowHome(homeLayout).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderAdapterDriverCreateError({
-            driver: CODEX_DRIVER_KIND,
-            instanceId,
-            detail: "Failed to materialize the Codex shadow home.",
-            cause,
-          }),
-      ),
+    const merged = mergeProviderInstanceEnvironment(environment, hostEnvironment);
+    const homeLayout = yield* resolveCodexHomeLayout(
+      config,
+      hooks.resolveRuntime ? undefined : merged,
     );
+
+    // Managed sessions prepare their credential-scoped layout in resolveRuntime.
+    if (!hooks.resolveRuntime)
+      yield* materializeCodexShadowHome(homeLayout).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapterDriverCreateError({
+              driver: CODEX_DRIVER_KIND,
+              instanceId,
+              detail: "Failed to materialize the Codex shadow home.",
+              cause,
+            }),
+        ),
+      );
 
     const settings = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath),
       homePath: homeLayout.effectiveHomePath ?? "",
+      launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
 
     return makeCodexAdapterV2({
       instanceId,
       settings,
-      environment: mergeProviderInstanceEnvironment(environment, hostEnvironment),
+      environment: withCodexSqliteHome(homeLayout, merged),
       clientFactory,
       fileSystem,
       idAllocator,

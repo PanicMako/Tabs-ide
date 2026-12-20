@@ -574,6 +574,7 @@ describe("UsageService", () => {
                 [ProviderInstanceId.make("codex-work")]: {
                   driver: ProviderDriverKind.make("codex"),
                   environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
+                  config: { shadowHomePath: NodePath.join(home, "work-shadow") },
                 },
                 [ProviderInstanceId.make("codex-alias")]: {
                   driver: ProviderDriverKind.make("codex"),

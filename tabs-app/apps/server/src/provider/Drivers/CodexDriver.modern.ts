@@ -56,6 +56,7 @@ import * as ModelManifest from "../ModelManifest.ts";
 import type { ProviderDriver, ProviderInstance } from "../ProviderDriver.ts";
 import { withInstanceIdentity } from "./instanceIdentity.ts";
 import { codexHostEnvironment } from "../../policy/managedProviders.ts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -71,6 +72,8 @@ import {
 } from "../providerUpdateSettings.ts";
 import {
   codexContinuationIdentity,
+  codexHomeLaunchArgs,
+  withCodexSqliteHome,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
@@ -154,11 +157,12 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
       const httpClient = yield* HttpClient.HttpClient;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const modelManifest = yield* ModelManifest.ModelManifest;
-      const processEnv = mergeProviderInstanceEnvironment(
+      const instanceEnv = mergeProviderInstanceEnvironment(
         environment,
-        codexHostEnvironment(serverSettings.managedPolicy),
+        codexHostEnvironment(serverSettings.managedPolicy, yield* HostProcessEnvironment),
       );
-      const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
+      const homeLayout = yield* resolveCodexHomeLayout(config, instanceEnv);
+      const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
       const continuationIdentity = codexContinuationIdentity(homeLayout);
       const stampIdentity = withInstanceIdentity({
         instanceId,
@@ -183,6 +187,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         enabled,
         binaryPath: expandHomePath(config.binaryPath),
         homePath: homeLayout.effectiveHomePath ?? "",
+        launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
       } satisfies CodexSettings;
       const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
         resolveProviderMaintenanceCapabilitiesEffect(

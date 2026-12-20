@@ -65,6 +65,7 @@ import {
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { ManagedPolicy } from "../../policy/ManagedPolicy.ts";
 import { codexHostEnvironment } from "../../policy/managedProviders.ts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -74,6 +75,8 @@ import {
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import {
   codexContinuationIdentity,
+  codexHomeLaunchArgs,
+  withCodexSqliteHome,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
@@ -156,11 +159,12 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
       const resetCreditCoordinator = yield* CodexResetCreditCoordinator;
       const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
-      const processEnv = mergeProviderInstanceEnvironment(
+      const instanceEnv = mergeProviderInstanceEnvironment(
         environment,
-        codexHostEnvironment((yield* ManagedPolicy).summary),
+        codexHostEnvironment((yield* ManagedPolicy).summary, yield* HostProcessEnvironment),
       );
-      const homeLayout = yield* resolveCodexHomeLayout(config, processEnv);
+      const homeLayout = yield* resolveCodexHomeLayout(config, instanceEnv);
+      const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
       const continuationIdentity = codexContinuationIdentity(homeLayout);
       const stampIdentity = withInstanceIdentity({
         instanceId,
@@ -184,6 +188,7 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
         enabled,
         binaryPath: expandHomePath(config.binaryPath.trim()),
         homePath: homeLayout.effectiveHomePath ?? "",
+        launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
       } satisfies CodexSettings;
       const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
         makeUpdateResolver(homeLayout.sharedHomePath),

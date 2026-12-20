@@ -11,7 +11,11 @@ import { resolveSelfInvocation, selfInvocationArgs } from "@tabs/shared/nodeRunt
 import { COMMAND_TIMEOUT_MS } from "./CodexManagedTokenProtocol.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
-import { materializeCodexShadowHome } from "./Drivers/CodexHomeLayout.ts";
+import {
+  codexHomeLaunchArgs,
+  materializeCodexShadowHome,
+  withCodexSqliteHome,
+} from "./Drivers/CodexHomeLayout.ts";
 
 export interface CodexEffectiveRuntime {
   readonly config: CodexSettings;
@@ -115,9 +119,9 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
           }),
       ),
     );
-    // Ambient CLI overrides cannot redirect a T3-owned token to a different provider.
+    // Ambient CLI overrides cannot redirect a Tabs-managed token to a different provider.
     const environment: NodeJS.ProcessEnv = {
-      ...options.environment,
+      ...withCodexSqliteHome(homeLayout, options.environment),
       CODEX_HOME: homePath,
     };
     delete environment.ACCESS_TOKEN;
@@ -130,7 +134,11 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         setupMode: "managed",
         binaryPath: executable.executablePath,
         homePath,
-        launchArgs: managedCodexLaunchArgs(invocation.command, authArgs),
+        launchArgs: codexHomeLaunchArgs(
+          path,
+          homeLayout,
+          managedCodexLaunchArgs(invocation.command, authArgs),
+        ),
       }),
       environment,
       revision: profileKey,
