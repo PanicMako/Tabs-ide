@@ -2732,6 +2732,98 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("finds only the first three refused continuations of an opted-in run", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("refused-limit");
+      const projection = yield* store.getThreadProjection(threadId);
+      const original = projection.runs[0]!;
+      const now = yield* DateTime.now;
+      let previous = original.id;
+      for (const [index, minutes] of [2, 5, 15, null].entries()) {
+        const id = RunId.make("refused-run-" + index);
+        const nodeId = NodeId.make("refused-node-" + index);
+        const at = DateTime.add(now, { minutes: index + 1 });
+        yield* store.apply({
+          id: EventId.make("refused:thread:" + index),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...projection.thread,
+            limitRecovery: { runId: previous, resetAt: DateTime.formatIso(now), autoResume: true },
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("refused:run:" + index),
+          type: "run.created",
+          threadId,
+          runId: id,
+          nodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: at,
+          payload: {
+            ...original,
+            id,
+            ordinal: original.ordinal + index + 1,
+            rootNodeId: nodeId,
+            startedAt: at,
+            completedAt: at,
+            status: "failed",
+            userMessageId: MessageId.make("refused-message-" + index),
+            usageLimitContinuationOfRunId: previous,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("refused:error:" + index),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: TurnItemId.make("refusal-" + index),
+            threadId,
+            runId: id,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "failed",
+            title: null,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: "Limit reached",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt: null,
+            },
+          },
+        });
+        const matches = (yield* store.getLimitRecoveryCandidates({
+          now: at,
+          autoResume: false,
+          snooze: false,
+        })).filter((row) => row.id === threadId);
+        if (minutes === null) assert.isEmpty(matches);
+        else {
+          assert.lengthOf(matches, 1);
+          assert.equal(matches[0]!.refusedContinuationOfRunId, previous);
+          assert.equal(
+            matches[0]!.usageLimitResetAt,
+            DateTime.formatIso(DateTime.add(at, { minutes })),
+          );
+        }
+        previous = id;
+      }
+    }),
+  );
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

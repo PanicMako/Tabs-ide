@@ -39,7 +39,7 @@ import { ComposerUsageReport } from "./chat/ComposerUsageReport";
 import { usePromptSuggestion } from "./chat/usePromptSuggestion";
 import { Kbd } from "./ui/kbd";
 import { visibleChatTimeline } from "./chat/visibleChatTimeline";
-import { withoutDisabledMcpSignIns } from "../state/turnItemActivities";
+import { withoutActiveLimitError, withoutDisabledMcpSignIns } from "../state/turnItemActivities";
 import { WorkspaceAgents, type WorkspaceAgentContext } from "./chat/WorkspaceAgents";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { MotionEnter } from "./ui/motion-enter";
@@ -565,6 +565,10 @@ import {
   shouldShowProviderStatusBanner,
 } from "./chat/ProviderStatusBanner";
 import { ThreadErrorBanner } from "./chat/ThreadErrorBanner";
+import {
+  availableForContinuation,
+  UsageLimitRecoveryBanner,
+} from "./chat/UsageLimitRecoveryBanner";
 import {
   buildExpiredTerminalContextToastCopy,
   buildLocalDraftThread,
@@ -2307,10 +2311,6 @@ export default function ChatView({
       withoutDisabledMcpSignIns(rawThreadActivities, codexLaunchArgs, activeNoticeProviderThreadId),
     [rawThreadActivities, codexLaunchArgs, activeNoticeProviderThreadId],
   );
-  const workLogEntries = useMemo(
-    () => deriveWorkLogEntries(threadActivities, undefined),
-    [threadActivities],
-  );
   const activeTaskNodes = useMemo(
     () => deriveActiveTaskNodes(threadActivities, activeLatestTurn?.turnId ?? undefined),
     [activeLatestTurn?.turnId, threadActivities],
@@ -3027,6 +3027,14 @@ export default function ChatView({
     [activeEnvironmentId, activeProject?.id, activeThreadId, activeThreadKey],
   );
 
+  const activeLimit =
+    isServerThread && !isT3Worker && !isWorking && threadSurface !== "cli" && threadApi
+      ? activeThread?.usageLimit
+      : null;
+  const workLogEntries = useMemo(
+    () => deriveWorkLogEntries(withoutActiveLimitError(threadActivities, activeLimit), undefined),
+    [threadActivities, activeLimit],
+  );
   const timelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
     messages: timelineMessages,
     plans: activeThread?.proposedPlans,
@@ -8395,6 +8403,7 @@ export default function ChatView({
     );
   }
 
+  const limitedRun = paintOnlyDisplayedTimeline ? null : activeLimit;
   const shouldCenterEmptyThreadComposer =
     !paintOnlyDisplayedTimeline &&
     shouldUseCenteredEmptyComposer({
@@ -9575,8 +9584,62 @@ export default function ChatView({
               status={visibleProviderStatus}
               onDismiss={() => setDismissedProviderStatusBannerKey(providerStatusBannerKey)}
             />
+            {limitedRun && threadApi && (
+              <UsageLimitRecoveryBanner
+                key={projectionKey + limitedRun.runId}
+                limit={limitedRun}
+                providers={providerStatuses}
+                selected={activeProviderStatus}
+                timestampFormat={timestampFormat}
+                busy={
+                  isSendBusy ||
+                  isConnecting ||
+                  threadDetailLoading ||
+                  freshSessionArmed ||
+                  pendingApprovals.length > 0 ||
+                  pendingUserInputs.length > 0
+                }
+                onSwitch={() => setIsComposerModelPickerOpen(true)}
+                onChange={async (limitRecovery) => {
+                  await threadApi.orchestration.dispatchCommand({
+                    type: "thread.metadata.update",
+                    threadId: activeThread.id,
+                    commandId: newCommandId(),
+                    limitRecovery,
+                  });
+                }}
+                onContinue={async () => {
+                  if (!activeProviderStatus || !availableForContinuation(activeProviderStatus))
+                    return;
+                  const scope = composerScopeRef.current;
+                  if (!(await confirmProviderBilling(environmentId, activeProviderStatus, confirm)))
+                    return;
+                  if (
+                    composerScopeRef.current !== scope ||
+                    sendInFlightRef.current ||
+                    readFreshSessionArmed(freshSessionKey)
+                  )
+                    return;
+                  // The server verifies this is still the stopped run. Do not read, send
+                  // or clear the unsent prompt and attachments in the current composer.
+                  await threadApi.orchestration.dispatchCommand({
+                    type: "message.dispatch",
+                    commandId: newCommandId(),
+                    threadId: activeThread.id,
+                    messageId: newMessageId(),
+                    modelSelection: selectedModelSelection,
+                    manualContinuationOfRunId: limitedRun.runId,
+                    text: "Continue where you left off.",
+                    attachments: [],
+                    dispatchMode: { type: "start_immediately" },
+                  });
+                }}
+              />
+            )}
             <ThreadErrorBanner
-              error={activeThread.error}
+              error={
+                limitedRun && activeThread.error === limitedRun.error ? null : activeThread.error
+              }
               onDismiss={() => setThreadError(activeThread.id, null)}
             />
             {threadApi?.providerMcpSignIn && (

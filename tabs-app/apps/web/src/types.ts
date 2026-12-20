@@ -1,3 +1,4 @@
+import type { ThreadUsageLimit } from "@tabs/client-runtime/state/usage-limit-recovery";
 import type { TimelineModelInfo } from "@tabs/client-runtime/state/thread-model-history";
 import type {
   EnvironmentId,
@@ -168,6 +169,7 @@ export interface Thread {
   visibleItemCount?: number | undefined;
   proposedPlans: ProposedPlan[];
   error: string | null;
+  usageLimit?: ThreadUsageLimit | null;
   createdAt: string;
   updatedAt?: string | undefined;
   latestTurn: OrchestrationLatestTurn | null;

@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -94,6 +95,7 @@ it.effect.each(["on time", "after restart"])(
               Effect.andThen(Effect.die("fixture dispatch failure")),
             ),
         }),
+        Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch: (command) =>
             Ref.update(commands, (all) => [...all, command]).pipe(
@@ -147,6 +149,7 @@ it.effect.each(["on time", "after restart"])(
         assert.equal(delivered.length, 1);
         expect(delivered[0]).toMatchObject({
           type: "message.dispatch",
+          createdBy: "agent",
           usageLimitContinuationOfRunId: thread.latestRunId,
           usageLimitRecoveryRequestId: thread.limitRecovery!.requestId,
           text: "Continue where you left off.",

@@ -75,6 +75,10 @@
       "types": "./src/relay/index.ts",
       "default": "./src/relay/index.ts"
     },
+    "./state/usage-limit-recovery": {
+      "types": "./src/state/usageLimitRecovery.ts",
+      "default": "./src/state/usageLimitRecovery.ts"
+    },
     "./state/thread-model-history": {
       "types": "./src/state/threadModelHistory.ts",
       "default": "./src/state/threadModelHistory.ts"

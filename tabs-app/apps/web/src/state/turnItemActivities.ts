@@ -596,12 +596,34 @@ export function activityFromTurnItem(
         tone: "error",
         kind: "runtime.error",
         summary: message,
-        payload: { detail: message },
+        payload:
+          failure?.class === "usage_limit" && typeof item.runId === "string"
+            ? { usageLimitRunId: item.runId }
+            : { detail: message },
       });
     }
     default:
       return null;
   }
+}
+
+/** Only the failure already explained by the current banner is redundant. */
+export function withoutActiveLimitError(
+  activities: readonly OrchestrationThreadActivity[],
+  limit: { runId: string; error: string | null } | null | undefined,
+) {
+  if (!limit) return activities;
+  return activities.filter(
+    ({ kind, summary, payload }) =>
+      !(
+        kind === "runtime.error" &&
+        summary === limit.error &&
+        payload &&
+        typeof payload === "object" &&
+        "usageLimitRunId" in payload &&
+        payload.usageLimitRunId === limit.runId
+      ),
+  );
 }
 
 /** Activities for every tool-related item in a projection, in the server's committed order. */

@@ -4,6 +4,7 @@ import {
   TURN_ITEM_ACTIVITY_ID_PREFIX,
   activitiesFromTurnItems,
   mergeTurnItemActivities,
+  withoutActiveLimitError,
   withoutDisabledMcpSignIns,
 } from "./turnItemActivities";
 
@@ -464,6 +465,26 @@ describe("activitiesFromTurnItems", () => {
         { ...reasoning, text: " " },
       ]),
     ).toEqual([]);
+  });
+
+  it("suppresses only the matching run's active usage error, keeping older and unrelated failures", () => {
+    const failure = { class: "usage_limit", message: "Limit reached" };
+    const errors = activitiesFromTurnItems(
+      ["old", "new", "new"].map((runId, i) => ({
+        id: "err-" + i,
+        type: "error",
+        runId,
+        status: "failed",
+        ordinal: i,
+        updatedAt: "2026-11-14T07:30:00.000Z",
+        failure: i === 2 ? { ...failure, class: "provider_error" } : failure,
+      })),
+    );
+    expect(withoutActiveLimitError(errors, { runId: "new", error: failure.message })).toEqual([
+      errors[0],
+      errors[2],
+    ]);
+    expect(withoutActiveLimitError(errors, null)).toBe(errors);
   });
 
   it("shows provider errors as error entries", () => {

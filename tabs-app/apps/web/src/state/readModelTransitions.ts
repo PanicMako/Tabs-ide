@@ -1,3 +1,4 @@
+import { threadUsageLimit } from "@tabs/client-runtime/state/usage-limit-recovery";
 import { threadModelHistory } from "@tabs/client-runtime/state/thread-model-history";
 import * as DateTime from "effect/DateTime";
 import {
@@ -925,6 +926,7 @@ function mapThreadFromV2Shell(
     visibleItemCount: shell.visibleItemCount,
     proposedPlans: existing?.proposedPlans ?? [],
     error: shell.lastError ?? null,
+    usageLimit: threadUsageLimit(shell),
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
     sidebarWork: {
@@ -1484,6 +1486,7 @@ export function applyThreadProjection(
     visibleItemCount: existing?.visibleItemCount,
     proposedPlans: mapProposedPlans(projection, createdAtIso, updatedAtIso),
     error: existing?.error ?? null,
+    usageLimit: existing?.usageLimit ?? null,
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
     ...(existing?.sidebarWork ? { sidebarWork: existing.sidebarWork } : {}),

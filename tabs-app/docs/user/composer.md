@@ -23,6 +23,25 @@ even when you change the selection for your next message.
 See [What carries over when you switch](portable-handoffs.md) for details on
 history, context limits and starting fresh with `/clear`.
 
+## Continue after a usage limit
+
+When an account runs out of usage, the notice names the account that
+stopped and shows the reset in your local time zone when available.
+
+- Choose **Switch account**, pick another account and model on this
+  machine, then choose **Continue with** that account. Tabs sends a
+  continuation with the earlier context. Your unsent draft stays in place.
+- **Resume at reset** schedules one continuation on the original account.
+  You can cancel it before it runs. **Snooze until reset** hides the
+  thread until the reset. Choose **Wake now** to end just that snooze.
+  A later manual snooze delays the scheduled continuation.
+- If the provider gives no reset time, or it has passed, choose **Retry now**.
+  If the provider refuses an automatic continuation without a new reset,
+  Tabs retries after 2, 5, and 15 minutes, then stops.
+
+A new message supersedes a scheduled continuation. Marking the thread
+done cancels recovery. Resolve pending questions and approvals first.
+
 ## Formatting shortcuts
 
 Select some text and press:

@@ -5474,6 +5474,16 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: false },
         });
+      if (scenario === "cancel") {
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: CommandId.make("recovery:stale-worker"),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        assert.isFalse(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+        );
+      }
       if (scenario === "archive")
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -5576,6 +5586,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             ? 1
             : 0),
       );
+      if (scenario === "settle") assert.isFalse(after.thread.limitRecovery?.autoResume);
+      if (scenario === "archive")
+        assert.notEqual(
+          after.thread.limitRecovery?.requestId,
+          before.thread.limitRecovery?.requestId,
+        );
       if (scenario === "queued-resume") {
         assert.equal(after.runs[1]?.status, "queued");
         assert.isTrue(after.runs[1]?.queueHeld);
