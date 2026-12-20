@@ -1,6 +1,10 @@
 import type { ProviderAdapterV2HistoricalContext } from "./ProviderAdapter.ts";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type ChatAttachment,
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
   ContextHandoffId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderDriverKind,
@@ -13,11 +17,17 @@ import {
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
 } from "@tabs/contracts";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   contextUsageForHandoff,
+  DEFAULT_HANDOFF_TOKEN_CAP,
+  handoffByteCap,
+  handoffCoverage,
+  limitCommandOutput,
+  handoffTokenCapConfig,
   handoffBudget,
   historyCost,
   historyResponseItems,
@@ -25,7 +35,11 @@ import {
   historicalMessage,
 } from "./ContextHandoffBudget.ts";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
-import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
+import {
+  deliverContextHandoffs,
+  isSlashCommandMessage,
+  withInlineContext,
+} from "./ContextHandoffDelivery.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
@@ -93,6 +107,26 @@ const handoff: OrchestrationV2ContextHandoff = {
 };
 
 describe("handoff budget", () => {
+  it.effect("prefers the Tabs cap, accepts a legacy cap and bounds both", () =>
+    Effect.gen(function* () {
+      const read = (config: Record<string, number>) =>
+        handoffTokenCapConfig.pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(config))),
+        );
+      assert.equal(yield* read({}), 16_000);
+      assert.equal(yield* read({ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: 3_000 }), 3_000);
+      assert.equal(
+        yield* read({
+          TABS_CONTEXT_HANDOFF_TOKEN_CAP: 5_000,
+          T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: 3_000,
+        }),
+        5_000,
+      );
+      assert.equal(yield* read({ TABS_CONTEXT_HANDOFF_TOKEN_CAP: 12 }), 1_024);
+      assert.equal(yield* read({ TABS_CONTEXT_HANDOFF_TOKEN_CAP: 80_000 }), 64_000);
+    }),
+  );
+
   it("keeps old preview handoffs readable and delivery history off the wire", () => {
     const projected = projectContextHandoffForWire({
       ...handoff,
@@ -178,6 +212,188 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
   });
 
+  describe("verbose command output at the default budget", () => {
+    const item = (id: string, run: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId: RunId.make(`run:${run}`),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const turn = (
+      id: string,
+      run: number,
+      role: "user" | "assistant",
+      text: string,
+    ): OrchestrationV2HistoricalMessage => ({
+      itemId: TurnItemId.make(id),
+      role,
+      text,
+      threadId,
+      runId: RunId.make(`run:${run}`),
+      providerThreadId: providerThread.id,
+      status: "completed",
+      kind: role === "user" ? "user_message" : "assistant_message",
+    });
+    const user = (run: number, text: string) => turn(`u${run}`, run, "user", text);
+    const assistant = (run: number, text: string) => turn(`a${run}`, run, "assistant", text);
+    const command = (run: number, n: number, output: string) =>
+      historicalMessage(
+        limitCommandOutput({
+          ...item(`c${run}-${n}`, run),
+          type: "command_execution",
+          input: `step ${n}`,
+          output,
+          exitCode: 0,
+        }),
+      )!;
+    const budget = handoffByteCap(DEFAULT_HANDOFF_TOKEN_CAP);
+    const conversationIds = (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+      candidates
+        .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
+        .map((m) => m.itemId);
+    it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
+      const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
+      const candidates = [
+        user(1, "Review the export"),
+        instruction,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        resume,
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, instruction);
+      assert.include(selected.messages, resume);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("reserves the latest user slot for an instruction before a bare /compact", () => {
+      const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const compact = user(203, "/compact");
+      const candidates = [
+        user(1, "Review the export"),
+        instruction,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        compact,
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, instruction);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("preserves the sender and only referenced, scoped thread records", () => {
+      const reference = (id: string) => ({
+        version: 1 as const,
+        kind: "thread" as const,
+        label: "Source",
+        title: "Source",
+        contextId: ComposerContextId.make(id),
+        threadId: ThreadId.make("thread-" + id),
+        environmentId: EnvironmentId.make("laptop"),
+      });
+      const message = historicalMessage({
+        ...item("u205", 205),
+        type: "user_message",
+        createdBy: "agent",
+        creationSource: "server",
+        senderThreadId: ThreadId.make("thread-sender"),
+        messageId: MessageId.make("m205"),
+        inputIntent: "turn_start",
+        attachments: [],
+        text: "See [this](t3-context://v1/thread/one) and [again](t3-context://v1/thread/one).",
+        context: { version: 1, records: [reference("one"), reference("other")] },
+      })!;
+      assert.include(message.text, "thread-sender");
+      assert.include(message.text, "laptop");
+      assert.include(message.text, 't3_thread_read({"threadId":"thread-one"})');
+      assert.equal(message.text.match(/t3_thread_read/g)?.length, 1);
+      assert.notInclude(message.text, "thread-other");
+    });
+
+    it("classifies /compact before history drops its attachments", () => {
+      const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
+        historicalMessage({
+          ...item("u203", 203),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("m203"),
+          inputIntent: "turn_start",
+          text: "/compact",
+          attachments,
+        })!;
+      const image: ChatAttachment = {
+        type: "image",
+        id: "image-1",
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+      };
+      assert.isTrue(compact([]).compactionCommand);
+      assert.isFalse(compact([image]).compactionCommand);
+    });
+
+    it("keeps the last file change when a later command and conversation fill the budget", () => {
+      const paths = Array.from({ length: 24 }, (_, i) => `src/file${i}.ts`);
+      const edit: OrchestrationV2HistoricalMessage = {
+        ...assistant(2, `File change: ${paths.join(", ")}`),
+        kind: "file_change",
+      };
+      const check = command(204, 1, "Tests passed");
+      const candidates = [
+        user(1, "Fix the export"),
+        edit,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(200))),
+        check,
+        assistant(204, "Done"),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-204", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.include(selected.messages, edit);
+      assert.include(selected.messages, check);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("keeps every plan ahead of capped command output, and the latest command outcome", () => {
+      const candidates = [1, 2, 3, 4, 5, 6].flatMap((run) => [
+        user(run, `Write plan ${run}, run the command, then reply DONE_${run}.`),
+        assistant(run, `1. Plan ${run} starts here.\n` + "word ".repeat(1_800)),
+        command(run, 1, "X".repeat(8_500)),
+        turn(`done${run}`, run, "assistant", `DONE_${run}`),
+      ]);
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-6", budget });
+      const ids = selected.messages.map((m) => m.itemId);
+      assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
+      assert.include(ids, TurnItemId.make("c6-1"));
+    });
+  });
+
+  it("points history recovery at the omitted items instead of a read from the thread's start", () => {
+    const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
+    const selected = selectHistory({
+      messages: [
+        messages[0]!,
+        omitted,
+        ...Array.from({ length: 3 }, (_, i) => message(`item:recent-${i}`, "assistant", "recent")),
+      ],
+      coverage: handoffCoverage({ threadId, coveredRunOrdinals: { from: 1, to: 46 }, items: [] }),
+      budget: 3_000,
+    });
+    assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
+    assert.include(selected.context, omitted.itemId);
+  });
+
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {
     const candidates = Array.from({ length: 500 }, (_, i) =>
       message(`item:${i}`, i % 2 ? "assistant" : "user", '\u0000\\"🧪界'.repeat(15)),
@@ -260,7 +476,18 @@ describe("handoff budget", () => {
         64_000,
       );
     }
-    assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 2_000);
+    assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);
+    // The work reserve never takes more than half of a small local window.
+    for (const [modelContextWindow, nativeContextEstimate, expected] of [
+      [8_192, 0, 4_086],
+      [32_768, 0, 16_758],
+      [131_072, 50_000, 48_294],
+    ] as const) {
+      assert.equal(
+        handoffBudget({ ...base, tokenCap: 64_000, modelContextWindow, nativeContextEstimate }),
+        expected,
+      );
+    }
   });
 
   it("keeps measured occupancy across a model change", () => {
@@ -345,7 +572,7 @@ describe("handoff budget", () => {
         nativeContextEstimate: 0,
         modelContextWindow: preserved?.maxTokens,
       }),
-      16_000,
+      64_000,
     );
     assert.equal(
       handoffBudget({
@@ -359,7 +586,7 @@ describe("handoff budget", () => {
     );
   });
   it("reserves context for image batches up to the attachment limit, honoring smaller known windows", () => {
-    let previousBudget = 16_000;
+    let previousBudget = 64_000;
     for (let count = 1; count <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS; count++) {
       const input = {
         tokenCap: 16_000,
@@ -378,7 +605,7 @@ describe("handoff budget", () => {
       assert.isAtLeast(budget, 0);
       assert.isAtMost(budget, previousBudget);
       previousBudget = budget;
-      if (count <= 8) assert.equal(budget, 16_000);
+      if (count <= 3) assert.equal(budget, 64_000);
       if (count === 10) {
         assert.isAbove(budget, 0);
         assert.isBelow(budget, 16_000);
@@ -388,14 +615,16 @@ describe("handoff budget", () => {
         const selected = selectHistory({ messages, coverage: "Recover omitted history", budget });
         assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       }
-      assert.equal(handoffBudget({ ...input, modelContextWindow: 2_000_000 }), 16_000);
-      assert.equal(handoffBudget({ ...input, modelContextWindow: 20_000 }), 0);
+      assert.equal(handoffBudget({ ...input, modelContextWindow: 2_000_000 }), 64_000);
+      const smallWindow =
+        count === 1 ? 10_000 - 8192 - Buffer.byteLength(JSON.stringify(input.userText)) : 0;
+      assert.equal(handoffBudget({ ...input, modelContextWindow: 20_000 }), smallWindow);
       assert.equal(
         handoffBudget({
           ...input,
           providerThread: { ...providerThread, contextUsage: { usedTokens: 0, maxTokens: 20_000 } },
         }),
-        0,
+        smallWindow,
       );
       assert.equal(
         handoffBudget({
@@ -406,7 +635,7 @@ describe("handoff budget", () => {
             contextUsage: { usedTokens: 0, maxTokens: 1_000_000, autoCompactThreshold: 20_000 },
           },
         }),
-        0,
+        smallWindow,
       );
     }
   });
@@ -663,6 +892,30 @@ describe("handoff delivery", () => {
       assert.notInclude(serialized, "Preserve every line");
       assert.equal(serialized.split("Partial work").length - 1, 1);
       assert.include(serialized, "Latest result");
+    }),
+  );
+
+  it.effect("keeps slash commands inert in history while leaving the new input unchanged", () =>
+    Effect.gen(function* () {
+      const history = {
+        ...handoff.history!,
+        messages: [message("quoted", "user", "/compact /run now /usr/bin/env")],
+      };
+      const delivery = yield* deliverContextHandoffs({
+        handoffs: [{ ...handoff, history }],
+        providerThread,
+        budget: 4_000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      assert.include(delivery.context, "/\u2060compact /\u2060run now /usr/bin/env");
+      assert.isTrue(isSlashCommandMessage({ role: "user", text: "  /run now" }));
+      assert.isFalse(isSlashCommandMessage({ role: "user", text: "/usr/bin/env" }));
+      assert.equal(withInlineContext("", "/run now"), "/run now");
+      assert.equal(
+        withInlineContext("earlier", "user text"),
+        "earlier\n\nUser message:\nuser text",
+      );
     }),
   );
 

@@ -206,6 +206,16 @@ export function claudePromptCacheTtlMs(
   return undefined;
 }
 
+// Claude Code reserves 33k tokens below the configured window. Settings at
+// or above the model capacity have no effect. See Claude Code 2.1.305.
+function claudeCompactionLimit(modelSelection: ModelSelection, configured?: string) {
+  const window = Number(configured);
+  const max = claudeContextWindow(modelSelection);
+  return Number.isSafeInteger(window) && window > 33_000 && (max === null || window < max)
+    ? { autoCompactThreshold: window - 33_000 }
+    : {};
+}
+
 export function claudeProviderTurnTokenUsage(
   usage: {
     readonly input_tokens: number;
@@ -218,6 +228,7 @@ export function claudeProviderTurnTokenUsage(
   updatedAt: string,
   /** When the request was made, so the cache lifetime can be dated. */
   requestedAt?: DateTime.Utc,
+  autoCompactWindow?: string,
 ) {
   const inputTokens =
     usage.input_tokens +
@@ -232,6 +243,7 @@ export function claudeProviderTurnTokenUsage(
   return {
     usedTokens: inputTokens + outputTokens,
     maxTokens: claudeContextWindow(modelSelection),
+    ...claudeCompactionLimit(modelSelection, autoCompactWindow),
     inputTokens,
     cachedInputTokens: usage.cache_read_input_tokens ?? 0,
     outputTokens,
@@ -6438,6 +6450,10 @@ export function makeClaudeAdapterV2(
                   tokenUsage: {
                     usedTokens: afterTokenCount,
                     maxTokens: claudeContextWindow(context.input.modelSelection),
+                    ...claudeCompactionLimit(
+                      context.input.modelSelection,
+                      adapterOptions.settings.autoCompactWindow,
+                    ),
                     updatedAt: DateTime.formatIso(now),
                   },
                 },
@@ -6586,6 +6602,7 @@ export function makeClaudeAdapterV2(
                     context.input.modelSelection,
                     DateTime.formatIso(now),
                     now,
+                    adapterOptions.settings.autoCompactWindow,
                   ),
                 },
               });

@@ -26,6 +26,15 @@ describe("claudePromptCacheTtlMs", () => {
 describe("claudeProviderTurnTokenUsage cache expiry", () => {
   const model = { instanceId: "claudeAgent", model: "claude-sonnet-4-5" } as never;
   const at = DateTime.makeUnsafe("2026-01-01T12:00:00.000Z");
+  it("derives a valid configured threshold only below model capacity", () => {
+    const threshold = (window: string) =>
+      claudeProviderTurnTokenUsage(usage, model, "2026-01-01T12:00:05.000Z", undefined, window)
+        .autoCompactThreshold;
+    expect(threshold("150000")).toBe(117000);
+    for (const window of ["", "0", "1000", "wrong", "1000000"])
+      expect(threshold(window)).toBeUndefined();
+  });
+
   const usage = {
     input_tokens: 10,
     cache_creation_input_tokens: 100,

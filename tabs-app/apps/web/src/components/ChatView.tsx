@@ -1854,6 +1854,9 @@ export default function ChatView({
           !previous ||
           next.providerTurns !== previous.providerTurns ||
           next.providerThreads !== previous.providerThreads ||
+          next.contextTransfers !== previous.contextTransfers ||
+          next.runs !== previous.runs ||
+          next.attempts !== previous.attempts ||
           next.thread !== previous.thread
         ) {
           setProjectionContextWindow(deriveProjectionContextWindowSnapshot(next));
@@ -8478,6 +8481,7 @@ export default function ChatView({
     () =>
       activeContextWindow &&
       selectedProvider === "claudeAgent" &&
+      activeContextWindow.autoCompactThreshold == null &&
       Number.isFinite(claudeAutoCompactTokens) &&
       claudeAutoCompactTokens > 0
         ? {

@@ -7,6 +7,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2Run,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -68,6 +69,62 @@ function importedItem(
 }
 
 it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
+  it.effect(
+    "keeps started cancellations and drops never-sent queue entries and rolled-back turns",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+        const now = DateTime.makeUnsafe("2026-12-20T00:00:00Z");
+        const instanceId = ProviderInstanceId.make("codex");
+        const threadId = ThreadId.make("thread:legacy-context");
+        const runs = ["cancelled", "cancelled", "rolled_back"].map(
+          (status, index): OrchestrationV2Run => ({
+            id: RunId.make("run:" + index),
+            threadId,
+            ordinal: index + 1,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "test" },
+            providerThreadId: null,
+            userMessageId: MessageId.make("message:" + index),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: status === "rolled_back" ? "rolled_back" : "cancelled",
+            requestedAt: now,
+            startedAt: index === 1 ? null : now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          }),
+        );
+        const result = yield* service.prepareProviderHandoff({
+          threadId,
+          targetRunId: RunId.make("run:next"),
+          transferId: null,
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make("target"),
+          fromProviderInstanceId: instanceId,
+          toProviderInstanceId: ProviderInstanceId.make("other"),
+          coveredRunOrdinals: { from: 1, to: 3 },
+          strategy: "full_thread_summary",
+          createdAt: now,
+          runs,
+          items: runs.map((run, index) => ({
+            ...importedItem({
+              role: "user",
+              id: String(index),
+              text: "Request " + index,
+              ordinal: index + 1,
+            }),
+            runId: run.id,
+          })),
+        });
+        assert.deepEqual(
+          result.history?.messages.map((message) => message.text),
+          ["Request 0"],
+        );
+      }),
+  );
+
   it.effect("prepares imported history for the first native v2 turn", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;

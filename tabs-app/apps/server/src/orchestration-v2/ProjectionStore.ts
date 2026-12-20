@@ -89,6 +89,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type * as Statement from "effect/unstable/sql/Statement";
 
+import { HANDOFF_COMMAND_OUTPUT_CHARS } from "./ContextHandoffBudget.ts";
 import { matchThreadFindText } from "./threadFindText.ts";
 import { threadToolDocumentAttachmentIds } from "../attachmentStore.ts";
 import {
@@ -448,8 +449,14 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly getTurnStartHistory: (
     threadId: ThreadId,
-    runIds?: ReadonlyArray<RunId>,
+    runIds?: ReadonlyArray<RunId | null>,
+    includeDigest?: boolean,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  readonly sumTurnStartHistory: (
+    threadId: ThreadId,
+    runIds: ReadonlyArray<RunId> | undefined,
+    cost: (item: OrchestrationV2TurnItem) => number,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
@@ -1013,6 +1020,40 @@ type ShellRunItemCountRow = {
   readonly run_id: string;
   readonly item_count: number;
 };
+
+// Adapted from T3's MIT-licensed history reader. Copyright (c) 2026 T3 Tools Inc.
+const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
+const historyTypes = [
+  "user_message",
+  "assistant_message",
+  "command_execution",
+  "error",
+  "run_interrupt_result",
+  "file_change",
+  "proposed_plan",
+] satisfies Array<OrchestrationV2TurnItem["type"]>;
+const digestTypes = [...historyTypes, "checkpoint", "handoff"] satisfies Array<
+  OrchestrationV2TurnItem["type"]
+>;
+
+// Retain a detached slice so selecting a command does not pin its original buffer.
+// One extra unit allows the budgeter to mark truncated tails, including split pairs.
+function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type === "command_execution" && item.output !== undefined) {
+    const keep = HANDOFF_COMMAND_OUTPUT_CHARS + 1;
+    if (item.output.length > keep) {
+      return {
+        ...item,
+        output: Buffer.from(item.output.slice(-keep), "utf16le").toString("utf16le"),
+      };
+    }
+  }
+  if (item.type === "file_change") {
+    const { diffStr: _diff, oldStr: _old, newStr: _new, ...paths } = item;
+    return paths;
+  }
+  return item;
+}
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const THREAD_FIND_SEARCH_BATCH_SIZE = 32;
@@ -4136,18 +4177,77 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
         );
 
-    const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = (threadId, runIds) =>
-      Effect.gen(function* () {
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
+    // Read just keys first. The enclosing transaction holds a stable snapshot as
+    // pages are decoded in order, with at most one oversized payload per page.
+    const visitHistory = Effect.fn("ProjectionStore.visitHistory")(
+      function* (
+        threadId: ThreadId,
+        runIds: ReadonlyArray<RunId | null> | undefined,
+        includeDigest: boolean,
+        visit: (item: OrchestrationV2TurnItem) => void,
+      ) {
+        if (runIds?.length === 0) return;
+        const ids = runIds?.filter((id): id is RunId => id !== null);
+        const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+          SELECT rowid, octet_length(payload_json) AS bytes
+          FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
-            AND type IN ('user_message','assistant_message','command_execution','error',
-              'run_interrupt_result','file_change','proposed_plan')
-            AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
+            AND type IN (SELECT value FROM json_each(${encodeIdList(includeDigest ? digestTypes : historyTypes)}))
+            ${
+              ids === undefined
+                ? sql``
+                : sql`AND (run_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))
+              OR (${runIds?.includes(null) ? 1 : 0} = 1 AND run_id IS NULL))`
+            }
           ORDER BY ordinal ASC, turn_item_id ASC
         `;
-        return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
-      }).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+        for (let start = 0; start < keys.length; ) {
+          const page: number[] = [];
+          let bytes = 0;
+          while (page.length < 1024 && start + page.length < keys.length) {
+            const key = keys[start + page.length]!;
+            if (page.length && bytes + key.bytes > 4 * 1024 * 1024) break;
+            page.push(key.rowid);
+            bytes += key.bytes;
+          }
+          const rows = yield* sql<PayloadRow & { readonly rowid: number }>`
+            SELECT rowid, payload_json FROM orchestration_v2_projection_turn_items
+            WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(page)}))
+          `;
+          const payloads = new Map(rows.map((row) => [row.rowid, row.payload_json]));
+          for (const rowid of page) visit(yield* decodeTurnItemPayload(payloads.get(rowid)));
+          start += page.length;
+        }
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
+    const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = (
+      threadId,
+      runIds,
+      includeDigest = false,
+    ) =>
+      Effect.gen(function* () {
+        const items: OrchestrationV2TurnItem[] = [];
+        yield* visitHistory(threadId, runIds, includeDigest, (item) =>
+          items.push(compactHandoffItem(item)),
+        );
+        return items;
+      });
+
+    const sumTurnStartHistory: ProjectionStoreV2Shape["sumTurnStartHistory"] = (
+      threadId,
+      runIds,
+      cost,
+    ) =>
+      Effect.gen(function* () {
+        let total = 0;
+        yield* visitHistory(threadId, runIds, false, (item) => {
+          total += cost(item);
+        });
+        return total;
+      });
 
     const readSupersededReplyAnnotations = Effect.fnUntraced(function* (
       rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -6455,6 +6555,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadProjection,
       getTurnStartContext,
       getTurnStartHistory,
+      sumTurnStartHistory,
       getRuntimeRecoveryProjection,
       getRunningTurnContext,
       getThreadProviderContext,
@@ -7192,26 +7293,32 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             turnItems: projection.turnItems.filter((item) => item.runId === runId),
           })),
         ),
-      getTurnStartHistory: (threadId, runIds) =>
-        service
-          .getThreadProjection(threadId)
-          .pipe(
-            Effect.map((projection) =>
-              projection.turnItems.filter(
-                (item) =>
-                  [
-                    "user_message",
-                    "assistant_message",
-                    "command_execution",
-                    "error",
-                    "run_interrupt_result",
-                    "file_change",
-                    "proposed_plan",
-                  ].includes(item.type) &&
-                  (runIds === undefined || (item.runId !== null && runIds.includes(item.runId))),
-              ),
-            ),
-          ),
+      getTurnStartHistory: (threadId, runIds, includeDigest) =>
+        service.getThreadProjection(threadId).pipe(
+          Effect.map((projection) => {
+            const types = new Set<string>(includeDigest ? digestTypes : historyTypes);
+            const ids = runIds === undefined ? undefined : new Set(runIds);
+            return projection.turnItems
+              .filter((item) => types.has(item.type) && (ids === undefined || ids.has(item.runId)))
+              .toSorted((a, b) => a.ordinal - b.ordinal || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+              .map(compactHandoffItem);
+          }),
+        ),
+      sumTurnStartHistory: (threadId, runIds, cost) =>
+        service.getThreadProjection(threadId).pipe(
+          Effect.map((projection) => {
+            const types = new Set<string>(historyTypes);
+            const ids = runIds === undefined ? undefined : new Set(runIds);
+            return projection.turnItems.reduce(
+              (sum, item) =>
+                types.has(item.type) &&
+                (ids === undefined || (item.runId !== null && ids.has(item.runId)))
+                  ? sum + cost(item)
+                  : sum,
+              0,
+            );
+          }),
+        ),
       getRuntimeRecoveryProjection: (threadId) => service.getThreadProjection(threadId),
       getThreadSnapshot: (threadId) =>
         service.getThreadProjection(threadId).pipe(

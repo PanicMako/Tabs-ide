@@ -144,16 +144,34 @@ function snapshotFromUsage(input: {
  * context usage. Adapters no longer write `context-window.updated` activities.
  */
 export function deriveProjectionContextWindowSnapshot(
-  projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "thread" | "providerThreads" | "providerTurns"
-  > | null,
+  projection:
+    | (Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads" | "providerTurns"> &
+        Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "contextTransfers">>)
+    | null,
 ): ContextWindowSnapshot | null {
   if (projection === null) return null;
   const activeId = projection.thread.activeProviderThreadId;
   if (activeId === null && projection.thread.contextStartRunId !== undefined) return null;
+  const discarded = new Set(
+    projection.runs
+      ?.filter(
+        (run) =>
+          run.status === "rolled_back" ||
+          run.contextStartRunId !== projection.thread.contextStartRunId,
+      )
+      .map((run) => run.id),
+  );
+  const discardedAttempts = new Set(
+    discarded.size
+      ? projection.attempts
+          ?.filter((attempt) => discarded.has(attempt.runId))
+          .map((attempt) => attempt.id)
+      : [],
+  );
   const turns = projection.providerTurns.filter(
-    (turn) => activeId === null || turn.providerThreadId === activeId,
+    (turn) =>
+      (activeId === null || turn.providerThreadId === activeId) &&
+      (turn.runAttemptId === null || !discardedAttempts.has(turn.runAttemptId)),
   );
   let latest: NonNullable<(typeof turns)[number]["tokenUsage"]> | null = null;
   for (const turn of turns) {
@@ -168,6 +186,21 @@ export function deriveProjectionContextWindowSnapshot(
   const usage = providerThread?.contextUsage;
   if (providerThread && usage && usage.usedTokens > 0) {
     return snapshotFromUsage({ ...usage, updatedAt: toIso(providerThread.updatedAt) });
+  }
+  // Until a native fork reports its own usage, it has the parent's occupancy
+  // at the exact fork point. A portable handoff copies only selected items.
+  const fork = projection.thread.forkedFrom;
+  if (fork?.type === "run" && projection.thread.contextStartRunId === undefined && !usage) {
+    const source = projection.contextTransfers?.find(
+      (transfer) =>
+        transfer.type === "fork" &&
+        transfer.sourceThreadId === fork.threadId &&
+        transfer.targetThreadId === projection.thread.id &&
+        transfer.sourcePoint.runId === fork.runId &&
+        transfer.sourceProviderInstanceId === projection.thread.modelSelection.instanceId &&
+        (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
+    )?.sourceTokenUsage;
+    if (source) return snapshotFromUsage(source);
   }
   return null;
 }

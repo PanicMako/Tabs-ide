@@ -108,6 +108,7 @@ function makeTestAdapter(input: {
   readonly failStartOnce?: Ref.Ref<boolean>;
   readonly failInjectionOnce?: Ref.Ref<boolean>;
   readonly nativeThreadGeneration?: Ref.Ref<number>;
+  readonly hasPendingBackgroundWorkForThread?: ProviderAdapterV2SessionRuntime["hasPendingBackgroundWorkForThread"];
   readonly failResume?: boolean;
   readonly failResumeOnce?: Ref.Ref<boolean>;
   readonly initialContextUsage?: OrchestrationV2ProviderThread["contextUsage"];
@@ -150,6 +151,9 @@ function makeTestAdapter(input: {
           providerSessionId: sessionInput.providerSessionId,
           providerSession,
           events: Stream.fromPubSub(events),
+          ...(input.hasPendingBackgroundWorkForThread === undefined
+            ? {}
+            : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
           ...(input.getModelContextWindow === undefined
             ? {}
             : { getModelContextWindow: input.getModelContextWindow }),
@@ -389,6 +393,9 @@ describe("orchestration v2 provider switching", () => {
     "compact-fallback",
     "compact-legacy",
     "large-current-input",
+    "full-context-native",
+    "full-context-busy",
+    "full-context-input-too-large",
     "screenshot-native",
     "screenshot-fallback",
     "screenshot-pair-native",
@@ -434,8 +441,12 @@ describe("orchestration v2 provider switching", () => {
         const priorImages = scenario.includes("prior-images");
         const replaceNative = scenario.includes("replacement");
         const capacityScenario = modelScenario || scenario.includes("reported-capacity");
+        const fullContext = scenario.startsWith("full-context");
         const returning =
-          scenario === "large-current-input" || scenario.includes("-change-") || priorImages;
+          fullContext ||
+          scenario === "large-current-input" ||
+          scenario.includes("-change-") ||
+          priorImages;
         const targetSelection: ModelSelection = !modelScenario
           ? CLAUDE_MODEL_SELECTION
           : {
@@ -464,6 +475,14 @@ describe("orchestration v2 provider switching", () => {
             capturedTurns,
             ...(scenario.includes("retry") || scenario.includes("unsent") ? { failStartOnce } : {}),
             ...(replaceNative ? { failResumeOnce, nativeThreadGeneration: generation } : {}),
+            ...(fullContext
+              ? {
+                  nativeThreadGeneration: generation,
+                  getModelContextWindow: () => 32_000,
+                  hasPendingBackgroundWorkForThread: () =>
+                    Effect.succeed(scenario === "full-context-busy"),
+                }
+              : {}),
             ...(scenario.includes("reported-capacity")
               ? { initialContextUsage: { usedTokens: 999_999, maxTokens: 1_000_000 } }
               : {}),
@@ -593,13 +612,16 @@ describe("orchestration v2 provider switching", () => {
                 )
               : undefined;
           yield* Effect.addFinalizer(() => Effect.sync(() => spy?.mockRestore()));
-          const current = scenario.startsWith("compact")
-            ? "/compact"
-            : capacityScenario && !turnUsageScenario
-              ? "x".repeat(70_000)
-              : scenario === "large-current-input"
-                ? "x".repeat(9_000)
-                : "Continue work";
+          const current =
+            scenario === "full-context-input-too-large"
+              ? "z".repeat(33_000)
+              : scenario.startsWith("compact")
+                ? "/compact"
+                : capacityScenario && !turnUsageScenario
+                  ? "x".repeat(70_000)
+                  : scenario === "large-current-input"
+                    ? "x".repeat(9_000)
+                    : "Continue work";
           // First establish the returning native thread: the current request must
           // not be charged as existing context on the subsequent handoff.
           if (returning) {
@@ -610,7 +632,7 @@ describe("orchestration v2 provider switching", () => {
               CLAUDE_MODEL_SELECTION,
             );
             yield* wait(2);
-            if (modelScenario && !turnUsageScenario) {
+            if ((modelScenario && !turnUsageScenario) || fullContext) {
               const target = (yield* orchestrator.getThreadProjection(
                 threadId,
               )).providerThreads.find(
@@ -692,6 +714,33 @@ describe("orchestration v2 provider switching", () => {
           if (scenario.includes("retry")) yield* Ref.set(failStartOnce, true);
           yield* dispatch(targetOrdinal, current, targetSelection);
           yield* wait(targetOrdinal);
+          if (fullContext) {
+            const state = yield* orchestrator.getThreadProjection(threadId);
+            const latestRun = state.runs.at(-1)!;
+            if (scenario === "full-context-native") {
+              assert.equal(latestRun.status, "completed");
+              assert.equal(yield* Ref.get(generation), 2);
+              const recovered = state.contextHandoffs.find(
+                (record) =>
+                  record.targetRunId === latestRun.id && record.strategy === "full_thread_summary",
+              );
+              assert.equal(recovered?.delivery?.nativeThreadId.endsWith(":1"), true);
+              assert.equal(recovered?.delivery?.runId, latestRun.id);
+              assert.include(recovered!.summaryText, "Original request with constraints");
+              assert.include(recovered!.summaryText, "New source constraint");
+              assert.equal((yield* Ref.get(capturedTurns)).at(-1)?.text, current);
+            } else {
+              assert.equal(latestRun.status, "failed");
+              assert.equal(yield* Ref.get(generation), 1);
+              const failure = state.turnItems.findLast((item) => item.type === "error");
+              assert.include(
+                failure?.type === "error" ? failure.failure.message : "",
+                scenario === "full-context-busy" ? "background work" : "too little room",
+              );
+              assert.equal((yield* Ref.get(capturedTurns)).at(-1)?.driver, CODEX_DRIVER);
+            }
+            return;
+          }
           if (scenario.includes("retry")) {
             const failed = yield* orchestrator.getThreadProjection(threadId);
             assert.equal(failed.runs.at(-1)?.status, "failed");
@@ -1008,7 +1057,7 @@ describe("orchestration v2 provider switching", () => {
                 (yield* Ref.get(injectedHistory)).slice(historyBeforeRetry),
               );
               if (failure === "large-missed-request") {
-                assert.include(delta, "omitted 1 items");
+                assert.include(delta, "omitted 1 item.");
                 const missedRequest = retried.turnItems.find(
                   (item) => item.type === "user_message" && item.text === "x".repeat(7_000),
                 )!;

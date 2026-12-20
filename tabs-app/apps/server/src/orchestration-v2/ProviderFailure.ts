@@ -14,7 +14,10 @@ import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 
 import type { IdAllocatorV2Shape } from "./IdAllocator.ts";
-import { ContextHandoffBudgetError } from "./ContextHandoffDelivery.ts";
+import {
+  ContextHandoffBudgetError,
+  ContextHandoffBackgroundWorkError,
+} from "./ContextHandoffDelivery.ts";
 
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 export const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
@@ -34,6 +37,8 @@ function causeMessage(cause: unknown): string | undefined {
       }
       if (typeof cause !== "object") break;
       switch ((cause as Record<string, unknown>)._tag) {
+        case "ContextHandoffBackgroundWorkError":
+          return new ContextHandoffBackgroundWorkError().message;
         case "ContextHandoffBudgetError":
           return new ContextHandoffBudgetError().message;
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":

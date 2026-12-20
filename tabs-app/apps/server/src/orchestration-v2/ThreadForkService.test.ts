@@ -7,6 +7,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
@@ -109,7 +110,7 @@ function makeSourceProjection(sourceRun: OrchestrationV2Run): OrchestrationV2Thr
 const planFork = (
   sourceRun: OrchestrationV2Run,
   sourceProjection: OrchestrationV2ThreadProjection = makeSourceProjection(sourceRun),
-  options: { readonly sideChat?: boolean } = {},
+  options: { readonly sideChat?: boolean; readonly native?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const service = yield* ThreadForkService.ThreadForkServiceV2;
@@ -117,7 +118,35 @@ const planFork = (
       ...(options.sideChat === undefined ? {} : { sideChat: options.sideChat }),
       sourceProjection,
       sourceRun,
-      sourceProviderThread: undefined,
+      sourceTokenUsage: {
+        usedTokens: 256,
+        maxTokens: 4_096,
+        autoCompactThreshold: 3_000,
+        updatedAt: DateTime.formatIso(snoozedAt),
+      },
+      sourceProviderThread: options.native
+        ? {
+            id: sourceRun.providerThreadId!,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: sourceThreadId,
+            ownerNodeId: null,
+            nativeThreadRef: {
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: "native-fork",
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: sourceCreatedAt,
+            updatedAt: snoozedAt,
+          }
+        : undefined,
       canonicalSourcePoint: {
         threadId: sourceThreadId,
         runId: sourceRunId,
@@ -143,6 +172,51 @@ it("treats usage-limited and other provider-finished runs as forkable", () => {
   assert.isFalse(ThreadForkService.isForkableSourceRunStatus("preparing"));
   assert.isFalse(ThreadForkService.isForkableSourceRunStatus("rolled_back"));
 });
+
+it.effect("carries source occupancy into a native fork only", () =>
+  Effect.gen(function* () {
+    const run = makeSourceRun("completed");
+    const portable = yield* planFork(run);
+    assert.isUndefined(portable.transfer?.sourceTokenUsage);
+    const native = yield* planFork(run, undefined, { native: true });
+    assert.equal(native.transfer?.sourceTokenUsage?.usedTokens, 256);
+    assert.equal(native.transfer?.sourceTokenUsage?.autoCompactThreshold, 3_000);
+  }),
+);
+
+it.effect("keeps a parent's clear and rewind markers out of the child's runs", () =>
+  Effect.gen(function* () {
+    const run = makeSourceRun("completed");
+    const source = makeSourceProjection(run);
+    const fork = yield* planFork(run, {
+      ...source,
+      thread: {
+        ...source.thread,
+        contextStartRunId: sourceRunId,
+        historyOrigin: "v1_import",
+        rollbackPending: true,
+        limitRecovery: {
+          runId: sourceRunId,
+          resetAt: DateTime.formatIso(snoozedAt),
+          autoResume: true,
+        },
+        unsettledAt: snoozedAt,
+        autoSettleDisabledAt: snoozedAt,
+        pinnedAt: snoozedAt,
+        pinOrderKey: "a0",
+      },
+    });
+    assert.isUndefined(fork.targetThread.contextStartRunId);
+    assert.isUndefined(fork.targetThread.historyOrigin);
+    assert.isUndefined(fork.targetThread.rollbackPending);
+    assert.isUndefined(fork.targetThread.unsettledAt);
+    assert.isUndefined(fork.targetThread.limitRecovery);
+    assert.isUndefined(fork.targetThread.autoSettleDisabledAt);
+    assert.isUndefined(fork.targetThread.pinnedAt);
+    assert.isUndefined(fork.targetThread.pinOrderKey);
+    assert.equal(fork.transfer?.sourcePoint.runId, sourceRunId);
+  }),
+);
 
 it.effect("keeps a fork awake when its source thread is snoozed", () =>
   Effect.gen(function* () {

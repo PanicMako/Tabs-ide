@@ -350,6 +350,43 @@ it.effect.each(["sqlite", "memory"] as const)(
         (yield* store.getTurnStartContext(threadId, runId)).messages.map((m) => m.id),
         marker.id,
       );
+      // Force byte-limited pages and insert out of ordinal order. Estimates must still see
+      // the unabridged output, whereas portable history keeps a detached tail.
+      const large = "x".repeat(1_600_000);
+      for (const ordinal of [5, 3, 4]) {
+        yield* store.apply({
+          id: EventId.make("large-event-" + ordinal),
+          type: "turn-item.updated",
+          threadId,
+          runId: oldRunId,
+          occurredAt: now,
+          payload: {
+            ...item,
+            id: TurnItemId.make("large-" + ordinal),
+            ordinal,
+            output: large + ordinal,
+          },
+        });
+      }
+      const compact = yield* store.getTurnStartHistory(threadId, [null, oldRunId], true);
+      assert.deepEqual(
+        compact.map((row) => row.ordinal),
+        [1, 1, 3, 4, 5],
+      );
+      for (const row of compact.slice(2)) {
+        assert.equal(
+          row.type === "command_execution" ? row.output : null,
+          "x".repeat(2_000) + row.ordinal,
+        );
+      }
+      const size = (row: (typeof compact)[number]) =>
+        row.type === "command_execution" ? (row.output?.length ?? 0) : 0;
+      assert.equal(
+        yield* store.sumTurnStartHistory(threadId, [oldRunId], size),
+        2 * item.output.length + 3 * (large.length + 1),
+      );
+      assert.equal(yield* store.sumTurnStartHistory(threadId, [runId], size), 0);
+      assert.deepEqual(yield* store.getTurnStartHistory(threadId, [null], true), []);
       const other = ThreadId.make("other");
       yield* putThread({ ...thread, id: other });
       assert.deepEqual((yield* store.getTurnStartContext(other, runId)).messages, []);

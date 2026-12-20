@@ -15,6 +15,9 @@ send, Tabs continues the conversation on the chosen account on this machine.
 That account can receive earlier messages as context and may bill separately.
 If it becomes unavailable, choose another account before continuing.
 
+See [What carries over when you switch](portable-handoffs.md) for details on
+history, context limits and starting fresh with `/clear`.
+
 ## Formatting shortcuts
 
 Select some text and press:

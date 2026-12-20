@@ -16,6 +16,8 @@ import * as Schema from "effect/Schema";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
+  handoffByteCap,
+  limitCommandOutput,
   handoffCoverage,
   historicalMessage,
   renderHistory,
@@ -78,6 +80,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+    readonly sourceThreadId?: ThreadId;
     readonly runs?: ReadonlyArray<OrchestrationV2Run>;
     readonly strategy: Extract<
       OrchestrationV2ContextHandoff["strategy"],
@@ -151,7 +154,7 @@ function compactText(text: string, maxLength = 240): string {
   if (compacted.length <= maxLength) {
     return compacted;
   }
-  return `${compacted.slice(0, maxLength - 3)}...`;
+  return compacted.slice(0, maxLength - 3).replace(/[\uD800-\uDBFF]$/u, "") + "...";
 }
 
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
@@ -163,7 +166,14 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
     case "command_execution":
       return `- Command: ${compactText(item.input)}`;
     case "file_change":
-      return `- File change: ${item.fileName}`;
+      return (
+        "- File change: " +
+        compactText(
+          item.changes?.length
+            ? item.changes.map((change) => change.path).join(", ")
+            : item.fileName,
+        )
+      );
     case "checkpoint":
       return `- Checkpoint: ${item.files.length} files`;
     case "handoff":
@@ -316,11 +326,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
-            const message = historicalMessage(item);
+            const message = historicalMessage(limitCommandOutput(item));
             return message === null ? [] : [message];
           }),
           coverage,
-          budget: tokenCap,
+          budget: handoffByteCap(tokenCap),
         });
         return {
           id: handoffId,
@@ -429,11 +439,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(item);
+            const message = historicalMessage(limitCommandOutput(item));
             return message === null ? [] : [message];
           }),
           coverage,
-          budget: tokenCap,
+          budget: handoffByteCap(tokenCap),
         });
         return {
           id: handoffId,
@@ -471,6 +481,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       readonly fromProviderInstanceId: ProviderInstanceId;
       readonly toProviderInstanceId: ProviderInstanceId;
       readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+      readonly sourceThreadId?: ThreadId;
       readonly runs?: ReadonlyArray<OrchestrationV2Run>;
       readonly strategy: Extract<
         OrchestrationV2ContextHandoff["strategy"],
@@ -497,22 +508,32 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
-      const coverage = handoffCoverage(input);
+      const runs = new Map(input.runs?.map((run) => [run.id, run]));
+      const coverage = handoffCoverage({
+        ...input,
+        threadId: input.sourceThreadId ?? input.threadId,
+      });
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          const message = historicalMessage(item);
-          return message === null
-            ? []
-            : [
-                {
-                  ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                },
-              ];
+          const run = item.runId === null ? undefined : runs.get(item.runId);
+          if (
+            run?.status === "rolled_back" ||
+            (run?.status === "cancelled" && run.startedAt === null)
+          )
+            return [];
+          const message = historicalMessage(limitCommandOutput(item));
+          if (message === null) return [];
+          if (!run) return [message];
+          const resume =
+            run.usageLimitContinuationOfRunId !== undefined &&
+            item.type === "user_message" &&
+            item.messageId === run.userMessageId;
+          return [
+            { ...message, runStatus: run.status, ...(resume ? { usageLimitResume: true } : {}) },
+          ];
         }),
         coverage,
-        budget: tokenCap,
+        budget: handoffByteCap(tokenCap),
       });
       return {
         id: handoffId,

@@ -115,6 +115,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import { IdAllocatorV2 } from "./IdAllocator.ts";
+import { providerThreadsRetiredByCompaction } from "./contextBoundary.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   applyToProjection,
@@ -816,15 +817,20 @@ function activeConversationProviderThread(projection: ConversationProjection) {
 const FRESH_CONTEXT_REASON = "Started a fresh session.";
 
 function rootProviderThreadsForProvider(
-  projection: ConversationProjection,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
   providerInstanceId: ModelSelection["instanceId"],
 ): ReadonlyArray<OrchestrationV2ProviderThread> {
+  const retired = providerThreadsRetiredByCompaction(projection);
   return projection.providerThreads
     .filter(
       (providerThread) =>
         providerThread.providerInstanceId === providerInstanceId &&
         providerThread.appThreadId === projection.thread.id &&
         providerThread.ownerNodeId === null &&
+        !retired.has(providerThread.id) &&
         providerThreadInCurrentConversation(projection, providerThread),
     )
     .toSorted(
@@ -834,10 +840,15 @@ function rootProviderThreadsForProvider(
     );
 }
 
-// Failed and interrupted turns still contain conversation the next provider needs.
-// Queued, cancelled, and rolled-back runs must not be replayed as conversation.
+// A cancelled turn may already contain useful work. A discarded queue entry
+// never reached the provider and must stay private.
 function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
-  return run.status === "completed" || run.status === "failed" || run.status === "interrupted";
+  return (
+    run.status === "completed" ||
+    run.status === "failed" ||
+    run.status === "interrupted" ||
+    (run.status === "cancelled" && run.startedAt !== null)
+  );
 }
 
 function lastDeliveredRunForProviderThread(
@@ -1033,7 +1044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "checkpointScopes",
           "contextTransfers",
         ],
-        { turnItemTypes: ["user_message", "error"], messageRoles: ["user"] },
+        { turnItemTypes: ["user_message", "error", "compaction"], messageRoles: ["user"] },
       )
       .pipe(
         Effect.map(
@@ -1051,15 +1062,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
-      .getThreadRecords(
-        threadId,
-        ["turnItems"],
-        runIds === undefined ? undefined : { turnItemRunIds: runIds },
-      )
-      .pipe(
-        Effect.map((records) => records.turnItems),
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      );
+      .getTurnStartHistory(threadId, runIds, true)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   const getProjectionWithPendingEvents = (
     threadId: ThreadId,
@@ -1653,7 +1657,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reservedProviderThread.firstRunOrdinal === null
           ? reservedProviderThread
           : undefined
-        : providerThreadInCurrentConversation(projection, reservedProviderThread)
+        : providerThreadInCurrentConversation(projection, reservedProviderThread) &&
+            !providerThreadsRetiredByCompaction(projection).has(reservedProviderThread.id)
           ? reservedProviderThread
           : activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId
             ? activeProviderThread
@@ -4004,6 +4009,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceProjection,
         sourceRun,
         sourceProviderThread,
+        sourceTokenUsage:
+          sourceRun === null
+            ? undefined
+            : providerTurnForRun(sourceProjection, sourceRun)?.tokenUsage,
         canonicalSourcePoint:
           sourceRun === null
             ? { threadId: sourceProjection.thread.id }
@@ -5639,6 +5648,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           checkpointId: null,
           contextHandoffId: null,
           ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
+          ...(command.usageLimitContinuationOfRunId === undefined
+            ? {}
+            : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
           ...(command.restartContinuationOfRunId === undefined
             ? {}
             : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
@@ -5999,6 +6011,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           checkpointId: null,
           contextHandoffId: legacyImportHandoff?.id ?? null,
           ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
+          ...(command.usageLimitContinuationOfRunId === undefined
+            ? {}
+            : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
           ...(command.restartContinuationOfRunId === undefined
             ? {}
             : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
@@ -6442,6 +6457,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .prepareProviderHandoff({
                 threadId: command.threadId,
                 targetRunId: runId,
+                sourceThreadId: sourceProjection.thread.id,
                 transferId: pendingForkTransfer.id,
                 fromProviderThreadIds:
                   sourceProviderThread === undefined ? [] : [sourceProviderThread.id],
@@ -6652,7 +6668,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : yield* readHandoffItems(
               mergeBackSourceProjection.thread.id,
               mergeBackSourceProjection.runs
-                .filter((run) => run.ordinal <= mergeBackSourceRun.ordinal)
+                .filter(
+                  (run) =>
+                    run.contextStartRunId === mergeBackSourceRun.contextStartRunId &&
+                    isHandoffSourceRun(run) &&
+                    run.ordinal <= mergeBackSourceRun.ordinal,
+                )
                 .map((run) => run.id),
             );
       const mergeBackHandoff =
@@ -6735,6 +6756,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           legacyImportRecoveryHandoff?.id ??
           null,
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
+        ...(command.usageLimitContinuationOfRunId === undefined
+          ? {}
+          : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
@@ -7050,6 +7074,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (candidate) =>
               candidate.contextStartRunId === parentProjection.thread.contextStartRunId &&
               candidate.ordinal > forkOrdinal &&
+              candidate.status !== "rolled_back" &&
+              (candidate.status !== "cancelled" || candidate.startedAt !== null) &&
               candidate.status !== "queued",
           );
           const parentItems =

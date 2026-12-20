@@ -126,6 +126,64 @@ describe("deriveProjectionContextWindowSnapshot", () => {
     expect(snapshot?.usedPercentage).toBe(50);
   });
 
+  it("uses only the matching native fork's occupancy until the new session reports", () => {
+    const thread = {
+      id: "fork",
+      modelSelection: { instanceId: "a" },
+      activeProviderThreadId: null,
+      forkedFrom: { type: "run", threadId: "main", runId: "first" },
+    };
+    const transfer = {
+      type: "fork",
+      sourceThreadId: "main",
+      targetThreadId: "fork",
+      sourcePoint: { runId: "first" },
+      sourceProviderInstanceId: "a",
+      status: "pending",
+      sourceTokenUsage: {
+        usedTokens: 64,
+        maxTokens: 128,
+        autoCompactThreshold: 115,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    };
+    const read = (changes: Record<string, unknown>, overrides: Record<string, unknown> = {}) =>
+      deriveProjectionContextWindowSnapshot(
+        projection({ thread, contextTransfers: [{ ...transfer, ...changes }], ...overrides }),
+      );
+    expect(read({})?.usedPercentage).toBe(50);
+    expect(
+      read({ status: "consumed", resolution: { strategy: "native_fork" } })?.autoCompactThreshold,
+    ).toBe(115);
+    expect(read({ status: "resolved_portable" })).toBeNull();
+    expect(read({ sourceProviderInstanceId: "other" })).toBeNull();
+    expect(read({ sourcePoint: { runId: "other" } })).toBeNull();
+    expect(read({}, { thread: { ...thread, contextStartRunId: "fresh" } })).toBeNull();
+    expect(
+      read(
+        {},
+        { providerTurns: [{ tokenUsage: { ...transfer.sourceTokenUsage, usedTokens: 32 } }] },
+      )?.usedPercentage,
+    ).toBe(25);
+  });
+
+  it("ignores usage from rolled-back runs", () => {
+    const result = deriveProjectionContextWindowSnapshot(
+      projection({
+        runs: [{ id: "r1", status: "rolled_back" }],
+        attempts: [{ id: "a1", runId: "r1" }],
+        providerTurns: [
+          {
+            providerThreadId: "pt1",
+            runAttemptId: "a1",
+            tokenUsage: { usedTokens: 128, maxTokens: 256, updatedAt: "2026-12-01T00:00:00.000Z" },
+          },
+        ],
+      }),
+    );
+    expect(result).toBeNull();
+  });
+
   it("returns null when nothing has been reported", () => {
     expect(deriveProjectionContextWindowSnapshot(projection({}))).toBeNull();
     expect(deriveProjectionContextWindowSnapshot(null)).toBeNull();

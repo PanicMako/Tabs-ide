@@ -6,6 +6,7 @@ import {
   OrchestrationV2ContextTransfer,
   OrchestrationV2CreationSource,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ThreadId,
@@ -60,6 +61,7 @@ export interface ThreadForkServiceV2Shape {
     /** Null only for a side chat whose parent has no stable run yet. */
     readonly sourceRun: OrchestrationV2Run | null;
     readonly sourceProviderThread: OrchestrationV2ProviderThread | undefined;
+    readonly sourceTokenUsage?: OrchestrationV2ProviderTurnTokenUsage | undefined;
     readonly canonicalSourcePoint: OrchestrationV2ContextSourcePoint;
     readonly transferId: ContextTransferId;
     readonly targetThreadId: ThreadId;
@@ -110,7 +112,23 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             cause: forkableSourceRunStatusError(sourceRun),
           });
         }
-        const { delegatedFrom: _delegatedFrom, ...sourceThread } = input.sourceProjection.thread;
+        // The source point scopes the inherited history. Run IDs, rewind state
+        // and delivery timers belong to the parent and cannot govern a new fork.
+        const {
+          delegatedFrom: _delegatedFrom,
+          contextStartRunId: _contextStartRunId,
+          historyOrigin: _historyOrigin,
+          rollbackRequestId: _rollbackRequestId,
+          rollbackPending: _rollbackPending,
+          rollbackFailure: _rollbackFailure,
+          limitRecovery: _limitRecovery,
+          unsettledAt: _unsettledAt,
+          autoSettleDisabledAt: _autoSettleDisabledAt,
+          pinnedAt: _pinnedAt,
+          pinOrderKey: _pinOrderKey,
+          activeOrderKey: _activeOrderKey,
+          ...sourceThread
+        } = input.sourceProjection.thread;
         const targetThread: OrchestrationV2AppThread = {
           ...sourceThread,
           createdBy: input.createdBy,
@@ -149,6 +167,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           sourcePoint: input.canonicalSourcePoint,
           basePoint: null,
           sourceProviderInstanceId: sourceRun.providerInstanceId,
+          ...(input.sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
+          input.sourceTokenUsage
+            ? { sourceTokenUsage: input.sourceTokenUsage }
+            : {}),
           targetProviderInstanceId: null,
           targetRunId: null,
           status: "pending",
