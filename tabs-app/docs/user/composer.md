@@ -15,6 +15,11 @@ send, Tabs continues the conversation on the chosen account on this machine.
 That account can receive earlier messages as context and may bill separately.
 If it becomes unavailable, choose another account before continuing.
 
+A divider above the next prompt shows what changed. Hover over it to see
+both models, their effort settings, and whether Tabs carried conversation
+context to the new account. Each reply keeps its original account label
+even when you change the selection for your next message.
+
 See [What carries over when you switch](portable-handoffs.md) for details on
 history, context limits and starting fresh with `/clear`.
 

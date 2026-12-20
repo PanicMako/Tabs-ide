@@ -1,3 +1,4 @@
+import type { TimelineModelInfo } from "@tabs/client-runtime/state/thread-model-history";
 import type {
   EnvironmentId,
   IssueLink,
@@ -79,7 +80,7 @@ export interface ChatFileAttachment {
 
 export type ChatAttachment = ChatImageAttachment | ChatFileAttachment;
 
-export interface ChatMessage {
+export interface ChatMessage extends TimelineModelInfo {
   id: MessageId;
   role: "user" | "assistant" | "system";
   runId?: RunId;

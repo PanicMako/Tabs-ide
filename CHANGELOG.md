@@ -6,6 +6,7 @@ All notable changes to Tabs IDE will be documented in this file.
 
 - Switch models, subscriptions or providers inside a conversation. Both composer sizes show the account in use. A different account takes over when you send your next message.
 - Switching accounts keeps your full new message, carries the most useful earlier turns and lets the agent look up omitted items. Tabs can start a fresh session when the old one is full and leaves running background work alone.
+- Chat marks account, model and effort changes above the prompt that used them. Earlier replies keep the account that produced them, including in forks.
 
 ## [v2.16.0] - 2026-12-19
 

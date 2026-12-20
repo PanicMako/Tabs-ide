@@ -5222,6 +5222,14 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  async function openReadyModelPicker(host: HTMLElement) {
+    // Discovery replaces the initial "Select model" trigger as the account loads.
+    // Wait for the account before Playwright derives a locator from its name.
+    const trigger = () => host.querySelector<HTMLElement>("[data-model-picker-trigger]");
+    await expect.poll(() => trigger()?.title).toBeTruthy();
+    await userEvent.click(trigger()!);
+  }
+
   it("defers a second account until send and dispatches to that exact instance", async () => {
     await using mounted = await mountChatView({
       viewport: { name: "wide desktop", width: 1440, height: 1000 },
@@ -5245,8 +5253,7 @@ describe("ChatView browser behavior (full app)", () => {
       },
     });
     const editor = await waitForComposerEditor();
-    const picker = mounted.host.querySelector<HTMLElement>("[data-model-picker-trigger]")!;
-    await userEvent.click(picker);
+    await openReadyModelPicker(mounted.host);
     await page.getByRole("button", { name: "Office 2" }).click();
     await page.getByText("gpt-5.4", { exact: true }).click();
     await userEvent.keyboard("{Escape}");
@@ -5275,7 +5282,7 @@ describe("ChatView browser behavior (full app)", () => {
       }),
     });
     await waitForComposerEditor();
-    await userEvent.click(mounted.host.querySelector<HTMLElement>("[data-model-picker-trigger]")!);
+    await openReadyModelPicker(mounted.host);
     await page.getByText("gpt-5.4", { exact: true }).click();
     await expect
       .poll(() => wsRequests.find((request) => request.type === "thread.model-selection.set"))

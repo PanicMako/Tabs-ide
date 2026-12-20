@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@tabs/contracts";
+import { ProviderInstanceId, type OrchestrationV2ProjectedTurnItem } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vitest";
 
@@ -36,6 +36,28 @@ function row(
 }
 
 describe("inheritedConversationMessages", () => {
+  it("preserves both inherited account identity and the change on the actual prompt", () => {
+    const from = { instanceId: ProviderInstanceId.make("work"), model: "gpt" };
+    const to = { instanceId: ProviderInstanceId.make("personal"), model: "gpt" };
+    const items = [
+      row("inherited", {
+        id: "p",
+        type: "user_message",
+        messageId: "p",
+        text: "go",
+        modelSwitch: { from, to },
+        freshContext: true,
+      }),
+      {
+        ...row("inherited", { id: "a", type: "assistant_message", messageId: "a", text: "yes" }),
+        sourceModelSelection: to,
+      },
+    ];
+    expect(inheritedConversationMessages(items, new Set())).toMatchObject([
+      { id: "p", modelSwitch: { from, to }, freshContext: true },
+      { id: "a", modelSelection: to },
+    ]);
+  });
   it("brings a side chat's starting conversation over from its parent, in order", () => {
     const messages = inheritedConversationMessages(
       [

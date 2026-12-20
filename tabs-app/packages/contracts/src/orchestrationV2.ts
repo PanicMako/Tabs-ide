@@ -670,7 +670,19 @@ export function orchestrationV2RunWorkStartedAt(
   return run.workStartedAt ?? run.startedAt ?? run.requestedAt;
 }
 
+/** The actual transition at a visible prompt, independent of subsequent picker changes. */
+export const OrchestrationV2ModelSwitch = Schema.Struct({
+  from: ModelSelection,
+  to: ModelSelection,
+});
+export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
+
 export const OrchestrationV2RunAttempt = Schema.Struct({
+  /** A restart can reuse the run and change its selection. */
+  modelSelection: Schema.optional(ModelSelection),
+  startedModes: Schema.optional(
+    Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+  ),
   id: RunAttemptId,
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),
@@ -1535,6 +1547,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2CreationFields,
     type: Schema.Literal("user_message"),
+    modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
     bodySourceSequence: Schema.optionalKey(NonNegativeInt),
     textOmitted: DedupedBodyMarker,
     messageId: MessageId,
@@ -1784,6 +1797,8 @@ export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
   sourceThreadId: ThreadId,
   sourceItemId: TurnItemId,
+  // Inherited messages can outlive the source thread's run and attempt window.
+  sourceModelSelection: Schema.optionalKey(ModelSelection),
   // Defined only for assistant items belonging to a superseded attempt.
   supersededReply: Schema.optionalKey(Schema.Boolean),
   item: OrchestrationV2TurnItem,
@@ -2399,6 +2414,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2CreationFields,
     type: Schema.Literal("user_message"),
+    modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
     bodySourceSequence: Schema.optionalKey(NonNegativeInt),
     textOmitted: DedupedBodyMarker,
     messageId: MessageId,

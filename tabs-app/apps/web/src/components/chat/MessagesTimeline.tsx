@@ -7,6 +7,7 @@ import { AgentFeedbackCard } from "./AgentFeedbackCard";
 import { UserMessageImages } from "./UserMessageImages";
 import { AssistantMessageBorder } from "./AssistantMessageBorder";
 import { resolveProviderIcon } from "../providerIcons";
+import { ModelSwitchDivider, timelineProviderDetails } from "./ModelSwitchDivider";
 import { TerminalAgentInputButton } from "./TerminalAgentInputButton";
 import { DeviceComparisonDraftLink } from "../device/DeviceComparisonDraftLink";
 import { UserMessageLayout, UserPromptText } from "./UserMessageLayout";
@@ -15,6 +16,7 @@ import {
   ProjectId,
   type EnvironmentId,
   type MessageId,
+  type ServerProvider,
   type ServerProviderSkill,
   type TurnId,
   type AssistantCitation,
@@ -193,7 +195,8 @@ interface MessagesTimelineProps {
   environmentId?: EnvironmentId | undefined;
   htmlPreviewWidth?: HtmlPreviewWidth;
   latestTaskDescription: string | null;
-  /** Provider instanceId for the active thread (e.g. "claudeAgent", "codex", "grok") */
+  providers?: readonly ServerProvider[];
+  /** Legacy fallback for messages without a producing run. */
   providerInstanceId?: string;
   providerDriverKind?: string | undefined;
   citationRequest?: AssistantCitationRequest | null;
@@ -248,6 +251,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   environmentId,
   htmlPreviewWidth = "chat",
   latestTaskDescription,
+  providers = [],
   providerInstanceId,
   providerDriverKind,
   citationRequest,
@@ -824,8 +828,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         <DockPresetProposalCard project={dockPresetProject} presets={row.proposal.presets} />
       )}
 
-      {row.kind === "message" && row.message.freshContext && (
-        <p className="mb-3 text-center text-xs text-muted-foreground">Fresh session started</p>
+      {row.kind === "message" && row.message.role === "user" && (
+        <ModelSwitchDivider message={row.message} providers={providers} />
       )}
       {row.kind === "message" &&
         row.message.role === "user" &&
@@ -999,9 +1003,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           const messageText = row.message.text || (row.message.streaming ? "" : "(empty response)");
           const liveText = row.message.streaming ? streamingAssistantText : undefined;
           const forkSource = row.message.streaming ? undefined : row.message.forkSource;
-          // Resolve provider icon for the header
-          const ProviderIconComp = resolveProviderIcon(providerInstanceId, providerDriverKind);
-          const providerLabel = providerInstanceId ?? "agent";
+          const instanceId = row.message.modelSelection?.instanceId ?? providerInstanceId;
+          const provider = providers.find((entry) => entry.instanceId === instanceId);
+          const details = timelineProviderDetails(provider, row.message.modelSelection, instanceId);
+          const ProviderIconComp = resolveProviderIcon(
+            instanceId,
+            provider?.driver ??
+              (instanceId === providerInstanceId ? providerDriverKind : undefined),
+          );
           return (
             <>
               {row.showCompletionDivider && (
@@ -1018,11 +1027,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 {/* Tiny provider header: icon + label (brightens on hover) */}
                 <div
                   data-assistant-provider="true"
-                  title={providerLabel}
-                  className="mb-1.5 flex items-center gap-1.5 text-muted-foreground/30 transition-colors duration-200 group-hover:text-foreground/75"
+                  data-provider-instance-id={instanceId}
+                  title={details.title}
+                  className="mb-1.5 flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors duration-200 group-hover:text-foreground"
                 >
                   <ProviderIconComp className="size-3" />
-                  <span className="font-mono text-[10px]">{providerLabel}</span>
+                  <span className="truncate font-mono text-[10px]">{details.account}</span>
                 </div>
                 {/* Body text */}
                 <div

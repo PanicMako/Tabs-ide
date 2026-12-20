@@ -115,6 +115,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import { IdAllocatorV2 } from "./IdAllocator.ts";
+import { modelSwitchSince } from "./modelSwitch.ts";
 import { providerThreadsRetiredByCompaction } from "./contextBoundary.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -1928,6 +1929,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : { senderThreadId: queuedMessage.senderThreadId }),
         }),
         inputIntent: "queued_turn",
+        ...modelSwitchSince(projection, queuedRun.modelSelection),
         providerThreadId: queuedProviderThread.id,
         ...(freshContext ? { freshContext: true } : {}),
         startedAt: now,
@@ -4409,6 +4411,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             completedAt: now,
             updatedAt: now,
             type: "user_message",
+            ...(messageInput.providerTurnId === null
+              ? modelSwitchSince(input.projection, input.modelSelection, targetRun.modelSelection)
+              : {}),
             messageId: input.messageId,
             inputIntent:
               input.command.type === "queued-message.promote-to-steer"
@@ -4776,6 +4781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: restartProviderThread.id,
         providerTurnId: null,
         reason: "steering_restart",
+        modelSelection: input.modelSelection,
         status: "pending",
         startedAt: null,
         completedAt: null,
@@ -5664,6 +5670,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerThreadId: queuedProviderThread.id,
           providerTurnId: null,
           reason: "initial",
+          modelSelection,
           status: "pending",
           startedAt: null,
           completedAt: null,
@@ -6031,6 +6038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerThreadId,
           providerTurnId: null,
           reason: "initial",
+          modelSelection,
           status: "pending",
           startedAt: null,
           completedAt: null,
@@ -6102,6 +6110,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "user_message",
           messageId: command.messageId,
           inputIntent: "turn_start",
+          ...modelSwitchSince(projection, modelSelection),
           ...(freshContext ? { freshContext: true } : {}),
           text: dispatchText,
           ...(command.context ? { context: command.context } : {}),
@@ -6773,6 +6782,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: providerThread.id,
         providerTurnId: null,
         reason: "initial",
+        modelSelection,
         status: "pending",
         startedAt: null,
         completedAt: null,
@@ -6840,6 +6850,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "user_message",
         messageId: command.messageId,
         inputIntent: "turn_start",
+        ...modelSwitchSince(
+          projection,
+          modelSelection,
+          projection.thread.lineage.sideChat ? undefined : sourceRun?.modelSelection,
+        ),
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,

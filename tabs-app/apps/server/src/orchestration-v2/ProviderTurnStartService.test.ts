@@ -240,6 +240,8 @@ function makeLocalCommandHarness(input: {
     thread: {
       id: threadId,
       activeProviderThreadId: providerThreadId,
+      runtimeMode: "full-access",
+      interactionMode: "default",
       branch: null,
       worktreePath: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },

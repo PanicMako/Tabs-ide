@@ -1937,6 +1937,15 @@ describe("orchestration v2 provider switching", () => {
           ],
         );
         assert.lengthOf(projection.contextHandoffs, 0);
+        const switches = projection.turnItems.flatMap((item) =>
+          item.type === "user_message" && item.modelSwitch ? [item.modelSwitch] : [],
+        );
+        assert.deepEqual(switches, [{ from: CODEX_MODEL_SELECTION, to: alternateSelection }]);
+        assert.deepEqual(projection.attempts.at(-1)?.modelSelection, alternateSelection);
+        assert.equal(
+          projection.attempts.at(-1)?.startedModes?.runtimeMode,
+          projection.thread.runtimeMode,
+        );
         assert.deepEqual(
           (yield* Ref.get(capturedTurns)).map((turn) => turn.text),
           ["First account turn", "Alternate account turn"],
@@ -3014,6 +3023,14 @@ describe("orchestration v2 provider switching", () => {
         );
         assert.lengthOf(targetProjection.providerThreads, 1);
         assert.equal(targetProjection.providerThreads[0]?.driver, "codex");
+        const switches = targetProjection.turnItems.flatMap((item) =>
+          item.type === "user_message" && item.modelSwitch ? [item.modelSwitch] : [],
+        );
+        assert.deepEqual(switches, [{ from: CLAUDE_MODEL_SELECTION, to: CODEX_MODEL_SELECTION }]);
+        const inherited = targetProjection.visibleTurnItems.find(
+          (row) => row.visibility === "inherited" && row.item.type === "assistant_message",
+        );
+        assert.deepEqual(inherited?.sourceModelSelection, CLAUDE_MODEL_SELECTION);
         assert.isNull(targetProjection.providerThreads[0]?.forkedFrom);
         assert.deepEqual(
           targetProjection.contextTransfers.map((transfer) => [

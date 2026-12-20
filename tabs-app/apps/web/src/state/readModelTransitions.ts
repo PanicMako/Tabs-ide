@@ -1,3 +1,4 @@
+import { threadModelHistory } from "@tabs/client-runtime/state/thread-model-history";
 import * as DateTime from "effect/DateTime";
 import {
   type EnvironmentId,
@@ -793,6 +794,7 @@ export function inheritedConversationMessages(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   ownMessageIds: ReadonlySet<string>,
   canForkResponse?: (item: AssistantTurnItem) => boolean,
+  modelHistory?: ReturnType<typeof threadModelHistory>,
 ): ChatMessage[] {
   const out: ChatMessage[] = [];
   const seen = new Set<string>();
@@ -811,6 +813,13 @@ export function inheritedConversationMessages(
       role: item.type === "user_message" ? "user" : "assistant",
       text: item.text,
       ...messageTurnItemMetadata(row, undefined, canForkResponse),
+      ...(modelHistory?.get(item.messageId) ?? {
+        ...(row.sourceModelSelection ? { modelSelection: row.sourceModelSelection } : {}),
+        ...(item.type === "user_message" && item.modelSwitch
+          ? { modelSwitch: item.modelSwitch }
+          : {}),
+      }),
+      ...(item.type === "user_message" && item.freshContext ? { freshContext: true } : {}),
       createdAt: toIsoDate(item.startedAt ?? item.updatedAt),
       streaming,
       ...(streaming ? {} : { completedAt: toIsoDate(item.completedAt ?? item.updatedAt) }),
@@ -1350,6 +1359,7 @@ export function applyThreadProjection(
         capabilities.identity.nativeThreadIds === "strong")
     );
   };
+  const modelHistory = threadModelHistory(projection);
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
@@ -1364,6 +1374,7 @@ export function applyThreadProjection(
           liveSupersededReplies,
           canForkResponse,
         ),
+        ...modelHistory.get(message.id),
         ...(freshMessageIds.has(message.id) ? { freshContext: true } : {}),
         createdAt: toIsoDate(message.createdAt),
         streaming: message.streaming,
@@ -1382,6 +1393,7 @@ export function applyThreadProjection(
       projection.visibleTurnItems ?? [],
       new Set(ownMessages.map((message) => message.id)),
       canForkResponse,
+      modelHistory,
     ),
     ...ownMessages,
   ];

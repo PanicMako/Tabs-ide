@@ -9788,8 +9788,10 @@ export default function ChatView({
                     latestTaskDescription={
                       paintOnlyDisplayedTimeline ? null : latestTaskDescription
                     }
-                    providerInstanceId={selectedProvider}
-                    providerDriverKind={activeProviderStatus?.driver}
+                    providers={paintOnlyDisplayedTimeline ? EMPTY_PROVIDERS : providerStatuses}
+                    {...(!paintOnlyDisplayedTimeline
+                      ? { providerInstanceId: activeThread.modelSelection.instanceId }
+                      : {})}
                   />
                   {!paintOnlyDisplayedTimeline && activeThread.goal && (
                     <ThreadGoalStatus

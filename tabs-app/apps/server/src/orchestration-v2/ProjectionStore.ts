@@ -1418,13 +1418,34 @@ function annotateSupersededReplies(
 
 function inheritedVisibleTurnItemsFromLocalItems(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts">,
 ): Array<Omit<OrchestrationV2ProjectedTurnItem, "position">> {
+  const selectionFor = historyModelSelections(projection);
   return items.map((item) => ({
+    ...selectionFor(item),
     visibility: "inherited" as const,
     sourceThreadId: item.threadId,
     sourceItemId: item.id,
     item,
   }));
+}
+
+// History pages and nested forks carry messages but omit the source's runs.
+// A restarted attempt may have a different model than the final run record.
+function historyModelSelections(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts">,
+) {
+  const byRun = new Map(projection.runs.map((run) => [run.id, run.modelSelection]));
+  const byRoot = new Map(
+    projection.attempts.map((attempt) => [attempt.rootNodeId, attempt.modelSelection]),
+  );
+  return (item: Pick<OrchestrationV2TurnItem, "type" | "nodeId" | "runId">) => {
+    if (item.runId === null || (item.type !== "assistant_message" && item.type !== "user_message"))
+      return {};
+    const selection =
+      (item.nodeId === null ? undefined : byRoot.get(item.nodeId)) ?? byRun.get(item.runId);
+    return selection === undefined ? {} : { sourceModelSelection: selection };
+  };
 }
 
 function withLocalVisibleTurnItems(
@@ -1496,6 +1517,7 @@ function visibleTurnItemsThroughRun(input: {
       (row) => row.item.threadId !== input.sourceProjection.thread.id || row.item.type === "fork",
     )
     .map((row) => ({
+      ...row,
       visibility: "inherited" as const,
       sourceThreadId: row.sourceThreadId,
       sourceItemId: row.sourceItemId,
@@ -1519,6 +1541,7 @@ function visibleTurnItemsThroughRun(input: {
         sourceRunOrdinal: sourceRun.ordinal,
       });
     }),
+    input.sourceProjection,
   );
 
   return [...inheritedPrefix, ...localPrefix];
@@ -5267,6 +5290,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       readonly sourceItemId: TurnItemId;
       readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
       readonly item: TimelineIndexItem;
+      readonly sourceModelSelection?: OrchestrationV2Run["modelSelection"];
       readonly synthetic?: OrchestrationV2TurnItem;
     };
     const readTimelineIndex = (
@@ -5331,6 +5355,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         if (sourceRun !== undefined) {
           const ordinals = new Map(source.records.runs.map((run) => [run.id, run.ordinal]));
           const sourceItems = source.local.map((row) => row.item);
+          const selectionFor = historyModelSelections(source.records);
           inherited = [
             ...source.visible.filter(
               (row) => row.item.threadId !== fork.threadId || row.item.type === "fork",
@@ -5349,7 +5374,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   sourceRunOrdinal: sourceRun.ordinal,
                 }),
             ),
-          ].map((row) => ({ ...row, visibility: "inherited" }));
+          ].map((row) => ({
+            ...row,
+            ...(row.visibility === "local" ? selectionFor(row.item) : {}),
+            visibility: "inherited",
+          }));
         }
         const marker = makeForkMarkerTurnItem({
           targetProjection: records,
@@ -5425,6 +5454,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   sourceThreadId: row.sourceThreadId,
                   sourceItemId: row.sourceItemId,
                   visibility: row.visibility,
+                  ...(row.sourceModelSelection
+                    ? { sourceModelSelection: row.sourceModelSelection }
+                    : {}),
                   item,
                 };
               }),
@@ -5647,6 +5679,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   sourceThreadId: row.sourceThreadId,
                   sourceItemId: row.sourceItemId,
                   visibility: row.visibility,
+                  ...(row.sourceModelSelection
+                    ? { sourceModelSelection: row.sourceModelSelection }
+                    : {}),
                   item,
                 };
               }),
