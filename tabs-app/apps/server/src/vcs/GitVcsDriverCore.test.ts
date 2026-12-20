@@ -2871,6 +2871,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("worktree operations", () => {
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect(
+      "retries only the base write when a sibling worktree holds the shared config lock",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const lockPath = path.join(cwd, ".git", "config.lock");
+          const worktree = path.join(yield* makeTmpDir("git-worktrees-"), "sibling");
+          const key = "branch.feature/sibling.gh-merge-base";
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let writes = 0;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (!ChildProcess.isStandardCommand(command) || command.args[1] !== key)
+                return yield* delegate.spawn(command);
+              writes += 1;
+              if (writes !== 1) return yield* delegate.spawn(command);
+              yield* fs.writeFileString(lockPath, "").pipe(Effect.orDie);
+              const handle = yield* delegate.spawn(command);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(
+                  Effect.tap(() => fs.remove(lockPath, { force: true }).pipe(Effect.orDie)),
+                ),
+              });
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+          yield* TestClock.withLive(
+            driver.createWorktree({
+              cwd,
+              path: worktree,
+              refName: initialBranch,
+              newRefName: "feature/sibling",
+              baseRefName: initialBranch,
+            }),
+          );
+          assert.equal(writes, 2);
+          assert.equal(yield* git(cwd, ["config", key]), initialBranch);
+          assert.equal(yield* git(worktree, ["branch", "--show-current"]), "feature/sibling");
+        }),
+    );
+
     it.effect("uses parallel checkout without skipping filters or hooks", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

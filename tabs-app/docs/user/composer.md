@@ -42,6 +42,26 @@ stopped and shows the reset in your local time zone when available.
 A new message supersedes a scheduled continuation. Marking the thread
 done cancels recovery. Resolve pending questions and approvals first.
 
+## Compare models in separate worktrees
+
+Start a new draft in a Git project. In the model picker, hold **Shift**
+and click another model. You can also focus a model and press **Shift+Enter**.
+Tabs keeps your first selection, so you can compare the same model on two
+different accounts. Remove a chip to drop a target, or choose a model
+normally to return to a single send.
+
+Check the branch under **Separate worktrees** before sending. Each account
+receives a copy of the message and attachments and can bill independently.
+The new threads run on the current Tabs machine. Their titles start with
+the account and model so you can tell them apart in the sidebar. You can
+keep writing in the original composer.
+
+If a launch is unconfirmed, only those targets remain selected. Send the
+unchanged draft again to retry. If you wrote something else in the meantime,
+**Restore prompt** puts the earlier prompt back once that composer is empty.
+The retry selection lasts for this app session. If a worktree fails during
+setup after the thread appears, open that thread to review the failure.
+
 ## Formatting shortcuts
 
 Select some text and press:

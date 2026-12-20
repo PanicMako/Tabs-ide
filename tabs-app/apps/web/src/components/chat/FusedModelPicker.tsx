@@ -1,4 +1,5 @@
 import "./composer-menu.css";
+import type { MultipleModelPickerProps } from "./multipleModelDraft";
 import { accountTitle, extraAccounts, providerAccounts } from "./providerAccounts";
 import {
   type ModelSlug,
@@ -125,7 +126,7 @@ const EMPTY_CAPABILITIES = {
 const MODEL_COLUMN_WIDTH_PX = 210;
 const TRACK_PADDING_PX = 20;
 
-interface FusedModelPickerProps {
+interface FusedModelPickerProps extends MultipleModelPickerProps {
   environmentId?: string | undefined;
   provider: ProviderPickerKind;
   model: ModelSlug;
@@ -1188,6 +1189,11 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
               data-fused-model-list="true"
               className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-6 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-foreground/15 hover:[&::-webkit-scrollbar-thumb]:bg-foreground/30 [&::-webkit-scrollbar-thumb]:rounded-full"
             >
+              {props.onToggleModel && (
+                <p className="mx-4 mb-1 text-[11px] leading-5 text-muted-foreground">
+                  Shift-click or Shift+Enter to run in separate worktrees
+                </p>
+              )}
               {updateRequiredNotice ? (
                 <p className="mx-3 mb-2 border-b border-border/50 px-1 pb-2 text-[11px] leading-snug text-muted-foreground">
                   {updateRequiredNotice}
@@ -1236,6 +1242,39 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                             key={`${modelProvider}-${model.slug}`}
                             model={model}
                             isActive={isCurrentActive}
+                            checked={props.multipleModels?.some(
+                              (selection) =>
+                                selection.instanceId === modelProvider &&
+                                (selection.model === model.slug ||
+                                  model.thinkingVariants?.some(
+                                    (variant) => variant.model.slug === selection.model,
+                                  )),
+                            )}
+                            onToggle={
+                              props.onToggleModel
+                                ? () => {
+                                    const variant = resolveNativeThinkingSelection(
+                                      model,
+                                      undefined,
+                                    );
+                                    const selectedVariant = props.multipleModels?.find(
+                                      (selection) =>
+                                        selection.instanceId === modelProvider &&
+                                        model.thinkingVariants?.some(
+                                          (entry) => entry.model.slug === selection.model,
+                                        ),
+                                    );
+                                    props.onToggleModel?.(
+                                      modelProvider as ProviderPickerKind,
+                                      (selectedVariant?.model ??
+                                        (isCurrentActive
+                                          ? props.model
+                                          : variant.slug)) as ModelSlug,
+                                      variant.options,
+                                    );
+                                  }
+                                : undefined
+                            }
                             ultra={isCurrentActive && isUltra}
                             activeTab={activeTab}
                             isFavorite={isFav}
@@ -1428,6 +1467,8 @@ const ModelReasoningStatus = memo(function ModelReasoningStatus({
 const ModelRow = memo(function ModelRow(props: {
   model: ThinkingModel;
   isActive: boolean;
+  checked: boolean | undefined;
+  onToggle: (() => void) | undefined;
   ultra: boolean;
   activeTab?: ProviderPickerKind | "pinned" | null;
   isFavorite?: boolean;
@@ -1634,6 +1675,7 @@ const ModelRow = memo(function ModelRow(props: {
     document.addEventListener("mouseup", onMouseUp);
   };
 
+  const NameTag = props.onToggle ? "button" : "span";
   const resolvedIndex = localStopIndex !== null ? localStopIndex : currentStopIndex;
 
   const percentage =
@@ -1664,11 +1706,13 @@ const ModelRow = memo(function ModelRow(props: {
 
   return (
     <div
-      onClick={() => {
-        if (props.isActive) {
+      onClick={(event) => {
+        if (event.shiftKey && props.onToggle) {
+          props.onToggle();
           return;
         }
-        props.onSelect(undefined);
+        if (!props.isActive || props.checked !== undefined)
+          props.onSelect(props.isActive ? (props.selections ?? undefined) : undefined);
       }}
       className={cn(
         "cm-item group relative h-11 gap-0 p-0 select-none",
@@ -1746,16 +1790,27 @@ const ModelRow = memo(function ModelRow(props: {
             />
           </button>
         )}
-        <span
+        <NameTag
+          {...(props.onToggle
+            ? { type: "button" as const, "aria-pressed": props.checked ?? props.isActive }
+            : {})}
           title={props.model.name}
-          className="text-[13px] font-semibold transition-colors truncate"
+          aria-keyshortcuts={props.onToggle ? "Shift+Enter" : undefined}
+          onKeyDown={(event) => {
+            if (event.shiftKey && event.key === "Enter" && props.onToggle) {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onToggle();
+            }
+          }}
+          className="cursor-pointer truncate rounded-sm text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring"
           style={{
             color: props.isActive && props.showModelColor ? props.themeColor.hex : undefined,
           }}
         >
           {getCleanModelName(props.model.name, props.activeTab ?? null)}
-        </span>
-        {props.isActive ? (
+        </NameTag>
+        {(props.checked ?? props.isActive) ? (
           <CheckIcon aria-hidden="true" className="cm-item-check text-muted-foreground" />
         ) : null}
         {isModelSourceBadgeEnabled() &&

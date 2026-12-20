@@ -27,6 +27,7 @@ interface BranchToolbarProps {
   environmentId?: EnvironmentId | undefined;
   onEnvModeChange: (mode: EnvMode) => void;
   envLocked: boolean;
+  separateWorktrees?: boolean;
   showGitControls?: boolean;
   showWorkspaceMode?: boolean;
   worktreeRepositories?: ReactNode;
@@ -43,6 +44,7 @@ export default function BranchToolbar({
   environmentId,
   onEnvModeChange,
   envLocked,
+  separateWorktrees = false,
   showGitControls = true,
   showWorkspaceMode = showGitControls,
   worktreeRepositories,
@@ -84,7 +86,7 @@ export default function BranchToolbar({
       <BranchToolbarEnvironmentSelector
         project={activeProject}
         projects={projects}
-        locked={envLocked || hasServerThread}
+        locked={envLocked || separateWorktrees || hasServerThread}
         onChange={onMachineChange}
       />
     ) : null;
@@ -104,11 +106,16 @@ export default function BranchToolbar({
           <BranchToolbarEnvironmentSelector
             project={activeProject}
             projects={projects}
-            locked={envLocked || hasServerThread}
+            locked={envLocked || separateWorktrees || hasServerThread}
             onChange={onMachineChange}
           />
         ) : null}
-        {showWorkspaceMode && look === "studio" ? (
+        {separateWorktrees ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <GitForkIcon aria-hidden="true" className="size-3.5" />
+            Separate worktrees
+          </span>
+        ) : showWorkspaceMode && look === "studio" ? (
           <WorkspaceModeSwitch
             mode={effectiveEnvMode}
             locked={envLocked || Boolean(activeWorktreePath)}
@@ -208,7 +215,7 @@ export default function BranchToolbar({
             activeThreadBranch={activeThreadBranch}
             activeWorktreePath={activeWorktreePath}
             branchCwd={branchCwd}
-            effectiveEnvMode={effectiveEnvMode}
+            effectiveEnvMode={separateWorktrees ? "worktree" : effectiveEnvMode}
             envLocked={envLocked}
             onSetThreadBranch={setThreadBranch}
             onPrepareBranchChange={prepareBranchChange}

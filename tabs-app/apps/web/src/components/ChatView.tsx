@@ -493,6 +493,22 @@ import {
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { confirmProviderBilling } from "./chat/providerBilling";
+import {
+  launchModelBatch,
+  sameModelTarget,
+  toggleModelTarget,
+} from "@tabs/client-runtime/state/multiple-model-send";
+import {
+  readMultipleModelDraft,
+  sameDraftContent,
+  offerModelDraftRestore,
+  restoreModelDraft,
+  useModelDraftRestore,
+  dismissModelDraftRestore,
+  setMultipleModelDraft,
+  useMultipleModelDraft,
+} from "./chat/multipleModelDraft";
+import { MultipleModelStrip, modelTargetName } from "./chat/MultipleModelStrip";
 import { AVAILABLE_PROVIDER_OPTIONS } from "./chat/ProviderModelPicker";
 import { CompactModelPicker } from "./chat/CompactModelPicker";
 import { ModeAccessPicker } from "./chat/ModeAccessPicker";
@@ -679,6 +695,27 @@ function formatOutgoingPrompt(params: {
     return applyClaudePromptEffortPrefix(params.text, params.effort as ClaudeCodeEffort | null);
   }
   return params.text;
+}
+function readTurnAttachments(
+  images: readonly ComposerImageAttachment[],
+  files: readonly ComposerFileAttachment[],
+) {
+  return Promise.all([
+    ...images.map(async (image) => ({
+      type: "image" as const,
+      name: image.name,
+      mimeType: image.mimeType,
+      sizeBytes: image.sizeBytes,
+      dataUrl: await readFileAsDataUrl(image.file),
+    })),
+    ...files.map(async (file) => ({
+      type: "file" as const,
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      dataUrl: await readFileAsDataUrl(file.file),
+    })),
+  ]);
 }
 const COMPOSER_PATH_QUERY_DEBOUNCE_MS = 120;
 const SCRIPT_TERMINAL_COLS = 120;
@@ -1407,9 +1444,11 @@ export default function ChatView({
 
   const freshSessionKey = JSON.stringify([environmentId, threadId]);
   const freshSessionArmed = useFreshSessionArmed(freshSessionKey);
+  const multipleDraft = useMultipleModelDraft(freshSessionKey);
   const composerDraftKey = environmentId
     ? scopedComposerThreadId(environmentId, threadId)
     : threadId;
+  const canRestoreModelDraft = useModelDraftRestore(composerDraftKey);
   const dictationActive = useComposerDictationSession(
     (snapshot) =>
       snapshot.ownerKey === freshSessionKey && voiceInputBlocksSubmission(snapshot.state),
@@ -1419,6 +1458,7 @@ export default function ChatView({
     async (scheduledFor?: string | null, steer?: boolean) => {
       if (
         isT3Worker ||
+        readMultipleModelDraft(freshSessionKey) ||
         !threadId ||
         persistingDraftRef.current ||
         sendInFlightRef.current ||
@@ -2248,7 +2288,7 @@ export default function ChatView({
   ]);
 
   const phase = derivePhase(activeThread?.session ?? null);
-  const isSendBusy = sendPhase !== "idle";
+  const isSendBusy = sendPhase !== "idle" || multipleDraft?.busy === true;
   const isPreparingWorktree = sendPhase === "preparing-worktree";
   const optimisticCompactionMessage = optimisticUserMessages.at(-1);
   const pendingCompactionMessage =
@@ -4857,7 +4897,14 @@ export default function ChatView({
       : "local";
   const startsNewWorktree = envMode === "worktree" && !activeWorktreePath;
 
-  const prepareNewWorktree = async (api: NonNullable<typeof threadApi>, project: Project) => {
+  const canChooseMultipleModels =
+    isLocalDraftThread &&
+    !isT3Worker &&
+    !activeWorktreePath &&
+    !overmindComposerActive &&
+    (projectIsRepository || worktreeRepositories.choices.length > 0);
+
+  const resolveNewWorktree = async (api: NonNullable<typeof threadApi>, project: Project) => {
     const folders = await queryClient.fetchQuery(workspaceFoldersOptions);
     const rootIsRepository = folders.projectIsRepository ?? projectIsRepository;
     const { selected, needsChoice } = resolveWorktreeRepositories(
@@ -4885,6 +4932,14 @@ export default function ChatView({
           });
         }
       }
+      return { selected, baseRef, taskFolder: true };
+    }
+    return { selected, baseRef, taskFolder: false };
+  };
+
+  const prepareNewWorktree = async (api: NonNullable<typeof threadApi>, project: Project) => {
+    const { selected, baseRef, taskFolder } = await resolveNewWorktree(api, project);
+    if (taskFolder) {
       const folder = await api.workspace.createTaskFolder({
         projectId: project.id,
         threadId,
@@ -5965,6 +6020,19 @@ export default function ChatView({
       queued || dictatedDraft || isT3Worker || actionWithoutArguments
         ? null
         : resolveMentionAtSend(promptBeforeRouting);
+    if (
+      multipleDraft &&
+      !queued &&
+      (mentionRoute || !canChooseMultipleModels || isOvermindComposerPrompt(promptBeforeRouting))
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: "Choose one model for this action",
+        description:
+          "Multiple models run in separate worktrees on the current machine. Remove the machine mention or choose one model.",
+      });
+      return false;
+    }
     if (mentionRoute) {
       promptRef.current = mentionRoute.text;
       setPrompt(mentionRoute.text);
@@ -6145,6 +6213,10 @@ export default function ChatView({
       sendableComposerTerminalContexts.length === 0
         ? parseSideChatCommand(trimmed)
         : null;
+    if (sideChatCommand && multipleDraft) {
+      toastManager.add({ type: "warning", title: "Choose one model to start a side chat" });
+      return false;
+    }
     if (sideChatCommand) {
       if (queued)
         throw new Error("Run composer commands directly; queued messages send agent follow-ups.");
@@ -6245,6 +6317,172 @@ export default function ChatView({
       (text, annotation) => appendPreviewAnnotationPrompt(text, annotation),
       appendTerminalContextsToPrompt(promptForSend, sendableComposerTerminalContexts),
     );
+    if (multipleDraft && !queued && activeProject) {
+      if (readMultipleModelDraft(freshSessionKey) !== multipleDraft || multipleDraft.busy)
+        return false;
+      const startingDraft = useComposerDraftStore.getState().draftsByThreadId[composerDraftKey];
+      const scope = composerScopeRef.current;
+      const text = outgoingRelayText(
+        appendReviewCommentsToPrompt(providerInputWithContexts, composerReviewComments),
+      );
+      const targets = multipleDraft.selections.map((picked) => {
+        const target = sameModelTarget(picked, selectedModelSelection)
+          ? selectedModelSelection
+          : picked;
+        const provider = target.instanceId as ProviderKind;
+        const account = getProviderSnapshot(providerStatuses, provider);
+        if (
+          !account?.enabled ||
+          account.availability === "unavailable" ||
+          account.capabilities?.agentSessions === "unsupported" ||
+          account.auth.status === "authenticated_unentitled" ||
+          account.auth.status === "unauthenticated"
+        ) {
+          throw new Error(
+            (account?.displayName ?? provider) +
+              " is unavailable. Check this account or remove it from the selection.",
+          );
+        }
+        const state = getComposerProviderState({
+          provider,
+          model: target.model,
+          models: account.models,
+          prompt: promptForSend,
+          modelOptions: target.options,
+        });
+        const outgoing = formatOutgoingPrompt({
+          provider,
+          model: target.model,
+          models: account.models,
+          effort: state.promptEffort,
+          text:
+            workspaceActionPrompt(text, activeProjectId, account.driver) ||
+            IMAGE_ONLY_BOOTSTRAP_PROMPT,
+        });
+        const warning = getComposerPromptLengthValidationMessage(outgoing);
+        if (warning) throw new Error(warning);
+        const { label, name } = modelTargetName(target, providerStatuses);
+        const subject =
+          trimmed || composerImages[0]?.name || composerFiles[0]?.name || "New thread";
+        return {
+          title: truncateTitle(label + " · " + name + " — " + subject, 90),
+          account,
+          selection: makeAppModelSelection(provider, target.model, state.modelOptionsForDispatch),
+          text: outgoing,
+        };
+      });
+      setSubmissionValidationMessage(null);
+      const busy = { ...multipleDraft, busy: true };
+      setMultipleModelDraft(freshSessionKey, busy);
+      sendInFlightRef.current = true;
+      try {
+        const accounts = new Set(targets.map((item) => item.account));
+        for (const account of accounts) {
+          if (
+            !(await confirmProviderBilling(environmentId, account, confirm)) ||
+            composerScopeRef.current !== scope
+          )
+            return false;
+        }
+        const client = await environmentApi(activeProject.environmentId);
+        if (composerScopeRef.current !== scope) return false;
+        const workspace = await resolveNewWorktree(client, activeProject);
+        const baseRef =
+          workspace.baseRef?.trim() ||
+          (workspace.taskFolder
+            ? "HEAD"
+            : (await client.vcs.refreshStatus({ cwd: activeProject.cwd })).refName);
+        if (!baseRef) throw new Error("Choose a base branch for the new worktrees.");
+        const attachments = await readTurnAttachments(composerImages, composerFiles);
+        if (composerScopeRef.current !== scope || readMultipleModelDraft(freshSessionKey) !== busy)
+          return false;
+        const { launched, failed } = await launchModelBatch(client, {
+          scope: freshSessionKey,
+          projectId: activeProject.id,
+          runtimeMode,
+          interactionMode,
+          baseRef,
+          repositoryPaths: workspace.selected,
+          attachments,
+          attachmentKeys: [...composerImages, ...composerFiles].map((file) => file.id),
+          targets,
+          retries: multipleDraft.retries,
+          newIds: () => ({
+            threadId: newThreadId(),
+            messageId: newMessageId(),
+            commandId: newCommandId(),
+          }),
+        });
+        const store = useComposerDraftStore.getState();
+        const unchanged = sameDraftContent(store.draftsByThreadId[composerDraftKey], startingDraft);
+        const ownsSelection = readMultipleModelDraft(freshSessionKey) === busy;
+        if (launched.length) void invalidateGitQueries(queryClient);
+        if (failed.length > 0) {
+          const retryDraft = {
+            selections: failed.map(({ retry }) => retry.selection),
+            retries: failed.map(({ retry }) => retry),
+            busy: false,
+          };
+          if (ownsSelection && !unchanged && startingDraft) {
+            setMultipleModelDraft(freshSessionKey);
+            offerModelDraftRestore(composerDraftKey, startingDraft, retryDraft);
+            return false;
+          }
+          if (ownsSelection) setMultipleModelDraft(freshSessionKey, retryDraft);
+          const first = failed[0]!;
+          const { label, name } = modelTargetName(first.retry.selection, providerStatuses);
+          toastManager.add({
+            type: "warning",
+            title:
+              launched.length +
+              " of " +
+              targets.length +
+              " started · " +
+              failed.length +
+              " to retry",
+            description:
+              label +
+              " · " +
+              name +
+              " — " +
+              (first.error instanceof Error ? first.error.message : "Launch was not confirmed."),
+          });
+          return false;
+        }
+        if (ownsSelection) {
+          setMultipleModelDraft(freshSessionKey);
+          if (unchanged) {
+            if (composerScopeRef.current === scope) {
+              promptRef.current = "";
+              setComposerHighlightedItemId(null);
+              setComposerCursor(0);
+              setComposerTrigger(null);
+            }
+            store.clearComposerContent(composerDraftKey);
+          }
+        }
+        toastManager.add({
+          type: "success",
+          title:
+            launched.length === 1
+              ? "Thread started in a new worktree"
+              : launched.length + " threads started in separate worktrees",
+        });
+        return true;
+      } catch (error) {
+        if (error !== WORKTREE_LAYOUT_CANCELLED)
+          toastManager.add({
+            type: "error",
+            title: "Could not start worktrees",
+            description: error instanceof Error ? error.message : String(error),
+          });
+        return false;
+      } finally {
+        if (readMultipleModelDraft(freshSessionKey) === busy)
+          setMultipleModelDraft(freshSessionKey, multipleDraft);
+        if (composerScopeRef.current === scope) sendInFlightRef.current = false;
+      }
+    }
     const providerInputForValidation = formatOutgoingPrompt({
       provider: selectedProvider,
       model: selectedModel,
@@ -6357,22 +6595,10 @@ export default function ChatView({
         workspaceActionPrompt(messageTextForSend, activeProjectId, actionProviderDriver) ||
         IMAGE_ONLY_BOOTSTRAP_PROMPT,
     });
-    const turnAttachmentsPromise = Promise.all([
-      ...composerImagesSnapshot.map(async (image) => ({
-        type: "image" as const,
-        name: image.name,
-        mimeType: image.mimeType,
-        sizeBytes: image.sizeBytes,
-        dataUrl: await readFileAsDataUrl(image.file),
-      })),
-      ...composerFilesSnapshot.map(async (file) => ({
-        type: "file" as const,
-        name: file.name,
-        mimeType: file.mimeType,
-        sizeBytes: file.sizeBytes,
-        dataUrl: await readFileAsDataUrl(file.file),
-      })),
-    ]);
+    const turnAttachmentsPromise = readTurnAttachments(
+      composerImagesSnapshot,
+      composerFilesSnapshot,
+    );
     const optimisticAttachments = [
       ...composerImagesSnapshot.map((image) => ({
         type: "image" as const,
@@ -7257,7 +7483,7 @@ export default function ChatView({
       model: ModelSlug,
       options?: ReadonlyArray<import("@tabs/contracts").ProviderOptionSelection>,
     ) => {
-      if (!activeThread) return;
+      if (!activeThread || readMultipleModelDraft(freshSessionKey)?.busy) return;
       const account = getProviderSnapshot(providerStatuses, provider);
       if (
         !account?.enabled ||
@@ -7273,6 +7499,7 @@ export default function ChatView({
         resolvedModel,
         options,
       );
+      if (readMultipleModelDraft(freshSessionKey)) setMultipleModelDraft(freshSessionKey);
       setComposerDraftModelSelection(activeThread.id, nextModelSelection, { explicit: true });
       setStickyComposerModelSelection(nextModelSelection);
       applyThreadModelPick();
@@ -7280,6 +7507,7 @@ export default function ChatView({
     },
     [
       activeThread,
+      freshSessionKey,
       applyThreadModelPick,
       scheduleComposerFocus,
       setComposerDraftModelSelection,
@@ -8421,7 +8649,82 @@ export default function ChatView({
     });
   const composerPromptLengthValidationMessage =
     submissionValidationMessage ?? composerDraft.lengthWarning;
-  const composerBannerSlot = overmindComposerActive ? (
+  const toggleModel = (target: ModelSelection) => {
+    const current = readMultipleModelDraft(freshSessionKey);
+    if (current?.busy) return;
+    const selections = toggleModelTarget(current?.selections ?? [], selectedModelSelection, target);
+    if (selections.length === 0) {
+      if (current) setMultipleModelDraft(freshSessionKey);
+      return;
+    }
+    const retries =
+      current?.retries.filter((retry) =>
+        selections.some((entry) => sameModelTarget(entry, retry.selection)),
+      ) ?? [];
+    if (selections.length === 1 && !retries.length) {
+      const remaining = selections[0]!;
+      onProviderModelSelect(
+        remaining.instanceId as ProviderPickerKind,
+        remaining.model,
+        remaining.options,
+      );
+      return;
+    }
+    setMultipleModelDraft(freshSessionKey, { selections, retries, busy: false });
+  };
+  const multiplePickerProps = {
+    ...(multipleDraft ? { multipleModels: multipleDraft.selections } : {}),
+    ...(canChooseMultipleModels
+      ? {
+          onToggleModel: (
+            provider: ProviderPickerKind,
+            model: ModelSlug,
+            options?: ModelSelection["options"],
+          ) => {
+            toggleModel(makeAppModelSelection(provider, model, options));
+          },
+        }
+      : {}),
+  };
+  const composerHasContent = Boolean(
+    prompt ||
+    composerImages.length ||
+    composerFiles.length ||
+    composerTerminalContexts.length ||
+    composerPreviewAnnotations.length ||
+    composerReviewComments.length,
+  );
+  const composerBannerSlot = multipleDraft ? (
+    <MultipleModelStrip draft={multipleDraft} providers={providerStatuses} onRemove={toggleModel} />
+  ) : canRestoreModelDraft && isLocalDraftThread ? (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs text-muted-foreground"
+    >
+      <span className="mr-auto">
+        {composerHasContent
+          ? "Save or clear this draft to retry the earlier prompt."
+          : "An earlier prompt needs another try."}
+      </span>
+      <Button
+        type="button"
+        size="xs"
+        variant="secondary"
+        disabled={composerHasContent || isSendBusy}
+        onClick={() => restoreModelDraft(freshSessionKey, composerDraftKey)}
+      >
+        Restore prompt
+      </Button>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        onClick={() => dismissModelDraftRestore(composerDraftKey)}
+      >
+        Dismiss
+      </Button>
+    </div>
+  ) : overmindComposerActive ? (
     <OvermindComposerChip
       providers={overmindProviders}
       lead={selectedModelSelection}
@@ -8449,6 +8752,7 @@ export default function ChatView({
         : {})}
       onProviderModelChange={onProviderModelSelect}
       onModelOptionsChange={onFusedModelOptionsChange}
+      {...multiplePickerProps}
     />
   ) : (
     <FusedModelPicker
@@ -8464,6 +8768,7 @@ export default function ChatView({
       modelOptions={composerModelOptions?.[selectedProvider]}
       onProviderModelChange={onProviderModelSelect}
       onModelOptionsChange={onFusedModelOptionsChange}
+      {...multiplePickerProps}
       popupAnchorRef={composerFooterRef}
     />
   );
@@ -8919,23 +9224,25 @@ export default function ChatView({
             {T3_ACTIVE_RUN_MESSAGE}
           </span>
         )}
-        {!isT3Worker && (composerSendState.hasSendableContent || dictationActive) && (
-          <Button
-            type="button"
-            size={isComposerFooterCompact ? "icon" : "sm"}
-            variant="secondary"
-            onClick={() => onQueueMessage()}
-            className={cn(
-              "h-8 gap-1.5 border-border/80 bg-secondary/90 text-xs text-foreground hover:bg-secondary",
-              isComposerFooterCompact ? "w-8" : "px-2.5",
-            )}
-            aria-label="Queue"
-            title="Queue message for when agent finishes"
-          >
-            <ListOrderedIcon className="size-3.5" aria-hidden="true" />
-            {!isComposerFooterCompact && <span>Queue</span>}
-          </Button>
-        )}
+        {!isT3Worker &&
+          !multipleDraft &&
+          (composerSendState.hasSendableContent || dictationActive) && (
+            <Button
+              type="button"
+              size={isComposerFooterCompact ? "icon" : "sm"}
+              variant="secondary"
+              onClick={() => onQueueMessage()}
+              className={cn(
+                "h-8 gap-1.5 border-border/80 bg-secondary/90 text-xs text-foreground hover:bg-secondary",
+                isComposerFooterCompact ? "w-8" : "px-2.5",
+              )}
+              aria-label="Queue"
+              title="Queue message for when agent finishes"
+            >
+              <ListOrderedIcon className="size-3.5" aria-hidden="true" />
+              {!isComposerFooterCompact && <span>Queue</span>}
+            </Button>
+          )}
         <button
           type="button"
           className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-rose-500/90 text-white transition duration-150 hover:bg-rose-500 hover:scale-105 sm:h-8 sm:w-8"
@@ -9026,7 +9333,11 @@ export default function ChatView({
                   ? "Preparing worktree"
                   : isSendBusy
                     ? "Sending"
-                    : "Send message"
+                    : multipleDraft
+                      ? "Start " +
+                        multipleDraft.selections.length +
+                        (multipleDraft.selections.length === 1 ? " worktree" : " worktrees")
+                      : "Send message"
           }
         >
           {isConnecting || isSendBusy ? (
@@ -9093,7 +9404,8 @@ export default function ChatView({
       threadId={activeThread.id}
       {...(environmentId ? { environmentId } : {})}
       onEnvModeChange={onEnvModeChange}
-      envLocked={envLocked || isPreparingWorktree}
+      envLocked={envLocked || isPreparingWorktree || Boolean(multipleDraft?.busy)}
+      separateWorktrees={Boolean(multipleDraft)}
       showGitControls={
         !isT3Worker &&
         !isPreparingWorktree &&
@@ -9108,7 +9420,7 @@ export default function ChatView({
       worktreeRepositories={
         !isT3Worker &&
         isLocalDraftThread &&
-        startsNewWorktree &&
+        (startsNewWorktree || Boolean(multipleDraft)) &&
         !isPreparingWorktree &&
         worktreeRepositories.choices.length > 0 ? (
           <WorktreeRepositoriesControl
@@ -9125,7 +9437,7 @@ export default function ChatView({
       showMachineSelector={!compact}
       onMachineChange={onMachineChange}
       onComposerFocusRequest={scheduleComposerFocus}
-      {...(canCheckoutPullRequestIntoThread
+      {...(canCheckoutPullRequestIntoThread && !multipleDraft
         ? { onCheckoutPullRequestRequest: openPullRequestDialog }
         : {})}
       look="studio"
@@ -9343,7 +9655,7 @@ export default function ChatView({
               onOpenAll: () => openRightPanelSurface("stash"),
             }}
             queue={
-              isT3Worker
+              isT3Worker || multipleDraft
                 ? undefined
                 : {
                     // The server's queue, plus anything still syncing from this device. A message
@@ -9379,6 +9691,7 @@ export default function ChatView({
             }
             onSchedule={
               !isT3Worker &&
+              !multipleDraft &&
               !isComposerApprovalState &&
               pendingUserInputs.length === 0 &&
               composerSendState.hasSendableContent &&

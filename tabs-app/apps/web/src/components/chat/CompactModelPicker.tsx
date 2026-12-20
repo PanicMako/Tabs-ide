@@ -34,6 +34,7 @@ import {
 } from "./ProviderModelPicker";
 import { deriveDescriptorTraits, replaceDescriptorCurrentValue } from "./TraitsPicker";
 import { accountTitle, providerAccounts } from "./providerAccounts";
+import type { MultipleModelPickerProps } from "./multipleModelDraft";
 import "./compact-model-picker.css";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
@@ -66,30 +67,32 @@ function unavailableReason(provider: ServerProvider | undefined): string | null 
  * the models, and, for the chosen model, its thinking level. It stays open after a model is picked
  * so the thinking level can be set in the same visit. Use the full picker when there is room.
  */
-export const CompactModelPicker = memo(function CompactModelPicker(props: {
-  environmentId?: string | undefined;
-  provider: ProviderPickerKind;
-  model: ModelSlug;
-  lockedProvider: ProviderPickerKind | null;
-  providers: ReadonlyArray<ServerProvider>;
-  modelOptionsByProvider: Partial<
-    Record<ProviderPickerKind, ReadonlyArray<{ slug: string; name: string }>>
-  >;
-  /** The thinking-level choices already made for the chosen model. */
-  modelOptions?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
-  /** The message being written, for models whose top thinking level is set from the prompt. */
-  prompt?: string;
-  onPromptChange?: (prompt: string) => void;
-  onProviderModelChange: (provider: ProviderPickerKind, model: ModelSlug) => void;
-  onModelOptionsChange?: (options: ReadonlyArray<ProviderOptionSelection> | undefined) => void;
-  activeProviderIconClassName?: string;
-  triggerVariant?: VariantProps<typeof buttonVariants>["variant"];
-  triggerClassName?: string;
-  disabled?: boolean;
-  ariaLabel?: string;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-}) {
+export const CompactModelPicker = memo(function CompactModelPicker(
+  props: MultipleModelPickerProps & {
+    environmentId?: string | undefined;
+    provider: ProviderPickerKind;
+    model: ModelSlug;
+    lockedProvider: ProviderPickerKind | null;
+    providers: ReadonlyArray<ServerProvider>;
+    modelOptionsByProvider: Partial<
+      Record<ProviderPickerKind, ReadonlyArray<{ slug: string; name: string }>>
+    >;
+    /** The thinking-level choices already made for the chosen model. */
+    modelOptions?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+    /** The message being written, for models whose top thinking level is set from the prompt. */
+    prompt?: string;
+    onPromptChange?: (prompt: string) => void;
+    onProviderModelChange: (provider: ProviderPickerKind, model: ModelSlug) => void;
+    onModelOptionsChange?: (options: ReadonlyArray<ProviderOptionSelection> | undefined) => void;
+    activeProviderIconClassName?: string;
+    triggerVariant?: VariantProps<typeof buttonVariants>["variant"];
+    triggerClassName?: string;
+    disabled?: boolean;
+    ariaLabel?: string;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  },
+) {
   const navigate = useNavigate();
   const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
   const effortDisplay = useSettings((settings) => settings.effortDisplay);
@@ -193,8 +196,12 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
     traits.ultrathinkPromptControlled ? "ultrathink" : undefined,
   );
 
-  const choose = (row: ModelRow) => {
+  const choose = (row: ModelRow, extend = false) => {
     if (unavailableReason(getProviderSnapshot(props.providers, row.provider))) return;
+    if (extend && props.onToggleModel) {
+      props.onToggleModel(row.provider, row.slug as ModelSlug);
+      return;
+    }
     props.onProviderModelChange(row.provider, row.slug as ModelSlug);
     setTab(row.provider);
     setQuery("");
@@ -368,19 +375,34 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
                 } else if (event.key === "Enter") {
                   event.preventDefault();
                   const row = rows[cursor];
-                  if (row) choose(row);
+                  if (row) choose(row, event.shiftKey);
                 }
               }}
             />
           </label>
-          <ul className="cmp-list" role="listbox" aria-label="Models">
+          {props.onToggleModel && (
+            <p className="px-3 py-1 text-[11px] text-muted-foreground">
+              Shift-click or Shift+Enter to run in separate worktrees
+            </p>
+          )}
+          <ul
+            className="cmp-list"
+            role="listbox"
+            aria-label="Models"
+            aria-multiselectable={Boolean(props.onToggleModel)}
+          >
             {rows.length === 0 ? (
               <li className="cmp-empty">
                 {query ? `No model matches “${query.trim()}”` : "No models available"}
               </li>
             ) : (
               rows.map((row, index) => {
-                const selected = row.provider === activeProvider && row.slug === props.model;
+                const selected =
+                  props.multipleModels?.some(
+                    (selection) =>
+                      selection.instanceId === row.provider && selection.model === row.slug,
+                  ) ??
+                  (row.provider === activeProvider && row.slug === props.model);
                 const account = tabs.find((option) => option.value === row.provider);
                 const RowIcon =
                   PROVIDER_ICON_BY_PROVIDER[account?.driver ?? row.provider] ?? BotIcon;
@@ -393,7 +415,13 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
                       data-active={index === cursor}
                       className="cmp-row no-drag"
                       onMouseEnter={() => setCursor(index)}
-                      onClick={() => choose(row)}
+                      onClick={(event) => choose(row, event.shiftKey)}
+                      onKeyDown={(event) => {
+                        if (event.shiftKey && event.key === "Enter" && props.onToggleModel) {
+                          event.preventDefault();
+                          choose(row, true);
+                        }
+                      }}
                     >
                       {query ? (
                         <RowIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />

@@ -50,6 +50,7 @@ import { render } from "vitest-browser-react";
 import { act } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
+import { environmentApi } from "../connection/environmentApiRegistry";
 import { makeAppModelSelection, typedOptionsToSelections } from "../modelSelection";
 import { initializeComposerDraftsState } from "../state/composerDrafts";
 import { initializeWorkspaceShellState } from "../state/workspaceShell";
@@ -5229,6 +5230,96 @@ describe("ChatView browser behavior (full app)", () => {
     await expect.poll(() => trigger()?.title).toBeTruthy();
     await userEvent.click(trigger()!);
   }
+
+  it.each([false, true])(
+    "runs one draft in separate worktrees and retries only the unconfirmed account (newer draft: %s)",
+    async (newer) => {
+      useComposerDraftStore
+        .getState()
+        .setProjectDraftThreadId(PROJECT_ID, THREAD_ID, { branch: "base" });
+      await using mounted = await mountChatView({
+        viewport: { name: "wide desktop", width: 1440, height: 1000 },
+        snapshot: createDraftOnlySnapshot(),
+        configureFixture(current) {
+          current.workspaceFolders = { projectIsRepository: true, folders: [] };
+          const codex = current.serverConfig.providers.find(
+            (entry) => entry.instanceId === "codex",
+          )!;
+          current.serverConfig = {
+            ...current.serverConfig,
+            providers: [
+              ...current.serverConfig.providers,
+              {
+                ...codex,
+                instanceId: ProviderInstanceId.make("codex-office"),
+                displayName: "Office",
+              },
+            ],
+          };
+        },
+      });
+      const editor = await waitForComposerEditor();
+      await openReadyModelPicker(mounted.host);
+      await page.getByRole("button", { name: "Office 2" }).click();
+      const option = page.getByText("gpt-5.4", { exact: true });
+      await expect.element(option).toBeVisible();
+      option.element().dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByText("Separate worktrees")).toBeVisible();
+      const api = await environmentApi(BROWSER_ENVIRONMENT_ID);
+      let refused = false;
+      const launch = vi
+        .spyOn(api.orchestration, "launchThread")
+        .mockImplementation(async (input) => {
+          if (!refused && input.modelSelection.instanceId === "codex-office") {
+            refused = true;
+            if (newer)
+              useComposerDraftStore.getState().setPrompt(SCOPED_THREAD_ID, "My later prompt");
+            throw new Error("Lost response");
+          }
+          // Only the launch receipt is consumed here. The live shell supplies each projection.
+          return { threadId: input.threadId!, resumed: false } as Awaited<
+            ReturnType<typeof api.orchestration.launchThread>
+          >;
+        });
+      try {
+        await userEvent.click(editor);
+        await userEvent.keyboard("Check both{Enter}");
+        await expect.poll(() => launch.mock.calls.length).toBe(2);
+        expect(launch.mock.calls.map(([input]) => input.modelSelection.instanceId)).toEqual([
+          "codex",
+          "codex-office",
+        ]);
+        expect(new Set(launch.mock.calls.map(([input]) => input.threadId)).size).toBe(2);
+        expect(new Set(launch.mock.calls.map(([input]) => input.title)).size).toBe(2);
+        for (const [input] of launch.mock.calls)
+          expect(input).toMatchObject({
+            projectId: PROJECT_ID,
+            workspaceStrategy: { type: "worktree", baseRef: "base" },
+            initialMessage: { text: "Check both" },
+          });
+        if (newer) {
+          const restore = page.getByRole("button", { name: "Restore prompt" });
+          await expect.element(restore).toBeDisabled();
+          await expect.poll(() => editor.textContent).toContain("My later prompt");
+          useComposerDraftStore.getState().clearComposerContent(SCOPED_THREAD_ID);
+          await expect.element(restore).toBeEnabled();
+          await restore.click();
+          await expect.poll(() => editor.textContent).toContain("Check both");
+        }
+        await expect.element(page.getByRole("button", { name: "Start 1 worktree" })).toBeEnabled();
+        expect(editor.textContent).toContain("Check both");
+        await page.getByRole("button", { name: "Start 1 worktree" }).click();
+        await expect.poll(() => launch.mock.calls.length).toBe(3);
+        expect(launch.mock.calls[2]).toEqual(launch.mock.calls[1]);
+        await expect.poll(() => editor.textContent).not.toContain("Check both");
+        await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();
+        expect(wsRequests.some((request) => request.type === "message.dispatch")).toBe(false);
+      } finally {
+        launch.mockRestore();
+      }
+    },
+  );
 
   it("defers a second account until send and dispatches to that exact instance", async () => {
     await using mounted = await mountChatView({

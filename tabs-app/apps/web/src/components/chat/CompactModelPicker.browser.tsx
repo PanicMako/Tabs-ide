@@ -2,7 +2,7 @@ import "../../index.css";
 
 import type { ModelSlug, ServerProvider } from "@tabs/contracts";
 import { createModelCapabilities } from "@tabs/shared/model";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -69,6 +69,28 @@ function mount(onModel = vi.fn(), onOptions = vi.fn()) {
 }
 
 describe("CompactModelPicker", () => {
+  it("extends a new draft from search without replacing the active account", async () => {
+    const onToggleModel = vi.fn();
+    const onModel = vi.fn();
+    await render(
+      <CompactModelPicker
+        provider="claudeAgent"
+        model="claude-opus-4-6"
+        lockedProvider={null}
+        providers={PROVIDERS}
+        modelOptionsByProvider={OPTIONS}
+        onProviderModelChange={onModel}
+        onToggleModel={onToggleModel}
+      />,
+    );
+    await page.getByRole("button", { name: /Claude Opus 4.6/ }).click();
+    await page.getByRole("textbox", { name: "Search models" }).fill("haiku");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(onToggleModel).toHaveBeenCalledExactlyOnceWith("claudeAgent", "claude-haiku-4-5");
+    expect(onModel).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("listbox", { name: "Models" })).toBeVisible();
+  });
+
   it("distinguishes identical model slugs across accounts in a narrow composer", async () => {
     const onModel = vi.fn();
     const extra = makeTestServerProvider({

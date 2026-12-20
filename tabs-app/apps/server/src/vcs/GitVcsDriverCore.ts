@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -426,6 +427,7 @@ function gitCommandContext(
 // quotes none of the matched text. Patterns run in order, specific first.
 const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFailureReason]> = [
   [/would clobber existing tag/i, "tag_would_be_clobbered"],
+  [/could not lock config file .+: File exists/i, "config_locked"],
   [/is already (?:used by worktree at|checked out at)/i, "branch_checked_out_in_worktree"],
   [/a branch named .+ already exists/i, "branch_already_exists"],
   // ssh names the methods it tried, so the parenthesized list varies:
@@ -3610,11 +3612,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         remoteNames.toSorted((left, right) => right.length - left.length),
       );
       const baseBranch = parsedBaseRef?.branchName ?? input.baseRefName;
-      yield* runGit("GitVcsDriver.createWorktree.configureBaseRef", input.cwd, [
-        "config",
-        `branch.${input.newRefName}.gh-merge-base`,
-        baseBranch,
-      ]);
+      // Parallel worktrees share one config lock. Only repeat this idempotent write, never checkout.
+      // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.createWorktree.configureBaseRef",
+        input.cwd,
+        ["config", `branch.${input.newRefName}.gh-merge-base`, baseBranch],
+      ).pipe(
+        Effect.retry({
+          while: (error) => error.reason === "config_locked",
+          times: 10,
+          schedule: Schedule.spaced("50 millis"),
+        }),
+      );
     }
 
     return {
