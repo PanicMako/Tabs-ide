@@ -142,6 +142,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
     Schema.Record(ProviderInstanceId, Schema.optional(ModelSelection)),
   ),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
+  modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -277,6 +278,8 @@ export interface ComposerThreadDraftState {
   reviewComments: ReviewCommentContext[];
   modelSelectionByProvider: Partial<Record<ProviderKind, ModelSelection>>;
   activeProvider: ProviderKind | null;
+  /** A pending user choice may override a live thread. A sticky seed may not. */
+  modelSelectionExplicit?: boolean;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -353,7 +356,9 @@ interface ComposerDraftStoreState {
   setModelSelection: (
     threadId: ThreadId,
     modelSelection: ModelSelection | null | undefined,
+    options?: { explicit?: boolean },
   ) => void;
+  releaseModelSelection: (threadId: ThreadId, pick: ModelSelection) => void;
   setModelOptions: (
     threadId: ThreadId,
     modelOptions: ProviderModelOptions | null | undefined,
@@ -365,6 +370,7 @@ interface ComposerDraftStoreState {
     nextProviderOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
     options?: {
       persistSticky?: boolean;
+      explicit?: boolean;
       /** Current effective model, used when the draft has no stored selection
        *  yet (e.g. the model lives on the thread) so options don't reset it. */
       model?: string | null;
@@ -830,11 +836,14 @@ export function deriveEffectiveComposerModelState(input: {
         seedModel(activeSelection.model),
       )
     : baseModel;
-  const modelOptions =
-    modelSelectionByProviderToOptions(input.draft?.modelSelectionByProvider) ??
-    providerModelOptionsFromSelection(input.threadModelSelection) ??
-    providerModelOptionsFromSelection(input.projectModelSelection) ??
-    null;
+  const draftOptions = modelSelectionByProviderToOptions(input.draft?.modelSelectionByProvider);
+  // An explicit return to a model's default effort clears the previous override.
+  const modelOptions = activeSelection
+    ? draftOptions
+    : (draftOptions ??
+      providerModelOptionsFromSelection(input.threadModelSelection) ??
+      providerModelOptionsFromSelection(input.projectModelSelection) ??
+      null);
 
   return {
     selectedModel,
@@ -1159,6 +1168,9 @@ function normalizePersistedDraftsByThreadId(
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(hasModelData ? { modelSelectionByProvider, activeProvider } : {}),
+      ...(hasModelData && draftCandidate.modelSelectionExplicit === true
+        ? { modelSelectionExplicit: true }
+        : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
     } as unknown as DeepMutable<PersistedComposerThreadDraftState>;
@@ -1268,6 +1280,7 @@ function partializeComposerDraftStoreState(
         ? {
             modelSelectionByProvider: draft.modelSelectionByProvider,
             activeProvider: draft.activeProvider,
+            ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
@@ -1562,6 +1575,7 @@ function toHydratedThreadDraft(
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     modelSelectionByProvider,
     activeProvider,
+    ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
   };
@@ -1866,6 +1880,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           }
           const existing = state.draftsByThreadId[threadId];
           const base = existing ?? createEmptyThreadDraft();
+          if (base.modelSelectionExplicit) return state;
           const nextMap = { ...base.modelSelectionByProvider };
           for (const [provider, selection] of Object.entries(stickyMap)) {
             if (selection) {
@@ -2039,7 +2054,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           };
         });
       },
-      setModelSelection: (threadId, modelSelection) => {
+      setModelSelection: (threadId, modelSelection, options) => {
         if (threadId.length === 0) {
           return;
         }
@@ -2070,7 +2085,8 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             (normalized?.instanceId as ProviderKind | undefined) ?? base.activeProvider;
           if (
             Equal.equals(base.modelSelectionByProvider, nextMap) &&
-            base.activeProvider === nextActiveProvider
+            base.activeProvider === nextActiveProvider &&
+            !options?.explicit
           ) {
             return state;
           }
@@ -2078,6 +2094,7 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             ...base,
             modelSelectionByProvider: nextMap,
             activeProvider: nextActiveProvider,
+            ...(options?.explicit ? { modelSelectionExplicit: true } : {}),
           };
           const nextDraftsByThreadId = { ...state.draftsByThreadId };
           if (shouldRemoveDraft(nextDraft)) {
@@ -2086,6 +2103,24 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
             nextDraftsByThreadId[threadId] = nextDraft;
           }
           return { draftsByThreadId: nextDraftsByThreadId };
+        });
+      },
+      releaseModelSelection: (threadId, pick) => {
+        set((state) => {
+          const draft = state.draftsByThreadId[threadId];
+          // A late projection must never clear a newer choice, even if its slug matches.
+          if (
+            !draft?.activeProvider ||
+            draft.modelSelectionByProvider[draft.activeProvider] !== pick
+          ) {
+            return state;
+          }
+          const { modelSelectionExplicit: _explicit, ...rest } = draft;
+          const next = { ...rest, activeProvider: null, modelSelectionByProvider: {} };
+          const draftsByThreadId = { ...state.draftsByThreadId };
+          if (shouldRemoveDraft(next)) delete draftsByThreadId[threadId];
+          else draftsByThreadId[threadId] = next;
+          return { draftsByThreadId };
         });
       },
       setModelOptions: (threadId, modelOptions) => {
@@ -2151,11 +2186,8 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           const nextMap = { ...base.modelSelectionByProvider };
           const currentForProvider = nextMap[normalizedProvider];
           const resolvedModel =
-            currentForProvider?.model ??
-            (typeof options?.model === "string" && options.model.length > 0
-              ? options.model
-              : getDefaultModel(normalizedProvider));
-          if (providerOpts) {
+            options?.model || currentForProvider?.model || getDefaultModel(normalizedProvider);
+          if (providerOpts || options?.explicit) {
             nextMap[normalizedProvider] = makeAppModelSelection(
               normalizedProvider,
               resolvedModel,
@@ -2171,27 +2203,21 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           let nextStickyActiveProvider = state.stickyActiveProvider;
           if (options?.persistSticky === true) {
             nextStickyMap = { ...state.stickyModelSelectionByProvider };
-            const stickyBase =
-              nextStickyMap[normalizedProvider] ??
-              base.modelSelectionByProvider[normalizedProvider] ??
-              makeAppModelSelection(normalizedProvider, resolvedModel);
-            if (providerOpts) {
-              nextStickyMap[normalizedProvider] = makeAppModelSelection(
-                normalizedProvider,
-                stickyBase.model,
-                providerOpts,
-              );
-            } else if (stickyBase.options) {
-              const { options: _, ...rest } = stickyBase;
-              nextStickyMap[normalizedProvider] = rest as ModelSelection;
-            }
-            nextStickyActiveProvider = base.activeProvider ?? normalizedProvider;
+            nextStickyMap[normalizedProvider] = makeAppModelSelection(
+              normalizedProvider,
+              resolvedModel,
+              providerOpts,
+            );
+            nextStickyActiveProvider = options.explicit
+              ? normalizedProvider
+              : (base.activeProvider ?? normalizedProvider);
           }
 
           if (
             Equal.equals(base.modelSelectionByProvider, nextMap) &&
             Equal.equals(state.stickyModelSelectionByProvider, nextStickyMap) &&
-            state.stickyActiveProvider === nextStickyActiveProvider
+            state.stickyActiveProvider === nextStickyActiveProvider &&
+            !options?.explicit
           ) {
             return state;
           }
@@ -2199,6 +2225,9 @@ export const useComposerDraftStore = create<ComposerDraftStoreState>()(
           const nextDraft: ComposerThreadDraftState = {
             ...base,
             modelSelectionByProvider: nextMap,
+            ...(options?.explicit
+              ? { activeProvider: normalizedProvider, modelSelectionExplicit: true }
+              : {}),
           };
           const nextDraftsByThreadId = { ...state.draftsByThreadId };
           if (shouldRemoveDraft(nextDraft)) {
@@ -2642,9 +2671,12 @@ export function useEffectiveComposerModelState(input: {
   isNewThread?: boolean;
   settings: UnifiedSettings;
 }): EffectiveComposerModelState {
-  const modelSelectionByProvider = useComposerDraftStore(
-    (state) => state.draftsByThreadId[input.threadId]?.modelSelectionByProvider,
-  );
+  const modelSelectionByProvider = useComposerDraftStore((state) => {
+    const draft = state.draftsByThreadId[input.threadId];
+    return input.isNewThread === false && !draft?.modelSelectionExplicit
+      ? undefined
+      : draft?.modelSelectionByProvider;
+  });
 
   return useMemo(
     () =>

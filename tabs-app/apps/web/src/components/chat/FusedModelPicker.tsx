@@ -24,6 +24,7 @@ import { MODEL_PICKER_SHORTCUT_CONTEXT, stepProviderTab } from "~/lib/modelPicke
 import { useKeybindings } from "~/state/settings";
 import gsap from "gsap";
 import {
+  BotIcon,
   ChevronDownIcon,
   LayersIcon,
   PinIcon,
@@ -250,7 +251,8 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   const accountIconFor = useCallback(
     (value: string): Icon =>
       PROVIDER_ICON_BY_PROVIDER[value as ProviderPickerKind] ??
-      PROVIDER_ICON_BY_PROVIDER[(accounts.get(value)?.driver ?? "codex") as ProviderPickerKind],
+      PROVIDER_ICON_BY_PROVIDER[accounts.get(value)?.driver as ProviderPickerKind] ??
+      BotIcon,
     [accounts],
   );
 
@@ -409,7 +411,8 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       slug: string,
       nextOptions?: ReadonlyArray<ProviderOptionSelection>,
     ) => {
-      const isTargetClaude = provider === "claudeAgent";
+      const isTargetClaude =
+        (getProviderSnapshot(props.providers, provider)?.driver ?? provider) === "claudeAgent";
       const targetEffort = nextOptions?.find(
         (o) => o.id === "effort" || o.id === "reasoningEffort" || (o as any).name === "effort",
       )?.value;
@@ -812,7 +815,8 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     const effort = describeEffort(
       reasoning,
       settings.effortDisplay,
-      props.provider === "claudeAgent" && isClaudeUltrathinkPrompt(props.prompt)
+      (getProviderSnapshot(props.providers, props.provider)?.driver ?? props.provider) ===
+        "claudeAgent" && isClaudeUltrathinkPrompt(props.prompt)
         ? "ultrathink"
         : undefined,
     );
@@ -847,6 +851,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     : undefined;
 
   const ActiveIcon = accountIconFor(activeProvider);
+  const activeAccount = accounts.get(activeProvider);
 
   return (
     <Menu open={isOpen} triggerId={triggerId} onOpenChange={setIsOpen}>
@@ -856,6 +861,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
           <Button
             size="sm"
             aria-label={props.ariaLabel}
+            title={activeAccount?.label}
             aria-description={
               !props.labelOverride && (props.ariaLabel || triggerDisplay.effort?.bars)
                 ? triggerDisplay.effort?.label
@@ -872,6 +878,14 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
         }
       >
         <ActiveIcon aria-hidden="true" className="size-4 shrink-0" />
+        {!props.labelOverride && activeAccount && activeAccount.total > 1 && (
+          <span
+            className="shrink-0 text-2xs tabular-nums text-muted-foreground"
+            aria-label={activeAccount.label}
+          >
+            {activeAccount.ordinal}
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate">
           {props.labelOverride ?? triggerDisplay.label}
         </span>

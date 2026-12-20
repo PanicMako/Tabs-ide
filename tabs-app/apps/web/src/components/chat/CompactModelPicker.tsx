@@ -14,7 +14,7 @@ import {
 } from "@tabs/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import type { VariantProps } from "class-variance-authority";
-import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
+import { BotIcon, CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
 import { memo, useId, useMemo, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { goToSettings } from "~/lib/settingsLayerStore";
@@ -33,6 +33,7 @@ import {
   providerIconClassName,
 } from "./ProviderModelPicker";
 import { deriveDescriptorTraits, replaceDescriptorCurrentValue } from "./TraitsPicker";
+import { accountTitle, providerAccounts } from "./providerAccounts";
 import "./compact-model-picker.css";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
@@ -46,9 +47,17 @@ interface ModelRow {
 
 /** Plain text of the unavailable state of a provider, or null when it is usable. */
 function unavailableReason(provider: ServerProvider | undefined): string | null {
-  if (!provider || provider.status === "ready") return null;
-  if (!provider.enabled) return provider.unavailableReason ?? "Disabled";
+  if (!provider) return "Unavailable";
+  if (!provider.enabled || provider.availability === "unavailable")
+    return provider.unavailableReason ?? "Disabled";
+  if (provider.capabilities?.agentSessions === "unsupported") return "Text generation only";
   if (!provider.installed) return "Not installed";
+  if (
+    provider.status === "ready" &&
+    provider.auth.status !== "unauthenticated" &&
+    provider.auth.status !== "authenticated_unentitled"
+  )
+    return null;
   return provider.auth.status === "unauthenticated" ? "Sign in" : "Unavailable";
 }
 
@@ -102,10 +111,25 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
 
   const activeProvider = props.lockedProvider ?? props.provider;
   const shownProvider = props.lockedProvider ?? tab ?? activeProvider;
-  const ActiveIcon = PROVIDER_ICON_BY_PROVIDER[activeProvider];
-  const tabs = props.lockedProvider
-    ? AVAILABLE_PROVIDER_OPTIONS.filter((option) => option.value === props.lockedProvider)
-    : AVAILABLE_PROVIDER_OPTIONS;
+  const accounts = useMemo(() => providerAccounts(props.providers), [props.providers]);
+  const tabs = useMemo(
+    () =>
+      Array.from(accounts.values())
+        .filter((account) => !props.lockedProvider || props.lockedProvider === account.instanceId)
+        .map((account) => ({
+          value: account.instanceId as ProviderPickerKind,
+          label: accountTitle(
+            AVAILABLE_PROVIDER_OPTIONS.find((option) => option.value === account.instanceId)
+              ?.label ?? account.label,
+            account,
+          ),
+          driver: account.driver as ProviderPickerKind,
+          ordinal: account.total > 1 ? account.ordinal : null,
+        })),
+    [accounts, props.lockedProvider],
+  );
+  const activeTab = tabs.find((option) => option.value === activeProvider);
+  const ActiveIcon = PROVIDER_ICON_BY_PROVIDER[activeTab?.driver ?? activeProvider] ?? BotIcon;
   const selectedName =
     props.modelOptionsByProvider[activeProvider]?.find((option) => option.slug === props.model)
       ?.name ?? props.model;
@@ -117,6 +141,8 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
       const options = props.modelOptionsByProvider[provider] ?? [];
       const preferences = providerModelPreferences[provider as ProviderInstanceId];
       const snapshot = getProviderSnapshot(props.providers, provider);
+      if (unavailableReason(snapshot)) return [];
+      const label = tabs.find((option) => option.value === provider)?.label;
       const hidden = new Set(preferences?.hiddenModels);
       const custom = new Set(
         snapshot?.models.filter((model) => model.isCustom).map((model) => model.slug),
@@ -131,7 +157,13 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
         ? applyCustomModelOrdering(visible, preferences.modelOrder)
         : visible;
       return ordered
-        .filter((option) => !needle || option.name.toLowerCase().includes(needle))
+        .filter(
+          (option) =>
+            !needle ||
+            [option.name, option.slug, label].some((value) =>
+              value?.toLowerCase().includes(needle),
+            ),
+        )
         .map((option) => ({ provider, slug: option.slug, name: option.name }));
     });
   }, [
@@ -147,7 +179,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
 
   const instance = getProviderSnapshot(props.providers, activeProvider);
   const traits = deriveDescriptorTraits(
-    activeProvider as ProviderKind,
+    (instance?.driver ?? activeProvider) as ProviderKind,
     instance?.models ?? [],
     props.model,
     props.prompt ?? "",
@@ -169,7 +201,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
     // Nothing more to set for a model without thinking levels, so the choice closes the panel.
     const next = getProviderSnapshot(props.providers, row.provider);
     const more = deriveDescriptorTraits(
-      row.provider as ProviderKind,
+      (next?.driver ?? row.provider) as ProviderKind,
       next?.models ?? [],
       row.slug,
       props.prompt ?? "",
@@ -225,7 +257,11 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
             size="sm"
             variant={props.triggerVariant ?? "ghost"}
             aria-label={`${props.ariaLabel ?? "Model"}: ${selectedName}`}
-            aria-description={effort?.label}
+            aria-description={
+              [activeTab?.ordinal && activeTab.label, effort?.label].filter(Boolean).join(" · ") ||
+              undefined
+            }
+            title={activeTab?.label}
             data-model-picker-trigger="true"
             disabled={props.disabled}
             className={cn(
@@ -240,10 +276,18 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
             aria-hidden="true"
             className={cn(
               "size-4 shrink-0",
-              providerIconClassName(activeProvider, "text-muted-foreground/80"),
+              providerIconClassName(
+                activeTab?.driver ?? activeProvider,
+                "text-muted-foreground/80",
+              ),
               props.activeProviderIconClassName,
             )}
           />
+          {activeTab?.ordinal && (
+            <span aria-hidden="true" className="text-2xs tabular-nums">
+              {activeTab.ordinal}
+            </span>
+          )}
           <span className="min-w-0 truncate">
             {selectedName}
             {effort && !effort.bars ? ` · ${effort.label}` : ""}
@@ -264,7 +308,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
           {tabs.length > 1 ? (
             <div className="cmp-rail" role="tablist" aria-label="Provider">
               {tabs.map((option) => {
-                const Icon = PROVIDER_ICON_BY_PROVIDER[option.value];
+                const Icon = PROVIDER_ICON_BY_PROVIDER[option.driver] ?? BotIcon;
                 const reason = unavailableReason(
                   getProviderSnapshot(props.providers, option.value),
                 );
@@ -290,8 +334,13 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
                   >
                     <Icon
                       aria-hidden="true"
-                      className={cn("size-4", providerIconClassName(option.value, ""))}
+                      className={cn("size-4", providerIconClassName(option.driver, ""))}
                     />
+                    {option.ordinal && (
+                      <span aria-hidden="true" className="text-2xs tabular-nums">
+                        {option.ordinal}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -332,7 +381,9 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
             ) : (
               rows.map((row, index) => {
                 const selected = row.provider === activeProvider && row.slug === props.model;
-                const RowIcon = PROVIDER_ICON_BY_PROVIDER[row.provider];
+                const account = tabs.find((option) => option.value === row.provider);
+                const RowIcon =
+                  PROVIDER_ICON_BY_PROVIDER[account?.driver ?? row.provider] ?? BotIcon;
                 return (
                   <li key={`${row.provider}:${row.slug}`} role="presentation">
                     <button
@@ -348,6 +399,11 @@ export const CompactModelPicker = memo(function CompactModelPicker(props: {
                         <RowIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
                       ) : null}
                       <span className="min-w-0 flex-1 truncate">{row.name}</span>
+                      {query && account && (
+                        <span className="max-w-24 truncate text-xs text-muted-foreground">
+                          {account.label}
+                        </span>
+                      )}
                       {selected ? <CheckIcon aria-hidden="true" className="size-3.5" /> : null}
                     </button>
                   </li>

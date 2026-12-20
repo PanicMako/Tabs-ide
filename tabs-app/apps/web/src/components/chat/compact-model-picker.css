@@ -25,11 +25,14 @@
   display: none;
 }
 .cmp-tab {
-  display: grid;
-  width: 30px;
+  display: flex;
+  min-width: 30px;
   height: 28px;
-  flex: 1 0 30px;
-  place-items: center;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 5px;
   color: var(--muted-foreground);
   transition:
     background-color 120ms ease-out,

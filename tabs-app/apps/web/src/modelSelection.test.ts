@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@tabs/contracts";
 
-import { getAppModelOptions, resolveNewDraftModelSeed } from "./modelSelection";
+import {
+  getAppModelOptions,
+  getCustomModelOptionsByInstance,
+  resolveNewDraftModelSeed,
+} from "./modelSelection";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { makeAppModelSelection } from "./modelSelection";
 import { getDefaultServerModel, getProviderModels } from "./providerModels";
@@ -33,6 +37,24 @@ const copilotProvider: ServerProvider = {
 };
 
 describe("Copilot model selection", () => {
+  it("separates the catalogs of two instances of the same driver", () => {
+    const other = {
+      ...copilotProvider,
+      instanceId: ProviderInstanceId.make("copilot-office"),
+      models: [{ ...copilotProvider.models[0]!, slug: "work-only" }],
+    };
+    const byAccount = getCustomModelOptionsByInstance(
+      DEFAULT_UNIFIED_SETTINGS,
+      [copilotProvider, other],
+      other.instanceId,
+      "account-advertised-model",
+    );
+    expect(byAccount.get(other.instanceId)?.map((model) => model.slug)).toEqual(["work-only"]);
+    expect(byAccount.get(copilotProvider.instanceId)?.map((model) => model.slug)).toEqual([
+      "account-advertised-model",
+    ]);
+  });
+
   it("uses only the live account catalog", () => {
     const settings = {
       ...DEFAULT_UNIFIED_SETTINGS,

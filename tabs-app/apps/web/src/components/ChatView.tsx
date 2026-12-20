@@ -141,6 +141,7 @@ import {
   applyClaudePromptEffortPrefix,
   isClaudeUltrathinkPrompt,
   normalizeModelSlug,
+  modelSelectionsEqual,
   getProviderOptionDescriptors,
   splitClaudeUltrathinkPrefix,
 } from "@tabs/shared/model";
@@ -391,7 +392,11 @@ import {
   resolveSelectableProvider,
 } from "../providerModels";
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
-import { makeAppModelSelection, resolveAppModelSelection } from "../modelSelection";
+import {
+  getAppModelOptions,
+  makeAppModelSelection,
+  resolveAppModelSelection,
+} from "../modelSelection";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
   type ComposerImageAttachment,
@@ -487,6 +492,7 @@ import {
 } from "./chat/ContextWindowMeter.logic";
 import { buildExpandedImagePreview, ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { confirmProviderBilling } from "./chat/providerBilling";
 import { AVAILABLE_PROVIDER_OPTIONS } from "./chat/ProviderModelPicker";
 import { CompactModelPicker } from "./chat/CompactModelPicker";
 import { ModeAccessPicker } from "./chat/ModeAccessPicker";
@@ -1397,7 +1403,7 @@ export default function ChatView({
 
   const freshSessionKey = JSON.stringify([environmentId, threadId]);
   const freshSessionArmed = useFreshSessionArmed(freshSessionKey);
-  const dictationDraftKey = environmentId
+  const composerDraftKey = environmentId
     ? scopedComposerThreadId(environmentId, threadId)
     : threadId;
   const dictationActive = useComposerDictationSession(
@@ -1423,7 +1429,7 @@ export default function ChatView({
       const finishing = finishComposerDictationForSend(freshSessionKey);
       const dictatedText = finishing ? await finishing : undefined;
       if (dictatedText === null || composerScopeRef.current !== scopeForQueue) return;
-      const draftForQueue = useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey];
+      const draftForQueue = useComposerDraftStore.getState().draftsByThreadId[composerDraftKey];
       if (dictatedText !== undefined && draftForQueue?.prompt !== dictatedText) return;
       const dictatedDraft = dictatedText === undefined ? undefined : draftForQueue;
       const imagesForQueue = dictatedDraft?.images ?? composerImages;
@@ -1447,13 +1453,27 @@ export default function ChatView({
 
       if (!hasSendableContent || ["/clear", "/compact"].includes(trimmed.toLowerCase())) return;
       const providerForQueue = modelForQueue?.instanceId;
-      const queueProviderDriver = providerForQueue
-        ? (getProviderSnapshot(
+      const queueAccount = providerForQueue
+        ? getProviderSnapshot(
             queryClient.getQueryData(serverConfigQueryOptions(environmentId).queryKey)?.providers ??
               EMPTY_PROVIDERS,
             providerForQueue,
-          )?.driver ?? providerForQueue)
+          )
         : undefined;
+      if (
+        providerForQueue &&
+        (!queueAccount?.enabled || queueAccount.availability === "unavailable")
+      ) {
+        toastManager.add({
+          type: "warning",
+          title: "Choose an available account before queueing a message",
+        });
+        return;
+      }
+      if (queueAccount && !(await confirmProviderBilling(environmentId, queueAccount, confirm)))
+        return;
+      if (composerScopeRef.current !== scopeForQueue) return;
+      const queueProviderDriver = queueAccount?.driver ?? providerForQueue;
       const queuedText = workspaceActionPrompt(
         appendReviewCommentsToPrompt(
           previewAnnotationsForQueue.reduce(
@@ -1562,7 +1582,7 @@ export default function ChatView({
       // Leave a newer draft or a newly selected thread intact after serialization.
       if (
         composerScopeRef.current !== scopeForQueue ||
-        useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey] !== draftForQueue ||
+        useComposerDraftStore.getState().draftsByThreadId[composerDraftKey] !== draftForQueue ||
         (dictatedText === undefined && promptRef.current !== promptForQueue)
       )
         return;
@@ -1612,7 +1632,8 @@ export default function ChatView({
       composerPreviewAnnotations,
       composerReviewComments,
       composerTerminalContexts,
-      dictationDraftKey,
+      composerDraftKey,
+      confirm,
       enqueueMessage,
       environmentId,
       freshSessionKey,
@@ -2051,8 +2072,6 @@ export default function ChatView({
     environmentId,
   ]);
 
-  const sessionProvider = activeThread?.session?.provider ?? null;
-  const selectedProviderByThreadId = composerDraft.activeProvider ?? null;
   const threadProvider =
     activeThread?.modelSelection.instanceId ??
     activeProject?.defaultModelSelection?.instanceId ??
@@ -2063,12 +2082,10 @@ export default function ChatView({
       activeThread.messages.length > 0 ||
       activeThread.session !== null),
   );
-  const lockedProvider: ProviderKind | null = hasThreadStarted
-    ? ((sessionProvider ??
-        threadProvider ??
-        selectedProviderByThreadId ??
-        null) as ProviderKind | null)
-    : null;
+  // A runtime session names a driver, not an account. Only an explicit, pending
+  // selection can take precedence over the server's choice in a conversation.
+  const selectedProviderByThreadId =
+    !hasThreadStarted || composerDraft.modelSelectionExplicit ? composerDraft.activeProvider : null;
   const providerStatuses = serverConfigQuery.data?.providers ?? EMPTY_PROVIDERS;
   useEffect(() => {
     if (!threadApi) return;
@@ -2093,17 +2110,16 @@ export default function ChatView({
           now: Date.now(),
         })
       : null;
-  const unlockedSelectedProvider = resolveSelectableProvider(
-    providerStatuses,
-    selectedProviderByThreadId ??
-      usageFallback?.instanceId ??
-      (isLocalDraftThread ? draftDefaultSelection?.instanceId : threadProvider) ??
-      settingsDefaultProvider,
-  );
-  const selectedProvider: ProviderKind = (lockedProvider ??
-    unlockedSelectedProvider) as ProviderKind;
+  // Automatic fallback is for new, uncommitted defaults only. Never send a
+  // conversation through a different subscription if the chosen one disappears.
+  const selectedProvider = (selectedProviderByThreadId ??
+    (isLocalDraftThread ? null : threadProvider) ??
+    resolveSelectableProvider(
+      providerStatuses,
+      usageFallback?.instanceId ?? draftDefaultSelection?.instanceId ?? settingsDefaultProvider,
+    )) as ProviderKind;
   const { modelOptions: composerModelOptions, selectedModel } = useEffectiveComposerModelState({
-    threadId: environmentId ? scopedComposerThreadId(environmentId, threadId) : threadId,
+    threadId: composerDraftKey,
     providers: providerStatuses,
     selectedProvider,
     threadModelSelection:
@@ -2130,6 +2146,19 @@ export default function ChatView({
     () => makeAppModelSelection(selectedProvider, selectedModel, selectedModelOptionsForDispatch),
     [selectedModel, selectedModelOptionsForDispatch, selectedProvider],
   );
+  const pendingPick =
+    composerDraft.modelSelectionExplicit && composerDraft.activeProvider
+      ? composerDraft.modelSelectionByProvider[composerDraft.activeProvider]
+      : undefined;
+  useEffect(() => {
+    if (!serverThread || !pendingPick) return;
+    if (
+      modelSelectionsEqual(serverThread.modelSelection, pendingPick) ||
+      modelSelectionsEqual(serverThread.modelSelection, selectedModelSelection)
+    ) {
+      useComposerDraftStore.getState().releaseModelSelection(composerDraftKey, pendingPick);
+    }
+  }, [composerDraftKey, pendingPick, selectedModelSelection, serverThread]);
   queueModelSelectionRef.current = selectedModelSelection;
   // The surface chooser starts side chats with what this composer shows.
   const sideChatSettingsRef = useRef({ runtimeMode, modelSelection: selectedModelSelection });
@@ -3275,12 +3304,16 @@ export default function ChatView({
     const result: Partial<
       Record<ProviderPickerKind, ReadonlyArray<{ slug: string; name: string }>>
     > = {};
-    for (const option of AVAILABLE_PROVIDER_OPTIONS) {
-      result[option.value] =
-        providerStatuses.find((provider) => provider.instanceId === option.value)?.models ?? [];
+    for (const snapshot of providerStatuses) {
+      if (!snapshot.enabled || snapshot.capabilities?.agentSessions === "unsupported") continue;
+      result[snapshot.instanceId as ProviderPickerKind] = getAppModelOptions(
+        settings,
+        providerStatuses,
+        snapshot.instanceId,
+      );
     }
     return result;
-  }, [providerStatuses]);
+  }, [providerStatuses, settings]);
   const selectedModelForPickerWithCustomFallback = useMemo(() => {
     const currentOptions = modelOptionsByProvider[selectedProvider] ?? [];
     return currentOptions.some((option) => option.slug === selectedModelForPicker)
@@ -3304,20 +3337,20 @@ export default function ChatView({
   );
   const searchableModelOptions = useMemo(
     () =>
-      AVAILABLE_PROVIDER_OPTIONS.filter(
-        (option) => lockedProvider === null || option.value === lockedProvider,
-      ).flatMap((option) =>
-        (modelOptionsByProvider[option.value] ?? []).map(({ slug, name }) => ({
-          provider: option.value,
-          providerLabel: option.label,
+      providerStatuses.flatMap((snapshot) => {
+        const provider = snapshot.instanceId as ProviderPickerKind;
+        const providerLabel = snapshot.displayName?.trim() || snapshot.instanceId;
+        return (modelOptionsByProvider[provider] ?? []).map(({ slug, name }) => ({
+          provider,
+          providerLabel,
           slug,
           name,
           searchSlug: slug.toLowerCase(),
           searchName: name.toLowerCase(),
-          searchProvider: option.label.toLowerCase(),
-        })),
-      ),
-    [lockedProvider, modelOptionsByProvider],
+          searchProvider: (providerLabel + " " + provider).toLowerCase(),
+        }));
+      }),
+    [providerStatuses, modelOptionsByProvider],
   );
   const providerStatusBannerKey = getProviderStatusBannerKey(activeProviderStatus);
   const [dismissedProviderStatusBannerKey, setDismissedProviderStatusBannerKey] = useState<
@@ -3338,11 +3371,11 @@ export default function ChatView({
     if (!activeProviderStatus) return false;
     return (
       providerSupportsManualCompaction(activeProviderStatus) ||
-      selectedProvider === "codex" ||
-      selectedProvider === "claudeAgent" ||
-      selectedProvider === "opencode"
+      activeProviderStatus.driver === "codex" ||
+      activeProviderStatus.driver === "claudeAgent" ||
+      activeProviderStatus.driver === "opencode"
     );
-  }, [activeProviderStatus, selectedProvider]);
+  }, [activeProviderStatus]);
 
   const activeThreadHasConversation =
     activeThread?.messages.some(
@@ -3999,12 +4032,12 @@ export default function ChatView({
       readText: () => {
         const store = useComposerDraftStore.getState();
         const exists =
-          store.draftThreadsByThreadId[dictationDraftKey] ||
+          store.draftThreadsByThreadId[composerDraftKey] ||
           appAtomRegistry
             .get(threadsAtom)
             .some((thread) => thread.id === threadId && thread.environmentId === environmentId);
         return exists
-          ? ((store.draftsByThreadId[dictationDraftKey] ?? store.draftsByThreadId[threadId])
+          ? ((store.draftsByThreadId[composerDraftKey] ?? store.draftsByThreadId[threadId])
               ?.prompt ?? "")
           : null;
       },
@@ -4013,7 +4046,7 @@ export default function ChatView({
         void navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
       },
     };
-  }, [compact, dictationDraftKey, environmentId, navigate, setPrompt, threadId]);
+  }, [compact, composerDraftKey, environmentId, navigate, setPrompt, threadId]);
   const setTerminalOpen = useCallback(
     (open: boolean) => {
       if (!activeThreadId) return;
@@ -4283,7 +4316,6 @@ export default function ChatView({
     async (input: {
       threadId: ThreadId;
       createdAt: string;
-      modelSelection?: ModelSelection;
       runtimeMode: RuntimeMode;
       interactionMode: ProviderInteractionMode;
     }) => {
@@ -4295,21 +4327,8 @@ export default function ChatView({
         return;
       }
 
-      if (
-        input.modelSelection !== undefined &&
-        (input.modelSelection.model !== serverThread.modelSelection.model ||
-          input.modelSelection.instanceId !== serverThread.modelSelection.instanceId ||
-          JSON.stringify(input.modelSelection.options ?? null) !==
-            JSON.stringify(serverThread.modelSelection.options ?? null))
-      ) {
-        await api.orchestration.dispatchCommand({
-          type: "thread.model-selection.set",
-          commandId: newCommandId(),
-          threadId: input.threadId,
-          modelSelection: input.modelSelection,
-        });
-      }
-
+      // message.dispatch carries the exact selection. A separate switch here
+      // could release a live session before intake accepts the user's message.
       if (input.runtimeMode !== serverThread.runtimeMode) {
         await api.orchestration.dispatchCommand({
           type: "thread.runtime-mode.set",
@@ -5833,7 +5852,6 @@ export default function ChatView({
       await persistThreadSettingsForNextTurn({
         threadId,
         createdAt,
-        modelSelection: selectedModelSelection,
         runtimeMode,
         interactionMode,
       });
@@ -6238,7 +6256,14 @@ export default function ChatView({
 
     // Check provider entitlement & authentication before initiating turn dispatch
     const activeProviderSnapshot = getProviderSnapshot(providerStatuses, selectedProvider);
-    if (activeProviderSnapshot?.capabilities?.agentSessions === "unsupported") {
+    if (!activeProviderSnapshot?.enabled || activeProviderSnapshot.availability === "unavailable") {
+      setThreadError(
+        activeThread.id,
+        "This account is unavailable on this machine. Choose an account in the model picker to continue.",
+      );
+      return;
+    }
+    if (activeProviderSnapshot.capabilities?.agentSessions === "unsupported") {
       setThreadError(
         activeThread.id,
         `${activeProviderSnapshot?.displayName ?? selectedProvider} provides text generation only. Select an agent provider to send this draft.`,
@@ -6269,27 +6294,9 @@ export default function ChatView({
       });
       return;
     }
-    const credentialSource = activeProviderSnapshot?.auth?.credentialSource;
-    if (
-      activeProviderSnapshot &&
-      credentialSource &&
-      ["api_key", "byok", "cloud_credential"].includes(credentialSource)
-    ) {
-      const confirmationKey = `tabs.billing-confirmed.${activeProviderSnapshot.instanceId ?? activeProviderSnapshot.driver}`;
-      if (window.localStorage.getItem(confirmationKey) !== "true") {
-        const billingLabel =
-          activeProviderSnapshot.auth.billingLabel ??
-          activeProviderSnapshot.auth.label ??
-          "usage-based credentials";
-        const confirmed = await confirm(
-          `${activeProviderSnapshot.displayName} is configured to use ${billingLabel}. ` +
-            "Requests may be billed separately from your existing subscription. " +
-            "Continue and remember this choice for this provider?",
-        );
-        if (!confirmed) return;
-        window.localStorage.setItem(confirmationKey, "true");
-      }
-    }
+    const billingScope = composerScopeRef.current;
+    if (!(await confirmProviderBilling(environmentId, activeProviderSnapshot, confirm))) return;
+    if (composerScopeRef.current !== billingScope) return;
 
     const threadIdForSend = activeThread.id;
     if (activeThreadIsSettled) {
@@ -6487,7 +6494,6 @@ export default function ChatView({
         await persistThreadSettingsForNextTurn({
           threadId: threadIdForSend,
           createdAt: messageCreatedAt,
-          ...(selectedModel ? { modelSelection: selectedModelSelection } : {}),
           runtimeMode,
           interactionMode,
         });
@@ -6517,7 +6523,7 @@ export default function ChatView({
       });
       if (!queued && freshContext) setFreshSessionArmed(freshSessionKey, false);
       const sameDraft = dictatedDraft
-        ? useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey] === dictatedDraft
+        ? useComposerDraftStore.getState().draftsByThreadId[composerDraftKey] === dictatedDraft
         : promptRef.current === promptForSend;
       if (!queued && sameDraft) {
         promptRef.current = "";
@@ -6609,7 +6615,7 @@ export default function ChatView({
       const startedScope = composerScopeRef.current;
       const text = await finishing;
       if (text === null || composerScopeRef.current !== startedScope) return false;
-      const draft = useComposerDraftStore.getState().draftsByThreadId[dictationDraftKey];
+      const draft = useComposerDraftStore.getState().draftsByThreadId[composerDraftKey];
       if (draft?.prompt !== text) return false;
       return await sendMessage(undefined, undefined, draft);
     } catch (error: unknown) {
@@ -7025,7 +7031,6 @@ export default function ChatView({
         await persistThreadSettingsForNextTurn({
           threadId: threadIdForSend,
           createdAt: messageCreatedAt,
-          modelSelection: selectedModelSelection,
           runtimeMode,
           interactionMode: nextInteractionMode,
         });
@@ -7205,6 +7210,36 @@ export default function ChatView({
     threadApi,
   ]);
 
+  const applyThreadModelPick = useCallback(() => {
+    if (isT3Worker || !threadApi || !serverThread) return;
+    const draft = useComposerDraftStore.getState().draftsByThreadId[composerDraftKey];
+    if (!draft?.modelSelectionExplicit || !draft.activeProvider) return;
+    const pick = draft.modelSelectionByProvider[draft.activeProvider];
+    // Another account may require a handoff. Leave outstanding questions and
+    // approvals on the current session until a message is actually submitted.
+    if (!pick || pick.instanceId !== serverThread.modelSelection.instanceId) return;
+    void threadApi.orchestration
+      .dispatchCommand({
+        type: "thread.model-selection.set",
+        commandId: newCommandId(),
+        threadId,
+        modelSelection: pick,
+      })
+      .catch((error: unknown) => {
+        const current = useComposerDraftStore.getState().draftsByThreadId[composerDraftKey];
+        if (
+          !current?.activeProvider ||
+          current.modelSelectionByProvider[current.activeProvider] !== pick
+        )
+          return;
+        toastManager.add({
+          type: "error",
+          title: "Could not save this model for the thread",
+          description: error instanceof Error ? error.message : "Try selecting it again.",
+        });
+      });
+  }, [composerDraftKey, isT3Worker, serverThread, threadApi, threadId]);
+
   const onProviderModelSelect = useCallback(
     (
       provider: ProviderPickerKind,
@@ -7212,29 +7247,29 @@ export default function ChatView({
       options?: ReadonlyArray<import("@tabs/contracts").ProviderOptionSelection>,
     ) => {
       if (!activeThread) return;
-      if (lockedProvider !== null && provider !== lockedProvider) {
-        scheduleComposerFocus();
+      const account = getProviderSnapshot(providerStatuses, provider);
+      if (
+        !account?.enabled ||
+        account.availability === "unavailable" ||
+        account.capabilities?.agentSessions === "unsupported"
+      ) {
+        toastManager.add({ type: "warning", title: "This account is unavailable on this machine" });
         return;
       }
-      const resolvedProvider = resolveSelectableProvider(providerStatuses, provider);
-      const resolvedModel = resolveAppModelSelection(
-        resolvedProvider,
-        settings,
-        providerStatuses,
-        model,
-      );
+      const resolvedModel = resolveAppModelSelection(provider, settings, providerStatuses, model);
       const nextModelSelection: ModelSelection = makeAppModelSelection(
-        resolvedProvider,
+        provider,
         resolvedModel,
         options,
       );
-      setComposerDraftModelSelection(activeThread.id, nextModelSelection);
+      setComposerDraftModelSelection(activeThread.id, nextModelSelection, { explicit: true });
       setStickyComposerModelSelection(nextModelSelection);
+      applyThreadModelPick();
       scheduleComposerFocus();
     },
     [
       activeThread,
-      lockedProvider,
+      applyThreadModelPick,
       scheduleComposerFocus,
       setComposerDraftModelSelection,
       setStickyComposerModelSelection,
@@ -7273,9 +7308,12 @@ export default function ChatView({
       setComposerProviderModelOptions(threadId, selectedProvider, nextOptions, {
         persistSticky: true,
         model: selectedModel,
+        explicit: true,
       });
+      applyThreadModelPick();
     },
     [
+      applyThreadModelPick,
       threadId,
       selectedProvider,
       selectedModel,
@@ -8388,7 +8426,7 @@ export default function ChatView({
       onOpenChange={setIsComposerModelPickerOpen}
       provider={selectedProvider}
       model={selectedModelForPickerWithCustomFallback}
-      lockedProvider={lockedProvider}
+      lockedProvider={null}
       providers={providerStatuses}
       modelOptionsByProvider={modelOptionsByProvider}
       modelOptions={composerModelOptions?.[selectedProvider]}
@@ -8407,7 +8445,7 @@ export default function ChatView({
       onOpenChange={setIsComposerModelPickerOpen}
       provider={selectedProvider}
       model={selectedModelForPickerWithCustomFallback}
-      lockedProvider={lockedProvider}
+      lockedProvider={null}
       providers={providerStatuses}
       prompt={prompt}
       onPromptChange={setPromptFromTraits}

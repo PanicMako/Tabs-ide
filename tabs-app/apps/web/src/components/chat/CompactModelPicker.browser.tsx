@@ -69,6 +69,33 @@ function mount(onModel = vi.fn(), onOptions = vi.fn()) {
 }
 
 describe("CompactModelPicker", () => {
+  it("distinguishes identical model slugs across accounts in a narrow composer", async () => {
+    const onModel = vi.fn();
+    const extra = makeTestServerProvider({
+      instanceId: "claude-team",
+      driver: "claudeAgent",
+      displayName: "Studio",
+      models: PROVIDERS[0]!.models,
+    });
+    await render(
+      <CompactModelPicker
+        provider={"claude-team" as import("../../session-logic").ProviderPickerKind}
+        model={"claude-opus-4-6" as ModelSlug}
+        lockedProvider={null}
+        providers={[...PROVIDERS, extra]}
+        modelOptionsByProvider={{ ...OPTIONS, [extra.instanceId]: OPTIONS.claudeAgent }}
+        onProviderModelChange={onModel}
+      />,
+    );
+    await page.getByRole("button", { name: /Claude Opus/ }).click();
+    await expect
+      .element(page.getByRole("tab", { name: "Studio 2" }))
+      .toHaveAttribute("aria-selected", "true");
+    await page.getByRole("textbox", { name: "Search models" }).fill("Haiku");
+    await page.getByRole("option", { name: /Haiku.*Studio 2/ }).click();
+    expect(onModel).toHaveBeenCalledWith("claude-team", "claude-haiku-4-5");
+  });
+
   it("shows the chosen model and sets its thinking level in the same panel", async () => {
     const onOptions = vi.fn();
     await mount(vi.fn(), onOptions);

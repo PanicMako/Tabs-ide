@@ -2,6 +2,19 @@
 
 The message box takes plain Markdown. Tabs can write the symbols for you.
 
+## Switch models or accounts
+
+Open the model name below your draft or type `/model`. Choose an account and a
+model. When you have several accounts for one provider, a small number beside
+the icon identifies the account. Hover over it to check its name.
+
+A model or effort change on the current account applies to the next turn.
+Selecting another account leaves the current session available for pending
+questions and approvals. You can change your mind before sending. When you
+send, Tabs continues the conversation on the chosen account on this machine.
+That account can receive earlier messages as context and may bill separately.
+If it becomes unavailable, choose another account before continuing.
+
 ## Formatting shortcuts
 
 Select some text and press:

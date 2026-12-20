@@ -5222,6 +5222,70 @@ describe("ChatView browser behavior (full app)", () => {
     }
   });
 
+  it("defers a second account until send and dispatches to that exact instance", async () => {
+    await using mounted = await mountChatView({
+      viewport: { name: "wide desktop", width: 1440, height: 1000 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-switch-account" as MessageId,
+        targetText: "Keep this context",
+      }),
+      configureFixture(fixture) {
+        const codex = fixture.serverConfig.providers.find((entry) => entry.instanceId === "codex")!;
+        fixture.serverConfig = {
+          ...fixture.serverConfig,
+          providers: [
+            ...fixture.serverConfig.providers,
+            {
+              ...codex,
+              instanceId: ProviderInstanceId.make("codex-office"),
+              displayName: "Office",
+            },
+          ],
+        };
+      },
+    });
+    const editor = await waitForComposerEditor();
+    const picker = mounted.host.querySelector<HTMLElement>("[data-model-picker-trigger]")!;
+    await userEvent.click(picker);
+    await page.getByRole("button", { name: "Office 2" }).click();
+    await page.getByText("gpt-5.4", { exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    expect(useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]).toMatchObject({
+      activeProvider: "codex-office",
+      modelSelectionExplicit: true,
+    });
+    expect(wsRequests.some((request) => request.type === "thread.model-selection.set")).toBe(false);
+    await userEvent.click(editor);
+    await userEvent.keyboard("Continue here{Enter}");
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "message.dispatch"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        modelSelection: { instanceId: "codex-office", model: "gpt-5.4" },
+      });
+    expect(wsRequests.some((request) => request.type === "thread.model-selection.set")).toBe(false);
+  });
+
+  it("applies a model change to the same account without sending a prompt", async () => {
+    await using mounted = await mountChatView({
+      viewport: { name: "wide desktop", width: 1440, height: 1000 },
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-switch-model" as MessageId,
+        targetText: "Change models",
+      }),
+    });
+    await waitForComposerEditor();
+    await userEvent.click(mounted.host.querySelector<HTMLElement>("[data-model-picker-trigger]")!);
+    await page.getByText("gpt-5.4", { exact: true }).click();
+    await expect
+      .poll(() => wsRequests.find((request) => request.type === "thread.model-selection.set"))
+      .toMatchObject({
+        threadId: THREAD_ID,
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      });
+    expect(wsRequests.some((request) => request.type === "message.dispatch")).toBe(false);
+  });
+
   it("snapshots sticky codex settings into a new draft thread", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {

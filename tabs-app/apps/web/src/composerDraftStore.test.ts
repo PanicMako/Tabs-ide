@@ -880,6 +880,28 @@ describe("composerDraftStore modelSelection", () => {
     resetComposerDraftStore();
   });
 
+  it("keeps a newer explicit pick and the draft when a previous save completes", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadId, "Do not lose me");
+    store.setModelSelection(threadId, modelSelection("codex", "gpt-5.4"), { explicit: true });
+    const draft = () => useComposerDraftStore.getState().draftsByThreadId[threadId]!;
+    const first = draft().modelSelectionByProvider.codex!;
+    store.setProviderModelOptions(threadId, "codex", [{ id: "reasoningEffort", value: "high" }], {
+      explicit: true,
+      model: "gpt-5.4",
+    });
+    store.releaseModelSelection(threadId, first);
+    expect(draft().modelSelectionExplicit).toBe(true);
+    expect(draft().modelSelectionByProvider.codex?.options?.[0]?.value).toBe("high");
+    store.releaseModelSelection(threadId, draft().modelSelectionByProvider.codex!);
+    expect(draft()).toMatchObject({
+      activeProvider: null,
+      modelSelectionByProvider: {},
+      prompt: "Do not lose me",
+    });
+    expect(draft().modelSelectionExplicit).toBeUndefined();
+  });
+
   it("stores a model selection in the draft", () => {
     const store = useComposerDraftStore.getState();
     store.setModelSelection(

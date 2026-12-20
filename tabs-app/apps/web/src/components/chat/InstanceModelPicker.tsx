@@ -14,15 +14,12 @@ import { CompactModelPicker } from "./CompactModelPicker";
 /** Width below which the Fused picker's popup (about 40rem) no longer fits comfortably. */
 const FULL_PICKER_MIN_WIDTH_PX = 900;
 
-/** The provider account a picker `kind` (an instance id or a driver) points at. */
+/** A picker value identifies exactly one account, even if several share a driver. */
 export function instanceForKind(
   providers: ReadonlyArray<ServerProvider>,
   kind: string,
 ): ServerProvider | undefined {
-  return (
-    providers.find((provider) => provider.instanceId === kind) ??
-    providers.find((provider) => provider.driver === kind)
-  );
+  return providers.find((provider) => provider.instanceId === kind);
 }
 
 /** A model choice on one provider account, carrying its thinking-level options when it has any. */
@@ -68,7 +65,7 @@ export function InstanceModelPicker(props: {
     const map: Partial<Record<ProviderPickerKind, ReadonlyArray<{ slug: string; name: string }>>> =
       {};
     for (const provider of props.providers) {
-      map[provider.driver as ProviderPickerKind] = provider.models.map(({ slug, name }) => ({
+      map[provider.instanceId as ProviderPickerKind] = provider.models.map(({ slug, name }) => ({
         slug,
         name,
       }));
@@ -77,7 +74,7 @@ export function InstanceModelPicker(props: {
   }, [props.providers]);
   if (!instance) return null;
 
-  const kind = instance.driver as ProviderPickerKind;
+  const kind = (props.value?.instanceId ?? instance.instanceId) as ProviderPickerKind;
   const model = (props.value?.model ?? instance.models[0]?.slug ?? "") as ModelSlug;
   const options = props.value?.options as ReadonlyArray<ProviderOptionSelection> | undefined;
   const choose = (nextKind: string, nextModel: string, nextOptions?: typeof options) => {
@@ -99,7 +96,7 @@ export function InstanceModelPicker(props: {
         ariaLabel={props.ariaLabel}
         {...(props.triggerClassName ? { triggerClassName: props.triggerClassName } : {})}
         onProviderModelChange={(nextKind, nextModel) => choose(nextKind, nextModel)}
-        onModelOptionsChange={(next) => choose(instance.instanceId, model, next)}
+        onModelOptionsChange={(next) => choose(kind, model, next)}
       />
     );
   }
@@ -119,7 +116,7 @@ export function InstanceModelPicker(props: {
       onProviderModelChange={(nextKind, nextModel, nextOptions) =>
         choose(nextKind, nextModel, nextOptions)
       }
-      onModelOptionsChange={(next) => choose(instance.instanceId, model, next)}
+      onModelOptionsChange={(next) => choose(kind, model, next)}
     />
   );
 }

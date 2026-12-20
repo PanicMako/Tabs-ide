@@ -168,7 +168,8 @@ export function getAppModelOptions(
       .map((model) => model.slug),
   );
 
-  const customModels = AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(provider)
+  const driver = providers.find((entry) => entry.instanceId === provider)?.driver ?? provider;
+  const customModels = AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(driver)
     ? []
     : ((settings.providers as Record<string, { customModels?: ReadonlyArray<string> }>)?.[provider]
         ?.customModels ?? []);
@@ -190,7 +191,7 @@ export function getAppModelOptions(
     typeof trimmedSelectedModel === "string" &&
     options.some((option) => option.name.toLowerCase() === trimmedSelectedModel);
   if (
-    !AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(provider) &&
+    !AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(driver) &&
     normalizedSelectedModel &&
     !seen.has(normalizedSelectedModel) &&
     !selectedModelMatchesExistingName
@@ -322,7 +323,7 @@ export function getCustomModelOptionsByInstance(
       getAppModelOptions(
         settings,
         providers,
-        entry.driverKind as string,
+        entry.instanceId,
         _selectedInstanceId === entry.instanceId ? _selectedModel : undefined,
       ),
     );

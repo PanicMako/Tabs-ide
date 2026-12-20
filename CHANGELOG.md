@@ -2,6 +2,10 @@
 
 All notable changes to Tabs IDE will be documented in this file.
 
+## [Unreleased]
+
+- Switch models, subscriptions or providers inside a conversation. Both composer sizes show the account in use. A different account takes over when you send your next message.
+
 ## [v2.16.0] - 2026-12-19
 
 ### Choose how an agent works with your desktop
