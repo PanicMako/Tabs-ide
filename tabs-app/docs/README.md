@@ -27,7 +27,8 @@ explain. Most code changes do not need one.
 
 - [Release checklist](./release.md)
 - [Code OSS parity](./code-oss-parity.md)
-- [T3 Code parity](./t3-parity.md) and [parity brief](./t3-parity-brief.md)
+- [December desktop parity ledger](./t3-parity-2026-12.md)
+- [November parity inventory](./t3-parity.md) and [original brief](./t3-parity-brief.md)
 - [Provider process lifecycle](./provider-process-lifecycle.md)
 - [Usage analytics](./usage-analytics.md)
 - [Storage maintenance](./storage-maintenance.md)
