@@ -785,19 +785,24 @@ describe("PiAdapterV2", () => {
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
-      const budget = (model: string) =>
+      const budget = (model: string, nativeContextEstimate = 307_543, tokenCap = 16_000) =>
         handoffBudget({
-          tokenCap: 16_000,
+          tokenCap,
           userText: "$handoff",
           attachments: [],
           providerThread,
-          nativeContextEstimate: 307_543,
+          nativeContextEstimate,
           modelContextWindow: runtime.getModelContextWindow?.(modelSelection(model)),
         });
-      assert.equal(budget("default"), 16_000);
-      assert.equal(budget("anthropic/large"), 16_000);
+      // The cap is in tokens. The result is the space for encoded history in bytes.
+      assert.equal(budget("default"), 64_000);
+      assert.equal(budget("default", 307_543, 2_048), 8_192);
+      assert.equal(budget("anthropic/large"), 64_000);
       assert.equal(runtime.getModelContextWindow?.(modelSelection("anthropic/small")), 32_000);
       assert.equal(budget("anthropic/small"), 0);
+      // In the 32k window Pi must keep half for work and ten bytes for the JSON prompt.
+      assert.equal(budget("anthropic/small", 0), 15_990);
+      assert.equal(budget("anthropic/small", 15_990), 0);
       assert.isUndefined(runtime.getModelContextWindow?.(modelSelection("anthropic/unknown")));
       assert.isUndefined(
         runtime.getModelContextWindow?.({
@@ -817,6 +822,8 @@ describe("PiAdapterV2", () => {
         existingProviderThread: { ...providerThread, nativeThreadRef: null },
       });
       assert.equal(runtime.getModelContextWindow?.(modelSelection("default")), 32_000);
+      assert.equal(budget("default"), 0);
+      assert.equal(budget("default", 0), 15_990);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
