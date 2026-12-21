@@ -10,6 +10,7 @@ import {
   AcpRegistryProbeResult,
   AcpRegistrySearchAgent,
   AcpRegistrySearchInput,
+  AcpRegistrySearchResult,
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
 } from "./acpRegistry.ts";
@@ -58,6 +59,32 @@ describe("ACP Registry contracts", () => {
         prepared: true,
       }),
     ).toMatchObject({ agentId: "codex-acp", distribution: "npx", prepared: true });
+  });
+
+  it("limits explicit browsing to a valid catalog size and accepts old callers", () => {
+    expect(decodeSearchInput({ query: "" })).toEqual({ query: "" });
+    for (const limit of [1, 20, 512]) {
+      expect(decodeSearchInput({ query: "", limit })).toEqual({ query: "", limit });
+    }
+    for (const limit of [-1, 0, 1.5, 513, "20", null]) {
+      expect(() => decodeSearchInput({ query: "", limit })).toThrow();
+    }
+    const agent = {
+      id: "a",
+      name: "A",
+      description: "",
+      version: "1",
+      authors: [],
+      license: null,
+      icon: null,
+      website: null,
+      repository: null,
+      distribution: "binary",
+      integrity: "registry",
+    };
+    const decode = Schema.decodeUnknownSync(AcpRegistrySearchResult);
+    expect(decode({ agents: Array(512).fill(agent) }).agents).toHaveLength(512);
+    expect(() => decode({ agents: Array(513).fill(agent) })).toThrow();
   });
 
   it("rejects oversized queries and result metadata", () => {

@@ -1,3 +1,4 @@
+import { ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH } from "@tabs/contracts";
 import type {
   AcpRegistrySearchAgent,
   ManagedPolicySummary,
@@ -13,7 +14,7 @@ import {
   SearchIcon,
   TerminalSquareIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 
 import { RegistryAgentIcon } from "./RegistryAgentIcon";
 import { ProviderAccentPicker } from "./ProviderAccentPicker";
@@ -75,6 +76,86 @@ type Choice =
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+const REGISTRY_PAGE_SIZE = 32;
+
+const RegistryEntries = memo(function RegistryEntries({
+  agents,
+  added,
+  preparingId,
+  onPrepare,
+}: {
+  agents: ReadonlyArray<AcpRegistrySearchAgent>;
+  added: ReadonlySet<string>;
+  preparingId: string | null;
+  onPrepare: (agent: AcpRegistrySearchAgent) => Promise<void>;
+}) {
+  const [count, setCount] = useState(REGISTRY_PAGE_SIZE);
+  const focusAgent = useRef<string | undefined>(undefined);
+  const next = Math.min(agents.length - count, REGISTRY_PAGE_SIZE);
+  return (
+    <ul
+      aria-label="Compatible agents"
+      className="max-h-64 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70"
+    >
+      {agents.slice(0, count).map((agent) => {
+        const isAdded = added.has(agent.id);
+        const preparing = preparingId === agent.id;
+        const action = isAdded ? "Add another" : "Add";
+        return (
+          <li key={agent.id} className="flex items-center gap-3 px-3 py-2.5">
+            <RegistryAgentIcon url={agent.icon} />
+            <div className="min-w-0 flex-1">
+              <div dir="auto" className="truncate text-sm font-medium">
+                {agent.name}
+              </div>
+              {agent.description && (
+                <div dir="auto" className="truncate text-xs text-muted-foreground">
+                  {agent.description}
+                </div>
+              )}
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={`${preparing ? "Preparing" : action} ${agent.name}`}
+              ref={(button) => {
+                if (button && focusAgent.current === agent.id) {
+                  focusAgent.current = undefined;
+                  button.focus();
+                }
+              }}
+              disabled={preparingId !== null}
+              onClick={() => void onPrepare(agent)}
+            >
+              {preparing ? (
+                <LoaderCircleIcon className="size-3 animate-spin" aria-hidden />
+              ) : (
+                action
+              )}
+            </Button>
+          </li>
+        );
+      })}
+      {next > 0 && (
+        <li className="p-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full"
+            disabled={preparingId !== null}
+            onClick={() => {
+              focusAgent.current = agents[count]?.id;
+              setCount(count + next);
+            }}
+          >
+            Show {next} more
+          </Button>
+        </li>
+      )}
+    </ul>
+  );
+});
+
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim() ? error.message : fallback;
 }
@@ -99,6 +180,7 @@ export function AddProviderDialog(props: {
   const [choice, setChoice] = useState<Choice | null>(null);
   const [query, setQuery] = useState("");
   const [agents, setAgents] = useState<ReadonlyArray<AcpRegistrySearchAgent>>([]);
+  const [completedQuery, setCompletedQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [preparingId, setPreparingId] = useState<string | null>(null);
@@ -161,35 +243,49 @@ export function AddProviderDialog(props: {
     [],
   );
 
+  const searchInput = useRef<HTMLInputElement>(null);
+  const [submission, setSubmission] = useState<{ query: string } | null>(null);
+  const searchTerm = query.trim();
+  const submitSearch = () => setSubmission({ query: searchTerm });
+
   // Opening account setup alone must not contact a third-party registry.
   useEffect(() => {
     if (!props.open || choice !== null || !acpAllowed || !registryOpen) return;
     let cancelled = false;
     setSearching(true);
-    const timer = window.setTimeout(() => {
-      Promise.resolve()
-        .then(() =>
-          cancelled ? { agents: [] } : getRegistry().searchAcpRegistry({ query: query.trim() }),
-        )
-        .then((result) => {
-          if (cancelled) return;
-          setAgents(result.agents);
-          setSearchError(null);
-        })
-        .catch((cause) => {
-          if (cancelled) return;
-          setAgents([]);
-          setSearchError(errorText(cause, "Could not reach the ACP registry."));
-        })
-        .finally(() => {
-          if (!cancelled) setSearching(false);
-        });
-    }, SEARCH_DEBOUNCE_MS);
+    setSearchError(null);
+    const timer = window.setTimeout(
+      () => {
+        Promise.resolve()
+          .then(() =>
+            cancelled
+              ? { agents: [] }
+              : getRegistry().searchAcpRegistry({
+                  query: searchTerm,
+                  limit: ACP_REGISTRY_MAX_AGENTS,
+                }),
+          )
+          .then((result) => {
+            if (cancelled) return;
+            setAgents(result.agents);
+            setCompletedQuery(searchTerm);
+          })
+          .catch((cause) => {
+            if (cancelled) return;
+            setAgents([]);
+            setSearchError(errorText(cause, "Could not reach the ACP registry."));
+          })
+          .finally(() => {
+            if (!cancelled) setSearching(false);
+          });
+      },
+      !searchTerm || submission?.query === searchTerm ? 0 : SEARCH_DEBOUNCE_MS,
+    );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [props.open, choice, query, acpAllowed, registryOpen, getRegistry]);
+  }, [props.open, choice, searchTerm, submission, acpAllowed, registryOpen, getRegistry]);
 
   const needle = query.trim().toLowerCase();
   const builtIns = BUILT_IN_CHOICES.filter(
@@ -214,27 +310,30 @@ export function AddProviderDialog(props: {
     setError(null);
   };
 
-  const startRegistry = async (agent: AcpRegistrySearchAgent) => {
-    const request = ++requestId.current;
-    setPreparingId(agent.id);
-    setError(null);
-    try {
-      const prepared = await getRegistry().prepareAcpRegistryAgent({
-        agentId: agent.id,
-      });
-      if (requestId.current !== request) return;
-      setName(agent.name);
-      setChoice({
-        kind: "registry",
-        agent: { ...agent, version: prepared.version, distribution: prepared.distribution },
-      });
-    } catch (cause) {
-      if (requestId.current !== request) return;
-      setError(errorText(cause, `Could not prepare ${agent.name}.`));
-    } finally {
-      if (requestId.current === request) setPreparingId(null);
-    }
-  };
+  const startRegistry = useCallback(
+    async (agent: AcpRegistrySearchAgent) => {
+      const request = ++requestId.current;
+      setPreparingId(agent.id);
+      setError(null);
+      try {
+        const prepared = await getRegistry().prepareAcpRegistryAgent({
+          agentId: agent.id,
+        });
+        if (requestId.current !== request) return;
+        setName(agent.name);
+        setChoice({
+          kind: "registry",
+          agent: { ...agent, version: prepared.version, distribution: prepared.distribution },
+        });
+      } catch (cause) {
+        if (requestId.current !== request) return;
+        setError(errorText(cause, `Could not prepare ${agent.name}.`));
+      } finally {
+        if (requestId.current === request) setPreparingId(null);
+      }
+    },
+    [getRegistry],
+  );
 
   const driver = choice?.kind === "builtIn" ? choice.choice.driver : "acpRegistry";
   const instanceId = idOverride ?? availableInstanceId(driver, name, props.takenIds);
@@ -339,20 +438,123 @@ export function AddProviderDialog(props: {
                 <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <input
                   autoFocus
-                  maxLength={120}
+                  ref={searchInput}
+                  disabled={busy}
+                  maxLength={ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH}
                   aria-label="Find a provider or agent"
                   placeholder="Search providers and agents…"
                   className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
                   value={query}
-                  onChange={(event) => setQuery(event.target.value.slice(0, 120))}
+                  onChange={(event) => {
+                    setSubmission(null);
+                    setError(null);
+                    setQuery(event.target.value.slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH));
+                  }}
                   onKeyDown={(event) => {
-                    if (event.key !== "Escape" || !query || event.nativeEvent.isComposing) return;
-                    event.preventDefault();
+                    if (
+                      event.defaultPrevented ||
+                      event.shiftKey ||
+                      event.ctrlKey ||
+                      event.altKey ||
+                      event.metaKey
+                    )
+                      return;
+                    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+                    if (
+                      event.key === "Enter" &&
+                      registryOpen &&
+                      acpAllowed &&
+                      !composing &&
+                      !event.repeat
+                    ) {
+                      event.preventDefault();
+                      submitSearch();
+                      return;
+                    }
+                    if (event.key !== "Escape" || (!query && !composing && !event.repeat)) return;
                     event.stopPropagation();
+                    if (composing) return;
+                    event.preventDefault();
                     setQuery("");
+                    setSubmission(null);
+                    setError(null);
                   }}
                 />
               </label>
+              {acpAllowed && registryOpen ? (
+                <section aria-label="ACP registry" className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                      ACP registry
+                      <span role="status" aria-live="polite">
+                        {searching ? (
+                          <>
+                            <LoaderCircleIcon className="inline size-3 animate-spin" aria-hidden />
+                            <span className="sr-only">Searching for agents</span>
+                          </>
+                        ) : searchError ? null : (
+                          <span className="tabular-nums">
+                            {agents.length}
+                            <span className="sr-only">
+                              {" "}
+                              compatible {agents.length === 1 ? "agent" : "agents"}
+                            </span>
+                          </span>
+                        )}
+                      </span>
+                    </h3>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        setRegistryOpen(false);
+                        setAgents([]);
+                        setError(null);
+                        searchInput.current?.focus();
+                      }}
+                    >
+                      Close registry
+                    </Button>
+                  </div>
+                  {error ? (
+                    <Alert variant="error">
+                      <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                  ) : null}
+                  {searchError ? (
+                    <div className="flex items-center gap-2">
+                      <p role="status" className="flex-1 text-xs text-muted-foreground">
+                        {searchError} Built-in providers and local commands still work.
+                      </p>
+                      <Button variant="outline" size="xs" onClick={submitSearch}>
+                        Try again
+                      </Button>
+                    </div>
+                  ) : agents.length === 0 ? (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {searching
+                        ? "Searching the registry…"
+                        : searchTerm
+                          ? `No registry agents match “${searchTerm}”.`
+                          : "No compatible registry agents found."}
+                    </p>
+                  ) : (
+                    <fieldset
+                      className="min-w-0"
+                      disabled={searching || completedQuery !== searchTerm}
+                    >
+                      <RegistryEntries
+                        key={completedQuery}
+                        agents={agents}
+                        added={added}
+                        preparingId={preparingId}
+                        onPrepare={startRegistry}
+                      />
+                    </fieldset>
+                  )}
+                </section>
+              ) : null}
               {builtIns.length > 0 ? (
                 <section className="space-y-2">
                   <h3 className="text-xs font-medium text-muted-foreground">Providers</h3>
@@ -389,64 +591,15 @@ export function AddProviderDialog(props: {
                 <Button
                   variant="outline"
                   className="w-full justify-between"
-                  onClick={() => setRegistryOpen(true)}
+                  onClick={() => {
+                    setRegistryOpen(true);
+                    submitSearch();
+                    searchInput.current?.focus();
+                  }}
                 >
                   Browse ACP registry <ChevronRightIcon aria-hidden className="size-4" />
                 </Button>
               ) : null}
-              <section hidden={!acpAllowed || !registryOpen} className="space-y-2">
-                <h3 className="text-xs font-medium text-muted-foreground">
-                  ACP registry
-                  {searching ? (
-                    <LoaderCircleIcon className="ml-1.5 inline size-3 animate-spin" aria-hidden />
-                  ) : null}
-                </h3>
-                {error ? (
-                  <Alert variant="error">
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                ) : null}
-                {searchError ? (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    {searchError} Built-in providers and local commands still work.
-                  </p>
-                ) : agents.length === 0 && !searching ? (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    No registry agents match “{query.trim()}”.
-                  </p>
-                ) : (
-                  <ul className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70">
-                    {agents.map((agent) => {
-                      const isAdded = added.has(agent.id);
-                      return (
-                        <li key={agent.id} className="flex items-center gap-3 px-3 py-2.5">
-                          <RegistryAgentIcon url={agent.icon} />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium">{agent.name}</div>
-                            <div className="truncate text-xs text-muted-foreground">
-                              {agent.description}
-                            </div>
-                          </div>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={preparingId !== null}
-                            onClick={() => void startRegistry(agent)}
-                          >
-                            {preparingId === agent.id ? (
-                              <LoaderCircleIcon className="size-3 animate-spin" aria-hidden />
-                            ) : isAdded ? (
-                              "Add another"
-                            ) : (
-                              "Add"
-                            )}
-                          </Button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
               {showLocal ? (
                 <>
                   <button

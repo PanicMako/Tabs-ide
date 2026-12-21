@@ -1,4 +1,5 @@
 import {
+  ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
   TrimmedNonEmptyString,
@@ -48,7 +49,9 @@ const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest
 const MAX_REGISTRY_BYTES = 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
-const MAX_SEARCH_RESULTS = 20;
+// Existing clients decode at most 20 results unless they opt into a larger catalog.
+const DEFAULT_SEARCH_LIMIT = 20;
+const SEARCH_INDEX_TTL_MS = 5 * 60 * 1_000;
 const REGISTRY_REQUEST_TIMEOUT = "30 seconds";
 const ARCHIVE_REQUEST_TIMEOUT = "20 minutes";
 const PACKAGE_INSTALL_TIMEOUT = "20 minutes";
@@ -167,7 +170,7 @@ type AcpRegistryPackageInstallReceipt = typeof AcpRegistryPackageInstallReceipt.
 
 const AcpRegistryIndexEnvelope = Schema.Struct({
   version: BoundedVersion,
-  agents: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(512)),
+  agents: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(ACP_REGISTRY_MAX_AGENTS)),
 });
 export interface AcpRegistryIndex {
   readonly version: string;
@@ -625,8 +628,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ? packageInstallRoot(agent, distribution)
       : path.join(packageInstallRoot(agent, distribution), "bin");
   const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
-  const registryRef = yield* Ref.make<AcpRegistryIndex | undefined>(undefined);
-  const registryRevision = yield* Ref.make(0);
+  const registryRef = yield* Ref.make<{
+    readonly index: AcpRegistryIndex | undefined;
+    readonly fetchedAt: number | undefined;
+    readonly revision: number;
+  }>({ index: undefined, fetchedAt: undefined, revision: 0 });
   const registrySemaphore = yield* Semaphore.make(1);
   const installSemaphore = yield* Semaphore.make(1);
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
@@ -806,35 +812,52 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     return registry;
   });
 
-  const refreshRegistry = Effect.fn("AcpRegistryCatalog.refreshRegistry")(function* () {
-    const observedRevision = yield* Ref.get(registryRevision);
+  // Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+  const refreshRegistry = Effect.fn("AcpRegistryCatalog.refreshRegistry")(function* (
+    mode: "search" | "refresh" = "refresh",
+  ) {
+    const observed = yield* Ref.get(registryRef);
     return yield* registrySemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const currentRevision = yield* Ref.get(registryRevision);
         const current = yield* Ref.get(registryRef);
-        if (current !== undefined && currentRevision !== observedRevision) return current;
-
-        const registry = yield* fetchRegistry().pipe(
-          Effect.catch((networkError) =>
-            readCachedRegistry.pipe(
-              Effect.flatMap(
-                Option.match({
-                  onNone: () => Effect.fail(networkError),
-                  onSome: Effect.succeed,
-                }),
-              ),
-            ),
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          current.index &&
+          current.fetchedAt !== undefined &&
+          (observed.revision !== current.revision ||
+            (mode === "search" &&
+              now >= current.fetchedAt &&
+              now - current.fetchedAt < SEARCH_INDEX_TTL_MS))
+        ) {
+          return current.index;
+        }
+        const result = yield* fetchRegistry().pipe(
+          Effect.map((index) => ({ index, fresh: true })),
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              // A failed disk write must never roll a newer in-memory catalog back.
+              const index =
+                (yield* Ref.get(registryRef)).index ??
+                Option.getOrUndefined(yield* readCachedRegistry);
+              if (!index) return yield* error;
+              return { index, fresh: false };
+            }),
           ),
         );
-        yield* Ref.set(registryRef, registry);
-        yield* Ref.update(registryRevision, (revision) => revision + 1);
-        return registry;
+        // A fallback is usable offline, but never extends the reuse window.
+        const fetchedAt = result.fresh ? yield* Clock.currentTimeMillis : undefined;
+        yield* Ref.set(registryRef, {
+          index: result.index,
+          fetchedAt,
+          revision: current.revision + 1,
+        });
+        return result.index;
       }),
     );
   });
 
   const loadCachedRegistry = Effect.fn("AcpRegistryCatalog.loadCachedRegistry")(function* () {
-    const current = yield* Ref.get(registryRef);
+    const current = (yield* Ref.get(registryRef)).index;
     if (current !== undefined) return current;
 
     const cached = yield* readCachedRegistry;
@@ -844,8 +867,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         detail: "No valid cached ACP Registry index is available.",
       });
     }
-    yield* Ref.set(registryRef, cached.value);
-    return cached.value;
+    // An inspection may finish after a concurrent search has refreshed the index.
+    return yield* Ref.modify(registryRef, (state) =>
+      state.index
+        ? ([state.index, state] as const)
+        : ([cached.value, { ...state, index: cached.value }] as const),
+    );
   });
 
   const loadRegistry = Effect.fn("AcpRegistryCatalog.loadRegistry")(function* () {
@@ -1548,7 +1575,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const search: AcpRegistryCatalog["Service"]["search"] = (input) =>
     Effect.gen(function* () {
-      const registry = yield* refreshRegistry();
+      const registry = yield* refreshRegistry("search");
+      const available = new Map<string, boolean>();
       const ranked = registry.agents.flatMap((agent) => {
         const distribution = resolveAcpRegistryDistribution({
           agent,
@@ -1556,14 +1584,18 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           platformTarget,
         });
         const rank = searchRank(agent, input.query);
-        const packageManager =
-          distribution === undefined ? undefined : packageManagerFor(distribution.kind);
-        const packageManagerAvailable =
-          packageManager === undefined ||
-          resolveExecutable(packageManager, platform, hostEnvironment) !== undefined;
-        return distribution === undefined || rank === undefined || !packageManagerAvailable
-          ? []
-          : [{ agent, distribution, rank }];
+        if (distribution === undefined || rank === undefined) return [];
+        const manager = packageManagerFor(distribution.kind);
+        if (manager) {
+          if (!available.has(manager)) {
+            available.set(
+              manager,
+              resolveExecutable(manager, platform, hostEnvironment) !== undefined,
+            );
+          }
+          if (!available.get(manager)) return [];
+        }
+        return [{ agent, distribution, rank }];
       });
       ranked.sort(
         (left, right) =>
@@ -1572,22 +1604,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           compareText(left.agent.id, right.agent.id),
       );
       return {
-        agents: ranked.slice(0, MAX_SEARCH_RESULTS).map(({ agent, distribution }) => ({
-          id: agent.id,
-          name: agent.name,
-          version: agent.version,
-          description: agent.description,
-          authors: agent.authors ?? [],
-          license: agent.license ?? null,
-          website: agent.website ?? null,
-          repository: agent.repository ?? null,
-          icon: agent.icon ?? null,
-          distribution: distribution.kind,
-          integrity:
-            distribution.kind === "binary" && distribution.binaryTarget?.sha256 !== undefined
-              ? "sha256"
-              : "registry",
-        })),
+        agents: ranked
+          .slice(0, input.limit ?? DEFAULT_SEARCH_LIMIT)
+          .map(({ agent, distribution }) => ({
+            id: agent.id,
+            name: agent.name,
+            version: agent.version,
+            description: agent.description,
+            authors: agent.authors ?? [],
+            license: agent.license ?? null,
+            website: agent.website ?? null,
+            repository: agent.repository ?? null,
+            icon: agent.icon ?? null,
+            distribution: distribution.kind,
+            integrity:
+              distribution.kind === "binary" && distribution.binaryTarget?.sha256 !== undefined
+                ? "sha256"
+                : "registry",
+          })),
       } satisfies AcpRegistrySearchResult;
     });
 

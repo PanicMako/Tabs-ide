@@ -54,7 +54,11 @@ Older servers may offer setup only from their own Settings.
    catalog. Closing it keeps your current account and draft. You can sign
    in from **Settings → Providers** on the machine that owns the account.
 
-**Browse ACP registry** contacts the registry through the chosen machine.
+**Browse ACP registry** lists agents compatible with the chosen machine.
+Search by name, author or description. **Show more** reveals the next batch.
+Press **Escape** once to clear a search. The machine reuses its downloaded
+index for five minutes and checks again before preparing an agent. Older
+machines may show only the first 20 matches.
 **Use your own command** runs an installed ACP agent on that machine.
 Only add commands you trust. If the connection changes during setup, reopen
 the picker and check the account list before trying again.

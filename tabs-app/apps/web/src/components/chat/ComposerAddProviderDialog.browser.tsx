@@ -209,6 +209,65 @@ test("keeps long registry queries bounded, clears with Escape and ignores IME En
   );
 });
 
+test("browses the full catalog in batches and ignores late matches after the query changes", async () => {
+  const { onClose } = await setup();
+  const api = host.api.server;
+  const agents = Array.from({ length: 42 }, (_, i) => ({
+    id: "agent-" + i,
+    name: "Agent " + i,
+    version: "1",
+    description: "An agent",
+    icon: null,
+  }));
+  let complete!: (value: unknown) => void;
+  api.searchAcpRegistry
+    .mockResolvedValueOnce({ agents })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({ agents: [agents[39]] });
+  expect(api.searchAcpRegistry).not.toHaveBeenCalled();
+  await button("Browse ACP registry").click();
+  const query = page.getByRole("textbox", { name: "Find a provider or agent" });
+  await expect.element(query).toHaveFocus();
+  await expect.element(page.getByText("Agent 21", { exact: true })).toBeInTheDocument();
+  expect(api.searchAcpRegistry).toHaveBeenCalledExactlyOnceWith({ query: "", limit: 512 });
+  expect(page.getByText("Agent 41", { exact: true }).query()).toBeNull();
+  await button(/Show 10 more/).click();
+  await expect.element(button("Add Agent 32")).toHaveFocus();
+  await expect.element(page.getByText("Agent 41", { exact: true })).toBeInTheDocument();
+  await query.fill("old");
+  await expect.poll(() => api.searchAcpRegistry.mock.calls.length).toBe(2);
+  await expect.element(button("Add Agent 41")).toBeDisabled();
+  await query.fill("39");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(button("Add Agent 39")).toBeEnabled();
+  complete({ agents: [agents[2]] });
+  await Promise.resolve();
+  expect(api.searchAcpRegistry).toHaveBeenLastCalledWith({ query: "39", limit: 512 });
+  await expect.element(button("Add Agent 39")).toBeVisible();
+  expect(page.getByText("Agent 2", { exact: true }).query()).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("retries registry errors without closing setup or preparing an agent", async () => {
+  await setup();
+  const api = host.api.server;
+  api.searchAcpRegistry
+    .mockRejectedValueOnce(new Error("Connection unavailable"))
+    .mockResolvedValueOnce({ agents: [] });
+  await button("Browse ACP registry").click();
+  await expect.element(page.getByText(/Connection unavailable/)).toBeVisible();
+  await button("Try again").click();
+  await expect.element(page.getByText("No compatible registry agents found.")).toBeVisible();
+  expect(api.searchAcpRegistry).toHaveBeenCalledTimes(2);
+  expect(api.prepareAcpRegistryAgent).not.toHaveBeenCalled();
+  await button("Close registry").click();
+  await expect.element(button("Browse ACP registry")).toBeVisible();
+});
+
 test("scopes ACP preparation to the same owner and never loads untrusted registry artwork", async () => {
   await setup();
   const agent = {
@@ -223,7 +282,7 @@ test("scopes ACP preparation to the same owner and never loads untrusted registr
   await button("Browse ACP registry").click();
   await expect.element(page.getByText("Local agent")).toBeVisible();
   expect(document.querySelector('img[src*="untrusted"]')).toBeNull();
-  await button("Add").click();
+  await button("Add Orchard").click();
   await expect.element(nameField()).toHaveValue("Orchard");
   expect(host.api.server.prepareAcpRegistryAgent).toHaveBeenCalledWith({ agentId: "orchard" });
   await button("Add").click();
