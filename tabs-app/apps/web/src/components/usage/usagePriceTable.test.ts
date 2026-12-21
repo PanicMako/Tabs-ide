@@ -9,10 +9,15 @@ import {
 import type { UsagePriceTarget } from "./usagePriceTargets";
 
 const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
-const target = (name: string, prices: UsagePriceTarget["prices"]): UsagePriceTarget => ({
+const target = (
+  name: string,
+  prices: UsagePriceTarget["prices"],
+  aliases: UsagePriceTarget["aliases"] = {},
+): UsagePriceTarget => ({
   environmentId: EnvironmentId.make(name),
   label: name,
   prices,
+  aliases,
   unavailable: null,
 });
 const draft = (values: UsagePriceDraft["values"]): UsagePriceDraft => ({
@@ -23,6 +28,59 @@ const draft = (values: UsagePriceDraft["values"]): UsagePriceDraft => ({
 });
 
 describe("price table edits", () => {
+  it("validates model IDs and the final alias graph per machine", () => {
+    const saved = target("Work", { example: price }, { cedar: "example" });
+    const change = { ...draft({}), alias: " cedar " };
+    expect(usagePriceTableChanges(saved, [change]).errors.get(change.id)).toContain("loop on Work");
+    const clear = { ...draft({}), id: "old", model: "cedar", alias: "" };
+    expect(usagePriceTableChanges(saved, [change, clear])).toEqual({
+      changes: [
+        { model: "example", alias: "cedar" },
+        { model: "example", price: null },
+        { model: "cedar", alias: null },
+      ],
+      errors: new Map(),
+    });
+    expect(
+      usagePriceTableChanges(saved, [{ ...change, model: "", isNew: true }]).errors.get(change.id),
+    ).toBe("Enter a model ID.");
+    expect(
+      usagePriceTableChanges(saved, [{ ...change, alias: " example " }]).errors.get(change.id),
+    ).toBe("Map to a different model.");
+    expect(usagePriceTableChanges(target("Other", {}), [clear]).changes).toEqual([]);
+    const chain = ["a", "b", "c"].map((model, index) => ({
+      ...draft({}),
+      id: model,
+      model,
+      alias: ["b", "c", "a"][index]!,
+    }));
+    expect(usagePriceTableChanges(saved, chain).errors.size).toBe(3);
+  });
+  it("retains each machine's mapping when another machine clears a cache price", () => {
+    const edit = [draft({ cacheReadCostPerMillionTokens: "" })];
+    const mapped = target("Work", {}, { example: "cedar" });
+    expect(usagePriceTableChanges(mapped, edit)).toEqual({ changes: [], errors: new Map() });
+    expect(usagePriceTableChanges(target("Personal", {}), edit)).toEqual({
+      changes: [],
+      errors: new Map(),
+    });
+    expect(
+      usagePriceTableChanges(mapped, [draft({ cacheReadCostPerMillionTokens: "1" })]).errors.get(
+        "model:example",
+      ),
+    ).toContain("Work maps this model");
+    expect(
+      usagePriceTableChanges(mapped, [
+        {
+          ...draft({ inputCostPerMillionTokens: "2", outputCostPerMillionTokens: "8" }),
+          alias: "",
+        },
+      ]).changes,
+    ).toEqual([
+      { model: "example", alias: null },
+      { model: "example", price },
+    ]);
+  });
   it("shows shared and mixed cells separately, and never treats missing settings as automatic", () => {
     const targets = [
       target("a", { example: price }),

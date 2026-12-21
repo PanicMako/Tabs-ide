@@ -22,6 +22,16 @@ export function usagePriceForm(model = "", price?: UsageModelPriceOverride): Usa
   };
 }
 
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
+/** Allow intermediate decimal and exponent edits. Deletion must always work. */
+export function isUsagePriceEdit(previous: string, next: string): boolean {
+  if (/^\s*(?:\d*[.,]?\d*|(?:\d+[.,]?\d*|[.,]\d+)e[+-]?\d*)\s*$/i.test(next)) return true;
+  if (next.length >= previous.length) return false;
+  let start = 0;
+  while (start < next.length && next[start] === previous[start]) start++;
+  return next.slice(start) === previous.slice(previous.length - (next.length - start));
+}
+
 /** Blank cache prices use the input rate; explicit zero means free. */
 export function parseUsagePriceForm(
   form: UsagePriceForm,
@@ -30,7 +40,7 @@ export function parseUsagePriceForm(
   if (model.length === 0) return null;
   const rates: Partial<Record<(typeof USAGE_PRICE_FIELDS)[number]["key"], number>> = {};
   for (const field of USAGE_PRICE_FIELDS) {
-    const raw = form[field.key].trim();
+    const raw = form[field.key].trim().replace(",", ".");
     if (raw === "") {
       if (field.optional) continue;
       return null;
@@ -38,6 +48,7 @@ export function parseUsagePriceForm(
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const value = Number(raw);
     if (!Number.isFinite(value) || value < 0) return null;
+    if (value === 0 && /[1-9]/.test(raw.split(/e/i)[0] ?? "")) return null;
     rates[field.key] = value;
   }
   if (

@@ -101,6 +101,8 @@ it("distinguishes unknown prices from zero cost and retains token details", asyn
     await expect.element(page.getByText("unknown-model", { exact: true })).toBeVisible();
     await page.getByRole("radio", { name: "API cost", exact: true }).click();
     const summary = page.getByRole("region", { name: "Usage overview" });
+    await expect.element(summary.getByText("Unavailable", { exact: true })).toBeVisible();
+    await expect.element(summary.getByText("1 request", { exact: true })).toBeVisible();
     const summaryElement = summary.element() as HTMLElement;
     summaryElement.style.setProperty("--font-sans", "Arial");
     summaryElement.style.setProperty("--font-display", "Georgia");

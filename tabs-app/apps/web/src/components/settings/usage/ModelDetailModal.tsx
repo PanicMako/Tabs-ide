@@ -808,9 +808,9 @@ export function ModelDetailModal({
           {/* Footer banner / Action */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/60">
             <span className="text-xs text-muted-foreground">
-              {isUnpriced
-                ? `${formatTokens(model.totalTokens)} tokens have no known price.`
-                : "Automatic rates applied from LiteLLM registry."}
+              {model.unpricedTokens > 0
+                ? `${formatTokens(model.unpricedTokens)} ${model.unpricedTokens === 1 ? "token has" : "tokens have"} no known price.`
+                : "API value includes reported costs and available rates."}
             </span>
             <Button
               onClick={() => {

@@ -10,7 +10,7 @@ import { ensureNativeApi } from "../nativeApi";
 import { appAtomRegistry } from "./atomRegistry";
 import { onUsageUpdated } from "../wsNativeApi";
 import { usageCommandEffect, type UsageCommand, type UsageMetric } from "./usageCommands";
-import { serverSettingsAtom } from "./settings";
+import { serverConfigAtom, serverSettingsAtom } from "./settings";
 
 export type UsageSubTab = "usage" | "limits";
 export type UsageWindowPreset = "24h" | "7d" | "30d" | "90d" | "all";
@@ -142,12 +142,23 @@ const summaryCache = new Map<
 let shownSettingsKey: string | undefined;
 
 function summaryPreferences() {
-  const { usageHistoryRetentionDays, usageModelFilter } = appAtomRegistry.get(serverSettingsAtom);
+  const { usageHistoryRetentionDays, usageModelFilter, usagePriceOverrides, usageModelAliases } =
+    appAtomRegistry.get(serverSettingsAtom);
+  const machine = appAtomRegistry.get(serverConfigAtom)?.environment?.environmentId;
   const modelFilter =
     usageModelFilter?.include !== undefined || usageModelFilter?.exclude?.length
       ? usageModelFilter
       : undefined;
-  return { modelFilter, key: JSON.stringify([usageHistoryRetentionDays, modelFilter]) };
+  return {
+    modelFilter,
+    key: JSON.stringify([
+      machine,
+      usageHistoryRetentionDays,
+      modelFilter,
+      usagePriceOverrides,
+      usageModelAliases,
+    ]),
+  };
 }
 
 function showSummary(preset: UsageWindowPreset, value: UsageSummary, fetchedAt: number) {
@@ -201,7 +212,10 @@ export async function fetchUsageSummary(
       ...presetToSummaryInput(preset),
       ...(modelFilter === undefined ? {} : { modelFilter }),
     });
-    if (summaryPreferences().key !== key) return result;
+    if (summaryPreferences().key !== key) {
+      if (requestId === summaryRequest) return fetchUsageSummary(preset);
+      return null;
+    }
     const fetchedAt = Date.now();
     summaryCache.set(preset, { fetchedAt, value: result, settingsKey: key });
     if (requestId !== summaryRequest) return result;
@@ -210,6 +224,7 @@ export async function fetchUsageSummary(
     return result;
   } catch (err: unknown) {
     if (requestId !== summaryRequest) return null;
+    if (summaryPreferences().key !== key) return fetchUsageSummary(preset);
     const errorMsg = err instanceof Error ? err.message : String(err);
     appAtomRegistry.update(usageSummaryStateAtom, (prev) => ({
       ...prev,

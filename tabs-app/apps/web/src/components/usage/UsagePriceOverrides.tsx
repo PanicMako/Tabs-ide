@@ -6,9 +6,8 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { EnvironmentId } from "@tabs/contracts";
-import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
-import { useServerConfig } from "../../state/settings";
+import type { EnvironmentId } from "@tabs/contracts";
+import { useUsagePriceTargets } from "./useUsagePriceTargets";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import {
@@ -32,10 +31,11 @@ import {
   AutocompleteItem,
   AutocompleteEmpty,
 } from "../ui/autocomplete";
-import { USAGE_PRICE_FIELDS } from "./usagePriceForm";
+import { isUsagePriceEdit, USAGE_PRICE_FIELDS } from "./usagePriceForm";
 import {
   isEmptyUsagePriceDraft,
   usagePriceCell,
+  usageAliasCell,
   usagePriceTableChanges,
   usagePriceTableErrors,
   type UsagePriceDraft,
@@ -57,6 +57,7 @@ export interface UsagePriceOverridesProps {
         readonly model: string;
         readonly costSource?: string;
         readonly costUsd?: number;
+        readonly unpricedRecords?: number;
       }[];
     };
   }[];
@@ -76,37 +77,29 @@ type SaveAttempt = {
   >;
 };
 
+const hasRow = (target: UsagePriceTarget, model: string) =>
+  Object.hasOwn(target.prices ?? {}, model) || Object.hasOwn(target.aliases ?? {}, model);
+const modelOnly = (row: UsagePriceDraft) =>
+  row.isNew && !row.alias?.trim() && Object.values(row.values).every((value) => !value.trim());
+
 export function UsagePriceOverrides({
   usage = [],
   initialModelId,
   onSaved,
-  initialSelectedEnvironmentIds = null,
+  initialSelectedEnvironmentIds,
   onOpenChange,
 }: UsagePriceOverridesProps) {
-  const serverConfig = useServerConfig();
-  const currentOverrides = useSettings((s) => s.usagePriceOverrides) ?? {};
-  const { updateSettings } = useUpdateSettings();
-
-  const primaryEnvId = serverConfig?.environment?.environmentId ?? EnvironmentId.make("primary");
-  const primaryLabel = serverConfig?.environment?.label ?? "Local Environment";
-
-  const environments: readonly UsagePriceTarget[] = [
-    {
-      environmentId: primaryEnvId,
-      label: primaryLabel,
-      prices: currentOverrides,
-      unavailable: null,
-    },
-  ];
-
-  const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId> | null>(
-    initialSelectedEnvironmentIds,
+  const { targets: environments, write, primaryId } = useUsagePriceTargets();
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId> | null>(() =>
+    initialSelectedEnvironmentIds === undefined
+      ? new Set(primaryId ? [primaryId] : [])
+      : initialSelectedEnvironmentIds,
   );
   const selected = environments.filter(
     (environment) => selectedIds === null || selectedIds.has(environment.environmentId),
   );
   const [drafts, setDrafts] = useState<readonly UsagePriceDraft[]>(() =>
-    initialModelId && !currentOverrides[initialModelId]
+    initialModelId && !selected.some((target) => hasRow(target, initialModelId))
       ? [{ id: "new:initial", model: initialModelId, isNew: true, values: {} }]
       : [],
   );
@@ -116,12 +109,20 @@ export function UsagePriceOverrides({
   const nextRowId = useRef(0);
 
   const customModels = [
-    ...new Set(selected.flatMap((environment) => Object.keys(environment.prices ?? {}))),
+    ...new Set(
+      selected.flatMap((target) => [
+        ...Object.keys(target.prices ?? {}),
+        ...Object.keys(target.aliases ?? {}),
+      ]),
+    ),
   ].sort();
+  const visibleUsage = usage.filter((u) =>
+    selected.some((target) => target.environmentId === (u.environmentId ?? primaryId)),
+  );
   const models = [
     ...new Set([
       ...customModels,
-      ...usage.flatMap((u) => u.summary?.buckets?.map((b) => b.model) ?? []),
+      ...visibleUsage.flatMap((u) => u.summary?.buckets?.map((b) => b.model) ?? []),
     ]),
   ].sort();
   const availableModelSuggestions = useMemo(
@@ -160,25 +161,30 @@ export function UsagePriceOverrides({
   }
   const showRowError = (row: UsagePriceDraft) =>
     errors.has(row.id) &&
-    (row.id !== "new:initial" ||
-      Object.values(row.values).some((value) => value !== "") ||
-      attempt !== null);
+    (!modelOnly(row) ||
+      customModels.includes(row.model.trim()) ||
+      drafts.some((other) => row.id !== other.id && other.model.trim() === row.model.trim()));
   const failedDestinations =
     attempt?.destinations.filter(
       (destination) => attempt.results.get(destination.environmentId)?.status === "failed",
     ) ?? [];
-  const locked = pending || failedDestinations.length > 0;
+  const locked =
+    pending ||
+    failedDestinations.length > 0 ||
+    selected.every((target) => target.unavailable !== null);
   const hasChanges = stagedDrafts.length > 0;
+  const destinationLocked = stagedDrafts.some((draft) => !modelOnly(draft));
   const destinationLabel =
-    selected.length === 1 ? selected[0]!.label : `${selected.length} environments`;
-  const selectionLabel = selectedIds === null ? "All environments" : destinationLabel;
+    selected.length === 1 ? selected[0]!.label : `${selected.length} machines`;
+  const selectionLabel =
+    selectedIds === null && selected.length > 1 ? "All machines" : destinationLabel;
 
   // Unpriced models in usage that don't have custom price overrides yet
   const unpricedUsageModels = useMemo(() => {
     const list: string[] = [];
-    for (const u of usage) {
+    for (const u of visibleUsage) {
       for (const bucket of u.summary?.buckets ?? []) {
-        if (bucket.costSource === "unpriced" || bucket.costUsd === 0) {
+        if (bucket.costSource === "unpriced" || (bucket.unpricedRecords ?? 0) > 0) {
           if (!customModels.includes(bucket.model) && !list.includes(bucket.model)) {
             list.push(bucket.model);
           }
@@ -186,7 +192,7 @@ export function UsagePriceOverrides({
       }
     }
     return list.filter((m) => !rows.some((r) => r.model === m));
-  }, [usage, customModels, rows]);
+  }, [visibleUsage, customModels, rows]);
 
   const discard = () => {
     setDrafts([]);
@@ -195,10 +201,22 @@ export function UsagePriceOverrides({
 
   const selectEnvironments = (next: ReadonlySet<EnvironmentId> | null) => {
     setSelectedIds(next);
-    discard();
+    setDrafts((previous) =>
+      previous.filter(
+        (draft) =>
+          modelOnly(draft) &&
+          !environments.some(
+            (target) =>
+              (next === null || next.has(target.environmentId)) &&
+              hasRow(target, draft.model.trim()),
+          ),
+      ),
+    );
+    setAttempt(null);
   };
 
   const updateDraft = (next: UsagePriceDraft) => {
+    setAttempt(null);
     setDrafts((previous) => {
       const index = previous.findIndex((draft) => draft.id === next.id);
       if (index === -1) return [...previous, next];
@@ -208,15 +226,28 @@ export function UsagePriceOverrides({
     });
   };
 
-  const editCell = (row: UsagePriceDraft, field: UsagePriceField, value: string) => {
-    updateDraft({
-      ...row,
-      values: { ...row.values, [field]: value },
-    });
+  const updateOrDrop = (row: UsagePriceDraft) => {
+    if (row.isNew || row.alias !== undefined || Object.keys(row.values).length) updateDraft(row);
+    else {
+      setDrafts((previous) => previous.filter((entry) => entry.id !== row.id));
+      setAttempt(null);
+    }
   };
-
+  const editCell = (row: UsagePriceDraft, field: UsagePriceField, value: string) => {
+    const cell = usagePriceCell(selected, row.model, field);
+    const values = { ...row.values, [field]: value };
+    if (!row.isNew && cell.placeholder !== "Mixed" && cell.value === value) delete values[field];
+    updateOrDrop({ ...row, values });
+  };
+  const editAlias = (row: UsagePriceDraft, value: string) => {
+    const original = usageAliasCell(selected, row.model);
+    const { alias: _alias, ...rest } = row;
+    if (!row.isNew && original.placeholder !== "Mixed" && original.value === value) {
+      updateOrDrop({ ...rest, values: value ? {} : rest.values });
+    } else updateDraft({ ...row, alias: value });
+  };
   const save = async (retry = false) => {
-    if (pending) return;
+    if (pending || (!retry && (errors.size > 0 || !destinationLocked))) return;
     const destinations = retry ? failedDestinations : selected;
     const edits = retry && attempt ? attempt.drafts : stagedDrafts;
     if (destinations.length === 0 || edits.length === 0) return;
@@ -224,7 +255,7 @@ export function UsagePriceOverrides({
       (destination) =>
         environments.find(
           (environment) => environment.environmentId === destination.environmentId,
-        ) ?? { ...destination, prices: null, unavailable: "Environment removed" },
+        ) ?? { ...destination, prices: null, aliases: null, unavailable: "Machine removed" },
     );
     const changes = new Map(
       targets.map((target) => [target.environmentId, usagePriceTableChanges(target, edits)]),
@@ -239,6 +270,7 @@ export function UsagePriceOverrides({
       ]),
     }));
     let failed = false;
+    let anySaved = false;
     await writeUsagePrices({
       targets: targets.map((target) => ({
         ...target,
@@ -246,16 +278,10 @@ export function UsagePriceOverrides({
           target.unavailable ?? [...changes.get(target.environmentId)!.errors.values()][0] ?? null,
       })),
       changes: new Map([...changes].map(([id, plan]) => [id, plan.changes])),
-      write: async (input) => {
-        try {
-          const saved = await updateSettings(input.input.patch as any);
-          return saved === false ? { _tag: "Failure" as const } : { _tag: "Success" as const };
-        } catch {
-          return { _tag: "Failure" as const };
-        }
-      },
+      write,
       onResult: (environmentId, result) => {
         if (result.status === "failed") failed = true;
+        else if (environmentId === primaryId) anySaved = true;
         setAttempt((previous) =>
           previous === null
             ? null
@@ -264,10 +290,8 @@ export function UsagePriceOverrides({
       },
     });
     setPending(false);
-    if (!failed) {
-      setDrafts([]);
-      onSaved?.();
-    }
+    if (!failed) setDrafts([]);
+    if (anySaved) onSaved?.();
   };
 
   return (
@@ -285,7 +309,7 @@ export function UsagePriceOverrides({
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
-            Prices apply to all past and future usage on the environments you select.
+            Set rates or map one model to another. Changes apply to past and future usage.
           </DialogDescription>
         </DialogHeader>
 
@@ -309,20 +333,22 @@ export function UsagePriceOverrides({
                     />
                   }
                   aria-labelledby="usage-prices-apply-label usage-prices-selection"
-                  disabled={pending || hasChanges || environments.length <= 1}
+                  disabled={pending || destinationLocked || environments.length <= 1}
                 >
                   <span id="usage-prices-selection" className="truncate font-medium">
                     {selectionLabel}
                   </span>
-                  <ChevronDownIcon className="size-3 shrink-0 opacity-60" aria-hidden />
+                  {environments.length > 1 && (
+                    <ChevronDownIcon className="size-3 shrink-0 opacity-60" aria-hidden />
+                  )}
                 </MenuTrigger>
                 <MenuPopup align="start" className="w-80 max-w-[calc(100vw-2rem)]">
                   <MenuCheckboxItem
-                    checked={selectedIds === null}
+                    checked={selected.length === environments.length}
                     closeOnClick={false}
                     onCheckedChange={(checked) => selectEnvironments(checked ? null : new Set())}
                   >
-                    All environments
+                    All machines
                   </MenuCheckboxItem>
                   <MenuSeparator />
                   {environments.map((environment) => (
@@ -350,7 +376,7 @@ export function UsagePriceOverrides({
                 </MenuPopup>
               </Menu>
             </div>
-            <span className="text-[11px] font-sans tabular-nums text-muted-foreground bg-muted/40 px-2 py-0.5 rounded-md border border-border/60">
+            <span className="text-[11px] font-sans tabular-nums text-muted-foreground">
               USD / 1M tokens
             </span>
           </div>
@@ -358,17 +384,28 @@ export function UsagePriceOverrides({
           {selected.length === 0 ? (
             <p className="text-sm text-muted-foreground py-6 text-center">
               {environments.length === 0
-                ? "Connect an environment to set model prices."
-                : "Select an environment to see and change its model prices."}
+                ? "Connect a machine to set model prices."
+                : "Choose a machine to see and change its model prices."}
             </p>
           ) : (
             <>
+              {selected.map((target) =>
+                target.unavailable ? (
+                  <p
+                    key={target.environmentId}
+                    className="text-xs text-muted-foreground"
+                    role="status"
+                  >
+                    {target.label} · {target.unavailable}
+                  </p>
+                ) : null,
+              )}
               {/* Quick Suggestions for unpriced models detected in usage */}
               {unpricedUsageModels.length > 0 && !locked ? (
                 <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/30 border border-border/60 px-3.5 py-2.5">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground mr-1">
                     <AlertCircleIcon className="size-3.5 text-amber-500" />
-                    <span>Unpriced models detected:</span>
+                    <span>Unpriced models</span>
                   </div>
                   {unpricedUsageModels.slice(0, 3).map((modelName) => (
                     <button
@@ -394,8 +431,8 @@ export function UsagePriceOverrides({
                   <div className="py-10 text-center rounded-2xl border border-dashed border-border/80 bg-muted/10 space-y-3">
                     <p className="text-sm text-muted-foreground">
                       {selected.some((environment) => environment.prices === null)
-                        ? "Some environment prices are unavailable."
-                        : "No custom prices configured. Add a model to override automatic rates."}
+                        ? "Prices are unavailable on this machine."
+                        : "Add a model to set a custom rate or combine its usage with another model."}
                     </p>
                     <Button
                       size="sm"
@@ -414,17 +451,24 @@ export function UsagePriceOverrides({
                   </div>
                 ) : (
                   rows.map((row) => {
-                    const isError =
-                      showRowError(row) &&
-                      (row.model.trim() !== "" ||
-                        Object.values(row.values).some((value) => value !== ""));
+                    const isError = showRowError(row);
+                    const aliasCell = usageAliasCell(selected, row.model);
+                    const alias = row.alias ?? (row.isNew ? "" : aliasCell.value);
+                    const suggestions = models.filter(
+                      (model) =>
+                        model !== row.model.trim() &&
+                        !selected.some((t) => Object.hasOwn(t.aliases ?? {}, model)),
+                    );
+                    const canMap = selected.some(
+                      (machine) => machine.aliases !== null && machine.unavailable === null,
+                    );
 
                     return (
                       <div
                         key={row.id}
                         data-row-id={row.id}
                         className={cn(
-                          "rounded-2xl border p-4 space-y-3 transition backdrop-blur-sm shadow-xs",
+                          "rounded-2xl border p-4 space-y-3 transition-colors",
                           row.removed
                             ? "border-border/50 bg-muted/20 opacity-75"
                             : isError
@@ -436,7 +480,10 @@ export function UsagePriceOverrides({
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2 flex-1 min-w-0">
                             {row.isNew ? (
-                              <div className="w-full max-w-sm">
+                              <div className="flex w-full min-w-0 items-center gap-3">
+                                <span className="w-14 shrink-0 text-xs text-muted-foreground">
+                                  Model ID
+                                </span>
                                 <Autocomplete
                                   items={availableModelSuggestions}
                                   value={row.model}
@@ -455,10 +502,8 @@ export function UsagePriceOverrides({
                                       }
                                     }}
                                     aria-label="New model ID"
-                                    aria-invalid={
-                                      (row.model.trim() !== "" && showRowError(row)) || undefined
-                                    }
-                                    placeholder="Enter Model ID (e.g. claude-3-haiku)"
+                                    aria-invalid={isError || undefined}
+                                    placeholder="Model ID"
                                     autoComplete="off"
                                     spellCheck={false}
                                     disabled={locked}
@@ -506,7 +551,7 @@ export function UsagePriceOverrides({
                                   {row.model}
                                 </span>
                                 <span className="text-[11px] text-muted-foreground font-medium hidden sm:inline">
-                                  Custom override
+                                  {alias.trim() ? "Mapped model" : "Custom rate"}
                                 </span>
                               </div>
                             )}
@@ -533,11 +578,7 @@ export function UsagePriceOverrides({
                                         previous.filter((entry) => entry.id !== row.id),
                                       );
                                     else if (row.removed) {
-                                      if (Object.keys(row.values).length === 0)
-                                        setDrafts((previous) =>
-                                          previous.filter((entry) => entry.id !== row.id),
-                                        );
-                                      else updateDraft({ ...row, removed: false });
+                                      updateOrDrop({ ...row, removed: false });
                                     } else updateDraft({ ...row, removed: true });
                                   }}
                                 >
@@ -562,6 +603,52 @@ export function UsagePriceOverrides({
                           </Tooltip>
                         </div>
 
+                        {!row.removed && (canMap || alias) && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pe-10">
+                            <span className="w-14 shrink-0 text-xs text-muted-foreground">
+                              Map to
+                            </span>
+                            <div className="min-w-32 flex-1">
+                              <Autocomplete
+                                items={suggestions}
+                                value={alias}
+                                onValueChange={(value) => editAlias(row, value)}
+                                openOnInputClick
+                              >
+                                <AutocompleteInput
+                                  size="sm"
+                                  showTrigger={!alias && suggestions.length > 0}
+                                  showClear={Boolean(alias)}
+                                  aria-invalid={isError || undefined}
+                                  aria-label={`Map ${row.model || "new model"} to model`}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  disabled={locked || !canMap}
+                                  className="font-mono text-xs"
+                                  placeholder={aliasCell.placeholder}
+                                />
+                                {suggestions.length > 0 && (
+                                  <AutocompletePopup
+                                    align="start"
+                                    className="w-80 max-w-[calc(100vw-2rem)] p-1"
+                                  >
+                                    <AutocompleteList className="max-h-48 overflow-y-auto">
+                                      {(model: string) => (
+                                        <AutocompleteItem
+                                          key={model}
+                                          value={model}
+                                          className="truncate font-mono text-xs"
+                                        >
+                                          <bdi>{model}</bdi>
+                                        </AutocompleteItem>
+                                      )}
+                                    </AutocompleteList>
+                                  </AutocompletePopup>
+                                )}
+                              </Autocomplete>
+                            </div>
+                          </div>
+                        )}
                         {/* Inline Error Message */}
                         {isError ? (
                           <div
@@ -576,21 +663,32 @@ export function UsagePriceOverrides({
                         {/* Card Rates Grid */}
                         {row.removed ? (
                           <div className="py-2.5 px-3 rounded-xl bg-muted/40 border border-dashed border-border/60 text-xs text-muted-foreground flex items-center justify-between">
-                            <span>Automatic pricing will be restored upon saving.</span>
+                            <span>Saving will restore automatic pricing.</span>
                             <Button
                               size="sm"
                               variant="outline"
                               className="h-7 text-xs rounded-lg"
-                              onClick={() => updateDraft({ ...row, removed: false })}
+                              disabled={locked}
+                              onClick={() => updateOrDrop({ ...row, removed: false })}
                             >
                               Undo
                             </Button>
                           </div>
+                        ) : alias.trim() ? (
+                          <p className="text-xs leading-relaxed text-muted-foreground break-words">
+                            Count usage under{" "}
+                            <bdi className="font-mono text-foreground">{alias.trim()}</bdi> and use
+                            its rates.
+                            {selected.some((target) =>
+                              Object.hasOwn(target.prices ?? {}, row.model.trim()),
+                            ) && " Saving replaces this model’s custom price."}
+                          </p>
                         ) : (
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
                             {USAGE_PRICE_FIELDS.map((field) => {
                               const cell = usagePriceCell(selected, row.model, field.key);
                               const isRequired = !field.optional;
+                              const value = row.values[field.key] ?? (row.isNew ? "" : cell.value);
 
                               return (
                                 <div key={field.key} className="space-y-1">
@@ -598,14 +696,13 @@ export function UsagePriceOverrides({
                                     <span className="font-medium text-foreground">
                                       {field.label}
                                     </span>
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {isRequired ? "Req" : "Opt"}
-                                    </span>
+                                    {!isRequired && (
+                                      <span className="text-[10px] text-muted-foreground">
+                                        Optional
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="relative flex items-center">
-                                    <span className="absolute left-2.5 text-xs text-muted-foreground/70 font-sans tabular-nums select-none pointer-events-none">
-                                      $
-                                    </span>
                                     <Input
                                       autoFocus={
                                         initialModelId === row.model &&
@@ -613,7 +710,7 @@ export function UsagePriceOverrides({
                                       }
                                       inputMode="decimal"
                                       aria-label={`${field.label} price for ${row.model || "new model"}`}
-                                      value={row.values[field.key] ?? (row.isNew ? "" : cell.value)}
+                                      value={value}
                                       placeholder={
                                         row.isNew
                                           ? field.optional
@@ -623,14 +720,12 @@ export function UsagePriceOverrides({
                                       }
                                       autoComplete="off"
                                       disabled={locked}
-                                      className="pl-6 pr-8 font-mono text-xs tabular-nums h-8 rounded-lg border-border/80 focus:border-primary"
-                                      onChange={(event) =>
-                                        editCell(row, field.key, event.target.value)
-                                      }
+                                      className="font-mono text-xs tabular-nums h-8 border-border/80 [&_input]:text-xs"
+                                      onChange={(event) => {
+                                        if (isUsagePriceEdit(value, event.target.value))
+                                          editCell(row, field.key, event.target.value);
+                                      }}
                                     />
-                                    <span className="absolute right-2 text-[10px] text-muted-foreground/50 font-sans tabular-nums select-none pointer-events-none">
-                                      /1M
-                                    </span>
                                   </div>
                                 </div>
                               );
@@ -662,7 +757,7 @@ export function UsagePriceOverrides({
               <p className="text-[11px] text-muted-foreground">
                 Blank cache rates use the input price. Enter 0 for free tokens.
                 {selected.length > 1
-                  ? " Mixed cells keep each environment’s rate until you edit them."
+                  ? " Mixed cells keep each machine’s rate until you edit them."
                   : ""}
               </p>
             </>
@@ -700,7 +795,7 @@ export function UsagePriceOverrides({
           className="items-center sm:justify-between pt-2 border-t border-border/50"
         >
           <span className="text-xs text-muted-foreground">
-            {hasChanges ? `Changes apply to ${destinationLabel}` : ""}
+            {destinationLocked ? `Changes apply to ${destinationLabel}` : ""}
           </span>
           <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
             {hasChanges ? (
@@ -713,7 +808,8 @@ export function UsagePriceOverrides({
               className="rounded-xl font-medium shadow-xs"
               disabled={
                 pending ||
-                (!hasChanges && failedDestinations.length === 0) ||
+                (!destinationLocked && failedDestinations.length === 0) ||
+                selected.every((target) => target.unavailable !== null) ||
                 (failedDestinations.length === 0 && (errors.size > 0 || selected.length === 0))
               }
               onClick={() => void save(failedDestinations.length > 0)}

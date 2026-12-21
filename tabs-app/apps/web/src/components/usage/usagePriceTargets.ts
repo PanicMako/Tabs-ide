@@ -4,13 +4,13 @@ export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly prices: Readonly<Record<string, UsageModelPriceOverride>> | null;
+  readonly aliases: Readonly<Record<string, string>> | null;
   readonly unavailable: string | null;
 }
 
-export interface UsagePriceChange {
-  readonly model: string;
-  readonly price: UsageModelPriceOverride | null;
-}
+export type UsagePriceChange =
+  | { readonly model: string; readonly price: UsageModelPriceOverride | null }
+  | { readonly model: string; readonly alias: string | null };
 
 export type UsagePriceWriteResult =
   | { readonly status: "saved" }
@@ -23,17 +23,25 @@ export async function writeUsagePrices(input: {
   readonly write: (input: {
     environmentId: EnvironmentId;
     input: { patch: ServerSettingsPatch };
-  }) => Promise<{ readonly _tag: "Success" | "Failure" }>;
+  }) => Promise<{ readonly _tag: "Success" | "Failure"; readonly error?: string }>;
   readonly onResult: (environmentId: EnvironmentId, result: UsagePriceWriteResult) => void;
 }) {
   await Promise.all(
     input.targets.map(async (target) => {
       let result: UsagePriceWriteResult;
+      const changes = input.changes.get(target.environmentId) ?? [];
+      const prices = changes.flatMap((change) =>
+        "price" in change ? [[change.model, change.price] as const] : [],
+      );
+      const aliases = changes.flatMap((change) =>
+        "alias" in change ? [[change.model, change.alias] as const] : [],
+      );
       if (target.unavailable !== null) {
         result = { status: "failed", error: target.unavailable };
+      } else if (aliases.length && target.aliases === null) {
+        result = { status: "failed", error: "Update the server to map models." };
       } else {
         try {
-          const changes = input.changes.get(target.environmentId) ?? [];
           const saved =
             changes.length === 0
               ? { _tag: "Success" as const }
@@ -41,16 +49,19 @@ export async function writeUsagePrices(input: {
                   environmentId: target.environmentId,
                   input: {
                     patch: {
-                      usagePriceOverrides: Object.fromEntries(
-                        changes.map((change) => [change.model, change.price]),
-                      ),
+                      ...(prices.length ? { usagePriceOverrides: Object.fromEntries(prices) } : {}),
+                      ...(aliases.length ? { usageModelAliases: Object.fromEntries(aliases) } : {}),
                     },
                   },
                 });
           result =
             saved._tag === "Success"
               ? { status: "saved" }
-              : { status: "failed", error: "Could not save. Try again." };
+              : {
+                  status: "failed",
+                  error:
+                    ("error" in saved ? saved.error : undefined) ?? "Could not save. Try again.",
+                };
         } catch {
           result = { status: "failed", error: "Could not save. Try again." };
         }

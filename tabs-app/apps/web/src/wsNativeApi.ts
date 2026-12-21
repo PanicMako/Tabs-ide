@@ -1176,7 +1176,10 @@ export function createWsNativeApi(options?: {
                 providerInstances: encodeProviderInstances(patch.providerInstances),
               };
         const response =
-          patch.providers !== undefined || patch.providerInstances !== undefined
+          patch.providers !== undefined ||
+          patch.providerInstances !== undefined ||
+          patch.usagePriceOverrides !== undefined ||
+          patch.usageModelAliases !== undefined
             ? await transport.request<ServerSettings>(
                 WS_METHODS.serverUpdateSettings,
                 { patch: payload },

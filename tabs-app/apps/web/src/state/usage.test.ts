@@ -75,6 +75,32 @@ it("sends saved rules and bypasses a recent cache entry made with different sett
   expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ modelFilter }));
   expect(appAtomRegistry.get(usage.usageSummaryStateAtom).data?.pricing.knownModels).toBe(1);
 });
+it("separates cached windows across machines, model prices and aliases", async () => {
+  const usage = await import("./usage");
+  const { appAtomRegistry } = await import("./atomRegistry");
+  const { serverConfigAtom } = await import("./settings");
+  const switchTo = (id: string, settings: Partial<typeof DEFAULT_SERVER_SETTINGS> = {}) => {
+    appAtomRegistry.set(serverConfigAtom, {
+      environment: { environmentId: id },
+      settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
+    } as unknown as ServerConfig);
+  };
+  read.mockResolvedValue(summary(1));
+  switchTo("a");
+  await usage.fetchUsageSummary("7d");
+  await usage.fetchUsageSummary("7d");
+  expect(read).toHaveBeenCalledTimes(1);
+  switchTo("b");
+  await usage.fetchUsageSummary("7d");
+  switchTo("b", { usageModelAliases: { early: "cedar" } });
+  await usage.fetchUsageSummary("7d");
+  switchTo("b", {
+    usageModelAliases: { early: "cedar" },
+    usagePriceOverrides: { cedar: { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 3 } },
+  });
+  await usage.fetchUsageSummary("7d");
+  expect(read).toHaveBeenCalledTimes(4);
+});
 it("keeps the last window on screen while a new one scans, and returns to a seen window at once", async () => {
   const usage = await import("./usage");
   const { appAtomRegistry } = await import("./atomRegistry");

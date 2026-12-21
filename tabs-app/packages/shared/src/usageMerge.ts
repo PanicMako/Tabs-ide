@@ -1,3 +1,4 @@
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
 /**
  * Merges per-environment usage summaries into the single view the page renders.
  *
@@ -47,8 +48,8 @@ export interface ModelTotals {
    */
   readonly unpricedRecords: number;
   /**
-   * Tokens with no known rates, which a custom price would cover. A cell that
-   * mixes these with reported costs counts its tokens by record share.
+   * Tokens with no known rates, which a custom price would cover. Only older
+   * servers need an estimate based on the share of unpriced records.
    */
   readonly unpricedTokens: number;
   readonly costShare: number;
@@ -83,6 +84,47 @@ export interface CostQuality {
   readonly modelPricedShare: number;
   readonly unpricedShare: number;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: "complete" | "partial" | "unavailable";
+}
+
+/** Accumulate only the buckets selected after shared-source deduplication. */
+export class CacheSavings {
+  #hasRecords = false;
+  #hasPriced = false;
+  #hasUnknown = false;
+  amount = 0;
+
+  add(bucket: UsageBucket): void {
+    this.#hasRecords ||= bucket.records > 0;
+    const cached = bucket.totals.cachedInputTokens;
+    if (cached === 0) return;
+    this.amount += bucket.cacheSavingsUsd;
+    const priced = bucket.pricedCachedInputTokens;
+    if (priced !== undefined) {
+      this.#hasPriced ||= priced > 0;
+      this.#hasUnknown ||= priced < cached;
+      return;
+    }
+    // Older servers reported no coverage count. An unsplit provider charge
+    // cannot tell us whether a cache read was discounted.
+    const category = bucket.categoryCostUsd;
+    const known =
+      bucket.unpricedRecords === 0 &&
+      (category === undefined
+        ? bucket.costSource === "modelPriced"
+        : Math.abs(
+            bucket.costUsd -
+              (category.input + category.cacheRead + category.cacheWrite + category.output),
+          ) < 1e-5);
+    this.#hasPriced ||= known || bucket.cacheSavingsUsd !== 0;
+    this.#hasUnknown ||= !known;
+  }
+
+  get status(): CostQuality["cacheSavingsStatus"] {
+    if (!this.#hasRecords) return "unavailable";
+    if (!this.#hasUnknown) return "complete";
+    return this.#hasPriced ? "partial" : "unavailable";
+  }
 }
 
 /**
@@ -144,12 +186,12 @@ export interface MergedUsage {
  * having one of them silently dropped.
  */
 function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
-  return [
+  return JSON.stringify([
     fingerprint.hostId,
     fingerprint.provider,
     fingerprint.resolvedHomePath,
     fingerprint.volumeId,
-  ].join(" ");
+  ]);
 }
 
 function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
@@ -168,27 +210,28 @@ function bucketKey(bucket: UsageBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
+interface SourceScan {
+  readonly environment: EnvironmentUsage;
+  readonly source: UsageSource;
+}
+
 /**
  * Decides which environment owns each physical transcript directory.
  *
  * Several environments on one machine (worktree servers, for instance) resolve
- * the same provider home and would otherwise double count every token. The
+ * the same provider home and would otherwise double count every token.
  * Complete scans claim a fingerprint ahead of partial scans, then the most
  * recently read scan wins within each status. A newer partial scan can still
  * contribute cells absent from an older complete scan. Environment ids break
  * ties so the result is stable when summaries have the same read time.
  */
 function claimSources(environments: readonly EnvironmentUsage[]): {
-  readonly ownerByFingerprint: ReadonlyMap<string, EnvironmentId>;
+  readonly ownerScanByFingerprint: ReadonlyMap<string, SourceScan>;
   readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
-  const ownerByFingerprint = new Map<string, EnvironmentId>();
-  const ownerScanByFingerprint = new Map<
-    string,
-    { environment: EnvironmentUsage; source: UsageSource }
-  >();
+  const ownerScanByFingerprint = new Map<string, SourceScan>();
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
   const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
   const sessionsByFingerprint = new Map<string, number>();
@@ -207,11 +250,10 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
       for (const source of environment.summary.sources) {
         if (source.status !== status) continue;
         const key = fingerprintKey(source.fingerprint);
-        if (ownerByFingerprint.has(key)) {
+        if (ownerScanByFingerprint.has(key)) {
           duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
           continue;
         }
-        ownerByFingerprint.set(key, environment.environmentId);
         ownerScanByFingerprint.set(key, { environment, source });
         sessionsByFingerprint.set(key, source.distinctSessions);
       }
@@ -228,7 +270,10 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
       const owner = ownerScanByFingerprint.get(key);
       if (
         owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt)
+        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
+        // A different model filter can omit cells intentionally.
+        JSON.stringify(environment.summary.modelFilter) !==
+          JSON.stringify(owner.environment.summary.modelFilter)
       ) {
         continue;
       }
@@ -257,7 +302,7 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
   }
 
   return {
-    ownerByFingerprint,
+    ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
     sessionsByFingerprint,
     duplicates,
@@ -267,7 +312,7 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
 /** Sources this environment owns after fingerprint claims, plus their buckets. */
 function ownedContribution(
   environment: EnvironmentUsage,
-  ownerByFingerprint: ReadonlyMap<string, EnvironmentId>,
+  ownerScanByFingerprint: ReadonlyMap<string, SourceScan>,
   supplementalBuckets: ReadonlySet<UsageBucket>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
 ): {
@@ -280,10 +325,13 @@ function ownedContribution(
   for (const source of environment.summary.sources) {
     if (source.status === "missing") continue;
     const key = fingerprintKey(source.fingerprint);
-    if (ownerByFingerprint.get(key) === environment.environmentId) {
+    const owner = ownerScanByFingerprint.get(key);
+    if (owner?.environment === environment && owner.source === source) {
       const provider = source.fingerprint.provider;
+      const sourcePath = `${provider}\u0000${source.fingerprint.resolvedHomePath}`;
+      if (ownedSources.has(sourcePath)) continue;
       ownedProviders.add(provider);
-      ownedSources.add(`${provider}\u0000${source.fingerprint.resolvedHomePath}`);
+      ownedSources.add(sourcePath);
       // Distinct within a directory. Summing per-bucket session counts instead
       // would count a session once per day and model it spans.
       sessionsByProvider.set(
@@ -338,6 +386,7 @@ const EMPTY_MERGED: MergedUsage = {
     modelPricedShare: 0,
     unpricedShare: 0,
     cacheSavingsUsd: 0,
+    cacheSavingsStatus: "unavailable",
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
@@ -385,7 +434,7 @@ export function mergeUsage(
   }
 
   const {
-    ownerByFingerprint,
+    ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
     sessionsByFingerprint,
     duplicates,
@@ -399,7 +448,7 @@ export function mergeUsage(
   let reasoningTokens = 0;
   let records = 0;
   let sessions = 0;
-  let cacheSavingsUsd = 0;
+  const savings = new CacheSavings();
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -444,7 +493,7 @@ export function mergeUsage(
   for (const environment of current) {
     const { buckets, sessionsByProvider } = ownedContribution(
       environment,
-      ownerByFingerprint,
+      ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
     );
@@ -467,7 +516,7 @@ export function mergeUsage(
       const tokens = bucketTokens(bucket);
 
       costUsd += bucket.costUsd;
-      cacheSavingsUsd += bucket.cacheSavingsUsd;
+      savings.add(bucket);
       uncachedInputTokens += bucket.totals.uncachedInputTokens;
       cachedInputTokens += bucket.totals.cachedInputTokens;
       cacheCreationTokens += bucket.totals.cacheCreationTokens;
@@ -524,7 +573,9 @@ export function mergeUsage(
       };
       model.records += bucket.records;
       model.unpricedRecords += bucket.unpricedRecords;
-      if (bucket.records > 0) {
+      if (bucket.unpricedTokens !== undefined) {
+        model.unpricedTokens += bucket.unpricedTokens;
+      } else if (bucket.records > 0) {
         model.unpricedTokens += (tokens * bucket.unpricedRecords) / bucket.records;
       }
       modelAccumulator.set(modelKey, model);
@@ -625,7 +676,8 @@ export function mergeUsage(
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,
       modelPricedShare:
         records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
-      cacheSavingsUsd,
+      cacheSavingsUsd: savings.amount,
+      cacheSavingsStatus: savings.status,
     },
     // Clamped so float error never shows as a negative remainder.
     categoryCost: {

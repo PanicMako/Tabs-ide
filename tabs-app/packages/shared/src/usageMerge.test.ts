@@ -1,3 +1,4 @@
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
@@ -79,6 +80,103 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("distinguishes missing rates from zero savings across new and legacy machines", () => {
+    const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
+    const costs = (...buckets: UsageBucket[]) =>
+      mergeUsage(
+        buckets.map((cell, index) => {
+          const hostId = String(index);
+          return environment(
+            hostId,
+            summary([cell], [{ provider: "claude", hostId, homePath: "/a" }]),
+          );
+        }),
+      ).costQuality;
+
+    expect(costs().cacheSavingsStatus).toBe("unavailable");
+    expect(costs(reported).cacheSavingsStatus).toBe("unavailable");
+    expect(costs({ ...reported, pricedCachedInputTokens: 1000 })).toMatchObject({
+      cacheSavingsUsd: 0,
+      cacheSavingsStatus: "complete",
+    });
+    expect(costs({ ...reported, pricedCachedInputTokens: 100 }).cacheSavingsStatus).toBe("partial");
+    expect(costs(bucket(), { ...reported, pricedCachedInputTokens: 0 })).toMatchObject({
+      cacheSavingsUsd: 2,
+      cacheSavingsStatus: "partial",
+    });
+    const split = { input: 4, cacheRead: 1, cacheWrite: 1, output: 4 };
+    expect(costs(bucket({ categoryCostUsd: split })).cacheSavingsStatus).toBe("complete");
+    const mixed = bucket({ categoryCostUsd: { ...split, output: 1 } });
+    expect(costs(mixed).cacheSavingsStatus).toBe("partial");
+    // A modern server can estimate cache reads at the input rate without knowing savings.
+    expect(
+      costs(bucket({ categoryCostUsd: split, pricedCachedInputTokens: 0, cacheSavingsUsd: 0 }))
+        .cacheSavingsStatus,
+    ).toBe("unavailable");
+    const uncached = { ...reported, totals: { ...reported.totals, cachedInputTokens: 0 } };
+    expect(costs(uncached).cacheSavingsStatus).toBe("complete");
+    expect(costs(uncached, reported).cacheSavingsStatus).toBe("unavailable");
+  });
+
+  it("sums exact unpriced tokens and estimates only cells from legacy servers", () => {
+    const shared = { provider: "claude" as const, hostId: "mac", homePath: "/shared" };
+    const old = { ...shared, hostId: "linux" };
+    const merged = mergeUsage([
+      environment(
+        "one",
+        summary(
+          [
+            bucket({ unpricedRecords: 2, unpricedTokens: 40, pricedCachedInputTokens: 1000 }),
+            bucket({
+              day: "2026-08-08" as UsageDay,
+              unpricedRecords: 1,
+              unpricedTokens: 0,
+              pricedCachedInputTokens: 1000,
+            }),
+          ],
+          [shared],
+        ),
+      ),
+      environment(
+        "two",
+        summary(
+          [
+            bucket({
+              unpricedRecords: 5,
+              unpricedTokens: 1160,
+              pricedCachedInputTokens: 0,
+              cacheSavingsUsd: 0,
+            }),
+          ],
+          [shared],
+        ),
+      ),
+      environment(
+        "old",
+        summary([bucket({ unpricedRecords: 1 })], [old], USAGE_MERGE_COMPATIBLE_SINCE),
+      ),
+    ]);
+    expect(merged.models[0]?.unpricedTokens).toBe(40 + 1160 / 5);
+    expect(merged.costQuality).toMatchObject({ cacheSavingsUsd: 6, cacheSavingsStatus: "partial" });
+    expect(merged.duplicateSources).toEqual(["two: /shared"]);
+  });
+
+  it("discards missing prices from a losing duplicate and counts repeated source metadata once", () => {
+    const shared = { provider: "claude" as const, hostId: "mac", homePath: "/shared" };
+    const merged = mergeUsage([
+      environment("one", summary([bucket({ pricedCachedInputTokens: 1000 })], [shared, shared])),
+      environment(
+        "two",
+        summary([bucket({ pricedCachedInputTokens: 0, cacheSavingsUsd: 0 })], [shared]),
+      ),
+    ]);
+    expect(merged.sessions).toBe(1);
+    expect(merged.costQuality).toMatchObject({
+      cacheSavingsUsd: 2,
+      cacheSavingsStatus: "complete",
+    });
+  });
+
   it("counts a Cursor account once across servers while retaining each server's other providers", () => {
     const account = {
       provider: "cursor" as const,
@@ -294,6 +392,14 @@ describe("mergeUsage", () => {
       );
       expect(merged.duplicateSources).toEqual(["new: /home/theo/.claude"]);
     }
+
+    const filtered = environment("new", {
+      ...partial.summary,
+      modelFilter: { exclude: [{ model: "other" }] },
+    });
+    const merged = mergeUsage([complete, filtered]);
+    expect(merged.costUsd).toBe(10);
+    expect(merged.sessions).toBe(1);
   });
 
   it("retains a complete cell when a larger partial cell may have skipped old records", () => {
@@ -680,6 +786,21 @@ describe("mergeUsage", () => {
       USAGE_CONTRACT_VERSION,
     );
 
+    expect(merged.costUsd).toBe(20);
+    expect(merged.duplicateSources).toHaveLength(0);
+  });
+
+  it("keeps source identity unambiguous when paths and volume names contain spaces", () => {
+    const shared = { provider: "claude" as const, hostId: "mac" };
+    const scans = [
+      { ...shared, homePath: "/Users/theo/agent", volumeId: "shared mount" },
+      { ...shared, homePath: "/Users/theo/agent shared", volumeId: "mount" },
+    ];
+    const merged = mergeUsage(
+      scans.map((scan, index) =>
+        environment(String(index), summary([bucket({ sourcePath: scan.homePath })], [scan])),
+      ),
+    );
     expect(merged.costUsd).toBe(20);
     expect(merged.duplicateSources).toHaveLength(0);
   });

@@ -47,6 +47,10 @@ function providerOf(provider: UsageProviderKind) {
   return PROVIDER_PRESENTATION[provider] ?? PROVIDER_PRESENTATION.codex;
 }
 
+function counted(value: number, noun: string) {
+  return `${formatCount(value)} ${noun}${value === 1 ? "" : "s"}`;
+}
+
 export function UsageTab() {
   const timeWindow = useAtomValue(usageTimeWindowAtom);
   const shownWindow = useAtomValue(usageShownWindowAtom);
@@ -265,7 +269,7 @@ export function UsageTab() {
                 <div>
                   <dt>Sessions</dt>
                   <dd>{formatCount(slice.sessions)}</dd>
-                  <small>{formatCount(slice.records)} requests</small>
+                  <small>{counted(slice.records, "request")}</small>
                 </div>
                 <div>
                   <dt>Served from cache</dt>
@@ -273,7 +277,14 @@ export function UsageTab() {
                 </div>
                 <div>
                   <dt>Cache saved</dt>
-                  <dd>{formatUsd(slice.costQuality.cacheSavingsUsd)}</dd>
+                  <dd>
+                    {slice.costQuality.cacheSavingsStatus === "unavailable"
+                      ? "Unavailable"
+                      : formatUsd(slice.costQuality.cacheSavingsUsd)}
+                  </dd>
+                  {slice.costQuality.cacheSavingsStatus === "partial" && (
+                    <small>Known rates only</small>
+                  )}
                 </div>
               </dl>
             </section>
@@ -338,16 +349,25 @@ export function UsageTab() {
             onInspect={setInspectModel}
             onSetPrice={openPrices}
             highlight={hoverProvider}
-            unpricedShare={merged.costQuality.unpricedShare}
+            unpricedShare={
+              committed.totalTokens > 0
+                ? committed.models.reduce((sum, model) => sum + model.unpricedTokens, 0) /
+                  committed.totalTokens
+                : 0
+            }
             onOpenPrices={() => openPrices()}
           />
 
           <TokenAnatomy usage={committed} />
 
           <p className="usage-footnote">
-            Read {formatCount(summary.sources.reduce((n, source) => n + source.scannedFiles, 0))}{" "}
-            files from {formatCount(summary.sources.filter((s) => s.scannedFiles > 0).length)}{" "}
-            sources in {(summary.scanDurationMs / 1000).toFixed(1)}s · prices{" "}
+            Read{" "}
+            {counted(
+              summary.sources.reduce((n, source) => n + source.scannedFiles, 0),
+              "file",
+            )}{" "}
+            from {counted(summary.sources.filter((s) => s.scannedFiles > 0).length, "source")} in{" "}
+            {(summary.scanDurationMs / 1000).toFixed(1)}s · prices{" "}
             {summary.pricing.status === "unavailable"
               ? "unavailable"
               : `via LiteLLM (${summary.pricing.status})`}
@@ -578,7 +598,7 @@ function ModelIndex({
                     <small>
                       <Mark className="size-3" aria-hidden />
                       {presentation.label}
-                      {` · ${formatCount(model.records)} requests`}
+                      {` · ${counted(model.records, "request")}`}
                     </small>
                   </span>
                   <span className="usage-model-bar" aria-hidden>

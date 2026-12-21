@@ -214,6 +214,17 @@ describe("wsNativeApi", () => {
       { patch },
       { connectedOnly: true },
     );
+    for (const pricing of [
+      { usageModelAliases: { preview: "cedar" } },
+      { usagePriceOverrides: { preview: null } },
+    ]) {
+      await api.server.updateSettings(pricing);
+      expect(requestMock).toHaveBeenLastCalledWith(
+        WS_METHODS.serverUpdateSettings,
+        { patch: pricing },
+        { connectedOnly: true },
+      );
+    }
     await api.server.mutateProviderInstance(providerInstanceMutation);
     await api.server.prepareAcpRegistryAgent({ agentId: "fixture" });
     expect(requestMock).toHaveBeenCalledWith(

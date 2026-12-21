@@ -28,6 +28,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Claude accounts discover router models by name, honor custom thinking defaults and use the model ID their backend accepts. Checkout overrides stay local to that checkout.
 - Edit model names and options on a specific machine and account. Copy supported choices from a built-in model, set defaults, and undo removals before saving.
 - Usage estimates now account for model aliases, long prompts, one-hour Claude cache writes and provider-specific prices. Grok turns keep their totals across resumed sessions, and cached Pi and Muse usage survives restarts.
+- Map preview model IDs to a shared price in Usage, edit rates on selected machines and retry failed saves individually. Savings now show incomplete pricing, and setting prices requires settings access.
 
 ## [v2.16.0] - 2026-12-19
 

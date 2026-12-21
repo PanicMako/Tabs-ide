@@ -13,3 +13,11 @@ A cache hit saves the difference between the regular input price and the cache r
 ## Custom rates
 
 Select **Prices** by the model list. Enter a model ID and USD per million input and output tokens. You can also enter cache read and write prices. For a custom rate, a blank cache price uses the input price. Enter `0` for a free category. Removing the custom price restores normal pricing when you next read usage.
+
+## Combine model IDs
+
+Use **Map to** when a preview name and a stable model should share a price and appear as one entry. For example, enter `cedar-preview` in **Model ID** and `cedar` in **Map to**. Filters match the original ID before Tabs combines usage. The target’s rate replaces a custom price on the preview. Clearing the mapping restores automatic pricing unless you also enter rates. A mapping can point to another mapping, provided the chain never loops back.
+
+**Apply to** starts with the machine serving the Usage page. You can choose other connected machines before you edit. Each requires permission to change settings. A **Mixed** field keeps its own value on each machine until you change it. If only some saves succeed, **Retry failed saves** leaves the successful machines alone. Reopen **Prices** after reconnecting or changing profiles.
+
+**Known rates only** means some cached input had no published read rate. **Unavailable** means Tabs could not estimate any savings for the cached input. A known zero is shown as $0.00.

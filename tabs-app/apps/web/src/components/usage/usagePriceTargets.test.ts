@@ -12,11 +12,41 @@ const target = (id: string, overrides: Partial<UsagePriceTarget> = {}): UsagePri
   environmentId: EnvironmentId.make(id),
   label: id,
   prices: { example: price },
+  aliases: {},
   unavailable: null,
   ...overrides,
 });
 
 describe("model price writes", () => {
+  it("replaces a custom price with a mapping atomically and refuses partial updates on older machines", async () => {
+    const write = vi.fn(async () => ({ _tag: "Success" as const }));
+    const onResult = vi.fn();
+    const targets = [target("first"), target("old", { aliases: null })];
+    await writeUsagePrices({
+      targets,
+      changes: new Map(
+        targets.map(({ environmentId }) => [
+          environmentId,
+          [
+            { model: "example", price: null },
+            { model: "example", alias: "cedar" },
+          ],
+        ]),
+      ),
+      write,
+      onResult,
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "first",
+      input: {
+        patch: { usagePriceOverrides: { example: null }, usageModelAliases: { example: "cedar" } },
+      },
+    });
+    expect(onResult).toHaveBeenCalledWith("old", {
+      status: "failed",
+      error: "Update the server to map models.",
+    });
+  });
   it("sends all table changes in one patch per environment and skips unchanged destinations", async () => {
     const write = vi.fn(async () => ({ _tag: "Success" as const }));
     const onResult = vi.fn();
