@@ -387,6 +387,9 @@ export function applyServerSettingsPatch(
     favorites,
     providerModelPreferences,
     updateProviderModelPreference,
+    setModelFavorites,
+    setModelsHidden,
+    setProviderModelOrder,
     migrateModelPreferences,
     // Already translated into `projectSettingsOverrides` above; the legacy
     // maps are derived views and must never be merged directly.
@@ -439,16 +442,33 @@ export function applyServerSettingsPatch(
     current.providerModelPreferences ??
     migrateModelPreferences?.providerModelPreferences ??
     null;
+  const initialFavorites =
+    favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null;
+  const preferences = updateProviderModelPreference
+    ? applyProviderModelPreferencePatch(initialModelPreferences, updateProviderModelPreference)
+    : initialModelPreferences;
+  // Older Tabs clients write a single star. Keep both representations in step
+  // when they edit a row that a newer client may also have starred.
+  const singleStar = updateProviderModelPreference?.setModelFavorite;
+  const stars = singleStar
+    ? [
+        { provider: updateProviderModelPreference.provider, ...singleStar },
+        ...(setModelFavorites ?? []),
+      ]
+    : setModelFavorites;
   const nextWithReplacementsBase = {
     ...next,
     ...(patch.offeredSourceControlProviders &&
     Object.keys(patch.offeredSourceControlProviders).length === 0
       ? { offeredSourceControlProviders: {} }
       : {}),
-    favorites: favorites ?? current.favorites ?? migrateModelPreferences?.favorites ?? null,
-    providerModelPreferences: updateProviderModelPreference
-      ? applyProviderModelPreferencePatch(initialModelPreferences, updateProviderModelPreference)
-      : initialModelPreferences,
+    favorites: applyFavoriteChanges(initialFavorites, stars),
+    providerModelPreferences: applyModelOperations(
+      preferences,
+      setModelFavorites,
+      setModelsHidden,
+      setProviderModelOrder,
+    ),
     ...(userThemePatch !== undefined ? { userTheme: userThemePatch } : {}),
     ...(subagentModelsPatch !== undefined ? { subagentModels: subagentModelsPatch } : {}),
     ...(terminalQuickCommandsPatch !== undefined
@@ -622,6 +642,72 @@ export function applyServerSettingsPatch(
     ...nextWithReplacements,
     textGenerationModelSelection: createModelSelection(instanceId, model, options),
   };
+}
+
+type FavoriteChanges = ServerSettingsPatch["setModelFavorites"];
+type VisibilityChanges = ServerSettingsPatch["setModelsHidden"];
+
+function applyFavoriteChanges(initial: ServerSettings["favorites"], changes: FavoriteChanges) {
+  if (!changes?.length) return initial;
+  const key = (provider: string, model: string) => JSON.stringify([provider, model]);
+  const rows = new Map((initial ?? []).map((row) => [key(row.provider, row.model), row]));
+  for (const { provider, model, favorite } of changes) {
+    if (favorite) rows.set(key(provider, model), { provider, model });
+    else rows.delete(key(provider, model));
+  }
+  return [...rows.values()];
+}
+
+// Group rows once so a bulk edit of a large catalog does not copy all of the
+// user's hidden models for every row. Each change is scoped by instance ID.
+function applyModelOperations(
+  initial: ServerSettings["providerModelPreferences"],
+  stars: FavoriteChanges,
+  visibility: VisibilityChanges,
+  order: ServerSettingsPatch["setProviderModelOrder"],
+): ServerSettings["providerModelPreferences"] {
+  if (!stars?.length && !visibility?.length && !order) return initial;
+  const updated = { ...initial };
+  const edits = new Map<ProviderInstanceId, { hidden: Set<string>; favorite: Set<string> }>();
+  function edit(provider: ProviderInstanceId) {
+    let entry = edits.get(provider);
+    if (!entry) {
+      const current = Object.hasOwn(updated, provider) ? updated[provider] : undefined;
+      entry = {
+        hidden: new Set(current?.hiddenModels),
+        favorite: new Set(current?.favoriteModels),
+      };
+      edits.set(provider, entry);
+    }
+    return entry;
+  }
+  for (const { provider, model, favorite } of stars ?? []) {
+    const set = edit(provider).favorite;
+    if (favorite) set.add(model);
+    else set.delete(model);
+  }
+  for (const { provider, model, hidden } of visibility ?? []) {
+    const set = edit(provider).hidden;
+    if (hidden) set.add(model);
+    else set.delete(model);
+  }
+  if (order) edit(order.provider);
+  for (const [provider, { hidden, favorite }] of edits) {
+    const current = Object.hasOwn(updated, provider) ? updated[provider] : undefined;
+    const modelOrder =
+      provider === order?.provider ? [...new Set(order.modelOrder)] : (current?.modelOrder ?? []);
+    if (!hidden.size && !favorite.size && !modelOrder.length && !current?.favoritesFirst) {
+      delete updated[provider];
+      continue;
+    }
+    updated[provider] = {
+      modelOrder,
+      hiddenModels: [...hidden],
+      ...(favorite.size ? { favoriteModels: [...favorite] } : {}),
+      ...(current?.favoritesFirst ? { favoritesFirst: true } : {}),
+    };
+  }
+  return updated;
 }
 
 export function resolveModelPreferences(

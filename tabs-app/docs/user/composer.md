@@ -23,6 +23,18 @@ even when you change the selection for your next message.
 See [What carries over when you switch](portable-handoffs.md) for details on
 history, context limits and starting fresh with `/clear`.
 
+## Organize your models
+
+In **Settings → Providers**, open **Models** for a provider. You can hide
+models, change their order or turn on **Favorites first**. Star a model in
+the picker to keep it above **Show more**. A pin puts it in the separate
+**Pinned Models** list on this device.
+
+Favorites, visibility and order follow the account on the connected machine.
+On updated machines, hiding the results of a search leaves changes outside
+that search alone, even when someone edits the list from another device.
+Older machines use the settings format they support.
+
 ## Continue after a usage limit
 
 When an account runs out of usage, the notice names the account that

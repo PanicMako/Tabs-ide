@@ -103,6 +103,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   peerLinks: Schema.optionalKey(Schema.Boolean),
   /** The environment can persist model preferences and migrate legacy client values. */
   modelPreferences: Schema.optionalKey(Schema.Boolean),
+  /** Supports batched per-model writes without replacing another client's settings. */
+  modelPreferenceOperations: Schema.optionalKey(Schema.Boolean),
   /** Audio requests can require the exact transcription model allowed by the client. */
   voiceTranscriptionModelPinning: Schema.optionalKey(Schema.Boolean),
   /** Missing on older servers, which still accept inline image attachments. */

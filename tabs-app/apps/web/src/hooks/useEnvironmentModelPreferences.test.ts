@@ -15,7 +15,10 @@ import { environmentApi, remoteEnvironmentConfigsAtom } from "../connection/envi
 import { ensureNativeApi } from "../nativeApi";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { clientSettingsAtom, serverConfigAtom } from "../state/settings";
-import { updateEnvironmentModelPreferences } from "./useEnvironmentModelPreferences";
+import {
+  catalogPreferences,
+  updateEnvironmentModelPreferences,
+} from "./useEnvironmentModelPreferences";
 
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("../nativeApi", () => ({ ensureNativeApi: vi.fn() }));
@@ -96,6 +99,86 @@ describe("environment model preference writes", () => {
     appAtomRegistry.set(clientSettingsAtom, legacy);
     appAtomRegistry.set(serverConfigAtom, null);
     appAtomRegistry.set(remoteEnvironmentConfigsAtom, new Map());
+  });
+
+  it("resolves aliases within an account and writes only touched rows to capable hosts", async () => {
+    const other = ProviderInstanceId.make("codex_home");
+    const model = (slug: string, aliases: string[]) => ({
+      slug,
+      name: slug,
+      aliases,
+      isCustom: false,
+      capabilities: null,
+    });
+    const providers = [
+      { instanceId: provider, models: [model("flash", ["carbon"]), model("carbon", ["default"])] },
+      { instanceId: other, models: [model("flash", ["default"])] },
+    ];
+    const stored = {
+      favorites: [
+        { provider, model: "default" },
+        { provider, model: "carbon" },
+        { provider: other, model: "default" },
+      ],
+      providerModelPreferences: legacy.providerModelPreferences,
+    };
+    const catalog = catalogPreferences(providers, stored);
+    expect(catalog.providerModelPreferences[provider]?.favoriteModels).toEqual([
+      "legacy",
+      "carbon",
+    ]);
+    expect(catalog.providerModelPreferences[other]?.favoriteModels).toEqual(["flash"]);
+
+    const remote = fakeServer(remoteId, true);
+    vi.mocked(environmentApi).mockResolvedValue(remote.api);
+    await remote.updateSettings({ ...stored });
+    const config = await remote.getConfig();
+    const stale = {
+      ...config,
+      providers,
+      environment: {
+        ...config.environment,
+        capabilities: { modelPreferences: true, modelPreferenceOperations: true },
+      },
+    } as unknown as ServerConfig;
+    appAtomRegistry.set(remoteEnvironmentConfigsAtom, new Map([[remoteId, stale]]));
+    await remote.updateSettings({ setModelsHidden: [{ provider, model: "mobile", hidden: true }] });
+    expect(
+      await updateEnvironmentModelPreferences(remoteId, (prefs) => ({
+        provider,
+        setModelFavorite: {
+          model: "carbon",
+          favorite: !prefs[provider]?.favoriteModels?.includes("carbon"),
+        },
+        hiddenModels: ["new"],
+        modelOrder: ["carbon"],
+      })),
+    ).toBe(true);
+    expect(remote.updateSettings).toHaveBeenLastCalledWith({
+      setModelFavorites: [
+        { provider, model: "carbon", favorite: false },
+        { provider, model: "default", favorite: false },
+      ],
+      setModelsHidden: [
+        { provider, model: "hidden", hidden: false },
+        { provider, model: "new", hidden: true },
+      ],
+      setProviderModelOrder: { provider, modelOrder: ["carbon"] },
+    });
+    const saved = (await remote.getConfig()).settings;
+    expect(saved.providerModelPreferences?.[provider]?.hiddenModels).toEqual(["mobile", "new"]);
+    expect(saved.favorites).toEqual([{ provider: other, model: "default" }]);
+    expect(
+      await updateEnvironmentModelPreferences(remoteId, () => ({
+        provider,
+        setModelFavorite: { model: "carbon", favorite: true },
+      })),
+    ).toBe(true);
+    expect((await remote.getConfig()).settings.favorites).toEqual([
+      { provider: other, model: "default" },
+      { provider, model: "carbon" },
+    ]);
+    expect(appAtomRegistry.get(clientSettingsAtom)).toBe(legacy);
   });
 
   it("queues edits against the remote owner and preserves the other settings", async () => {

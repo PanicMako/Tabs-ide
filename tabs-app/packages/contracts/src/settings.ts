@@ -2945,6 +2945,19 @@ export const ServerSettingsPatch = Schema.Struct({
   favorites: Schema.optionalKey(ModelFavorites),
   providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
   updateProviderModelPreference: Schema.optionalKey(ProviderModelPreferencePatch),
+  /** Apply only the named rows while holding the environment's settings lock. */
+  setModelFavorites: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
+  ),
+  setModelsHidden: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ ...ModelFavorite.fields, hidden: Schema.Boolean })),
+  ),
+  setProviderModelOrder: Schema.optionalKey(
+    Schema.Struct({
+      provider: ProviderInstanceId,
+      modelOrder: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   migrateModelPreferences: Schema.optionalKey(
     Schema.Struct({
       favorites: Schema.optionalKey(ModelFavorites),

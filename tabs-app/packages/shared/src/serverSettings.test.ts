@@ -130,6 +130,71 @@ describe("model preference settings", () => {
     },
   };
 
+  it("applies only the named catalog changes and preserves independent account edits", () => {
+    const before = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      migrateModelPreferences: legacy,
+      setModelsHidden: [{ provider: codex, model: "luna", hidden: true }],
+    });
+    const patch = Schema.decodeUnknownSync(ServerSettingsPatch)({
+      setModelsHidden: [
+        { provider: codex, model: "b", hidden: false },
+        { provider: claude, model: "b", hidden: true },
+        { provider: codex, model: "other", hidden: true },
+      ],
+      setModelFavorites: [
+        { provider: codex, model: "a", favorite: false },
+        { provider: claude, model: "a", favorite: true },
+        { provider: claude, model: "a", favorite: true },
+      ],
+      setProviderModelOrder: { provider: codex, modelOrder: ["sol", "luna", "sol"] },
+    });
+    const after = applyServerSettingsPatch(before, patch);
+    expect(after.providerModelPreferences).toEqual({
+      [codex]: {
+        hiddenModels: ["luna", "other"],
+        favoritesFirst: true,
+        modelOrder: ["sol", "luna"],
+        favoriteModels: ["b"],
+      },
+      [claude]: { hiddenModels: ["b"], modelOrder: ["c"], favoriteModels: ["a"] },
+    });
+    expect(after.favorites).toEqual([...legacy.favorites, { provider: claude, model: "a" }]);
+    expect(applyServerSettingsPatch(after, patch)).toEqual(after);
+    expect(before.providerModelPreferences?.[codex]?.hiddenModels).toEqual(["b", "luna"]);
+    expect(
+      applyServerSettingsPatch(after, {
+        setProviderModelOrder: { provider: codex, modelOrder: [] },
+      }).providerModelPreferences?.[codex],
+    ).toEqual({ ...after.providerModelPreferences?.[codex], modelOrder: [] });
+    for (const operation of Object.keys(patch)) expect(after).not.toHaveProperty(operation);
+  });
+
+  it("preserves explicit clears across old and new clients and ignores empty operation lists", () => {
+    const empty = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelFavorites: [],
+      setModelsHidden: [],
+    });
+    expect(empty.favorites).toBeNull();
+    expect(empty.providerModelPreferences).toBeNull();
+    const prototypeName = ProviderInstanceId.make("constructor");
+    const first = applyServerSettingsPatch(empty, {
+      setModelFavorites: [
+        { provider: codex, model: "sol", favorite: true },
+        { provider: prototypeName, model: "sol", favorite: true },
+      ],
+    });
+    const second = applyServerSettingsPatch(first, {
+      updateProviderModelPreference: {
+        provider: codex,
+        setModelFavorite: { model: "sol", favorite: false },
+      },
+      setModelFavorites: [{ provider: prototypeName, model: "sol", favorite: false }],
+    });
+    expect(second.favorites).toEqual([]);
+    expect(second.providerModelPreferences).toEqual({});
+    expect(applyServerSettingsPatch(second, { migrateModelPreferences: legacy })).toEqual(second);
+  });
+
   it("fills each unset setting independently and honors explicit clears", () => {
     expect(resolveModelPreferences(DEFAULT_SERVER_SETTINGS, legacy)).toEqual(legacy);
     expect(

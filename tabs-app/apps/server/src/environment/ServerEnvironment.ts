@@ -223,6 +223,7 @@ export const make = Effect.gen(function* () {
       remoteLoopbackPreviewCompanions: hostPlatform === "darwin" || hostPlatform === "linux",
       peerLinks: true,
       modelPreferences: true,
+      modelPreferenceOperations: true,
       voiceTranscriptionModelPinning: true,
       projectTransfer: true,
       offeredSourceControlProviders: true,

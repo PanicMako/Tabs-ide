@@ -126,6 +126,37 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect(
+    "serializes simultaneous catalog edits from different devices and persists their union",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const provider = ProviderInstanceId.make("codex_work");
+        yield* Effect.all(
+          [
+            service.updateSettings({
+              setModelsHidden: [{ provider, model: "mobile", hidden: true }],
+              setModelFavorites: [{ provider, model: "shared", favorite: true }],
+            }),
+            service.updateSettings({
+              setModelsHidden: [{ provider, model: "desktop", hidden: true }],
+              setProviderModelOrder: { provider, modelOrder: ["shared", "other"] },
+            }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const reloaded = yield* Layer.build(ServerSettingsLive);
+        const saved = yield* ServerSettingsService.use((settings) => settings.getSettings).pipe(
+          Effect.provideContext(reloaded),
+        );
+        assert.deepEqual(saved.favorites, [{ provider, model: "shared" }]);
+        const prefs = saved.providerModelPreferences?.[provider];
+        assert.deepEqual(prefs?.favoriteModels, ["shared"]);
+        assert.deepEqual(prefs?.modelOrder, ["shared", "other"]);
+        assert.deepEqual([...(prefs?.hiddenModels ?? [])].toSorted(), ["desktop", "mobile"]);
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("keeps empty model preferences authoritative after settings reload", () =>
     Effect.gen(function* () {
       const settings = yield* ServerSettingsService;
