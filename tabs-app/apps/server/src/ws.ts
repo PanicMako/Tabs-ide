@@ -302,6 +302,7 @@ import { loadStandaloneReleaseTracks } from "./cloud/standaloneReleaseTracks.ts"
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { providerAccountVersions } from "./provider/ProviderAccountEdit.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { terminalOutputStream, withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
@@ -3064,9 +3065,9 @@ const layerWsRpc = (
             const providers = options.workspaceSnapshotsOnDemand
               ? omitProviderWorkspaceSnapshots(fullProviders)
               : fullProviders;
-            const settings = ServerSettings.redactServerSettingsForClient(
-              yield* serverSettings.getSettings,
-            );
+            const effective = yield* serverSettings.getSettings;
+            const settings = ServerSettings.redactServerSettingsForClient(effective);
+            const canManageProviders = RpcAuthorization.canManageProviders(currentSession.scopes);
             const environment = yield* serverEnvironment.getDescriptor;
             const auth = yield* serverAuth.getDescriptor();
             const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
@@ -3151,7 +3152,10 @@ const layerWsRpc = (
               shellThreadFamilies: true,
               canStopClaudeWorkflow: currentSession.scopes.includes(AuthOrchestrationOperateScope),
               canStopSubagent: currentSession.scopes.includes(AuthOrchestrationOperateScope),
-              canManageProviders: RpcAuthorization.canManageProviders(currentSession.scopes),
+              canManageProviders,
+              ...(canManageProviders
+                ? { providerAccountVersions: providerAccountVersions(effective) }
+                : {}),
               canPrepareTriage:
                 Option.isSome(scratchWorkspaceRoot) &&
                 currentSession.scopes.includes(AuthOrchestrationOperateScope),

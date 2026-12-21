@@ -7,6 +7,12 @@ import {
   FxSettings,
   KiroSettings,
   OpenCodeSettings,
+  CopilotSettings,
+  DroidSettings,
+  KiloSettings,
+  OpenRouterSettings,
+  MuseSettings,
+  PiSettings,
   ProviderDriverKind,
 } from "@tabs/contracts";
 import type * as Schema from "effect/Schema";
@@ -20,6 +26,12 @@ import {
   type Icon,
   OpenAI,
   OpenCodeIcon,
+  CopilotIcon,
+  DroidIcon,
+  KiloIcon,
+  OpenRouterIcon,
+  MuseIcon,
+  PiIcon,
 } from "../Icons";
 
 type ProviderSettingsSchema = {
@@ -87,6 +99,37 @@ const PROVIDER_CLIENT_DEFINITIONS: readonly ProviderClientDefinition[] = [
     settingsSchema: OpenCodeSettings as unknown as ProviderSettingsSchema,
   },
   {
+    value: ProviderDriverKind.make("copilot"),
+    label: "GitHub Copilot",
+    icon: CopilotIcon,
+    settingsSchema: CopilotSettings,
+  },
+  {
+    value: ProviderDriverKind.make("droid"),
+    label: "Droid",
+    icon: DroidIcon,
+    settingsSchema: DroidSettings,
+  },
+  {
+    value: ProviderDriverKind.make("kilo"),
+    label: "Kilo",
+    icon: KiloIcon,
+    settingsSchema: KiloSettings,
+  },
+  {
+    value: ProviderDriverKind.make("openrouter"),
+    label: "OpenRouter",
+    icon: OpenRouterIcon,
+    settingsSchema: OpenRouterSettings,
+  },
+  {
+    value: ProviderDriverKind.make("muse"),
+    label: "Muse Code",
+    icon: MuseIcon,
+    settingsSchema: MuseSettings,
+  },
+  { value: ProviderDriverKind.make("pi"), label: "Pi", icon: PiIcon, settingsSchema: PiSettings },
+  {
     value: ProviderDriverKind.make("antigravity"),
     label: "Antigravity",
     icon: AntigravityIcon,
@@ -111,5 +154,7 @@ export type DriverOption = ProviderClientDefinition;
  */
 export function getDriverOption(driver: ProviderDriverKind | undefined): DriverOption | undefined {
   if (driver === undefined) return undefined;
-  return PROVIDER_CLIENT_DEFINITION_BY_VALUE[driver];
+  return Object.hasOwn(PROVIDER_CLIENT_DEFINITION_BY_VALUE, driver)
+    ? PROVIDER_CLIENT_DEFINITION_BY_VALUE[driver]
+    : undefined;
 }

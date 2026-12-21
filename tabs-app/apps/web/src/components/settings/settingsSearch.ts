@@ -90,7 +90,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     section: "providers",
     title: "Accounts and agents",
     keywords:
-      "ChatGPT account OpenAI Codex Claude subscription reconnect login sign in add provider ACP authentication",
+      "ChatGPT account OpenAI Codex Claude subscription reconnect login sign in add provider ACP authentication edit account environment variables vault credential Antigravity Gemini Enterprise Vertex AI",
   },
   { id: "archive-confirmation", section: "general", title: "Archive confirmation" },
   { id: "terminal-close-confirmation", section: "general", title: "Terminal close confirmation" },

@@ -22,8 +22,8 @@ Tabs shows the methods the installed provider supports.
 - A terminal opens on the selected machine. Follow the provider’s prompts.
   Press Tab to reach **Cancel sign-in**.
 - If the provider asks for credential fields, fill them in and choose **Connect**.
-  For an ACP agent that reads credentials from its environment, use **Variables**
-  on its row, then **Check connection**.
+  For an ACP agent that reads credentials from its environment, choose
+  **Edit → Variables** on its row, then **Save changes**.
 
 Keep sign-in links, codes and redirect addresses private. A different window
 can see that sign-in is underway. Only the initiating dialog can answer its
@@ -54,3 +54,43 @@ Keychain entry intact.
 
 OpenRouter for coding and [OpenRouter for dictation](voice-input.md) have
 separate credentials.
+
+## Edit an account on a connected machine
+
+Go to **Settings → Providers → Accounts and agents**. When another machine
+is connected, select it beside **Add provider**. The selector applies to this
+section. The provider directory above it still shows this machine.
+
+- For a local built-in, open **Connection → Edit settings** in the directory.
+  For a remote built-in, choose it under **Built-in account** and select **Edit**.
+- For an extra account, select **Edit** on its row. Change the name or color
+  without changing the ID used by existing threads. Check the machine and
+  ID shown at the top of the dialog.
+- Set the executable and launch options the driver supports. For a local
+  ACP command, give each argument its own row. Spaces stay within that argument.
+- On **Variables**, choose **Private**, **Plain text** or a configured vault.
+  For a vault, enter a reference such as `op://Team/Router/key`. Leave a
+  saved private value blank to keep it. To rename one, remove it and add it
+  again with its new name and value.
+
+Choose **Save changes** once. After a disconnect or a conflicting edit,
+reopen the account and check its current settings. An unavailable machine
+stays selected until you reconnect or choose another one. Updating accounts
+requires provider management access and a server that supports checked edits.
+Removing an extra account keeps the thread history. Choose another account
+in the composer to continue.
+
+## Choose an Antigravity sign-in method
+
+In **Edit settings** or **Edit**, choose **Sign-in method** and save.
+
+| Method | What you need |
+| --- | --- |
+| Google account | Personal Google sign-in in the browser |
+| Gemini Enterprise | Google sign-in, a GCP project and a location |
+| Gemini API key | A key or a vault reference |
+| Agent Platform (Vertex AI) | A key, or a GCP project and location with Application Default Credentials |
+
+Use **Connect Google account** for browser sign-in. API keys and Agent
+Platform can incur usage charges. Review previously saved fields when
+switching methods. Use **Remove** to clear an unused key.

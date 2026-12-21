@@ -8,6 +8,7 @@ import { KeyRoundIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { editableAccount, editAccount, type EditableAccount } from "./providerAccountEdit";
 import { managedProviderFields } from "./providerSettings.shared";
 import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
 
@@ -35,6 +36,7 @@ export function ProviderCredential({
   const [draft, setDraft] = useState<{
     owner: ProviderSetupBinding;
     destination: string;
+    account: EditableAccount;
     remove: boolean;
   } | null>(null);
   const [error, setError] = useState(false);
@@ -44,7 +46,7 @@ export function ProviderCredential({
     config?.canManageProviders === true &&
     !Object.hasOwn(config.settings.providerInstances, driver) &&
     !managedProviderFields(config.managedPolicy, driver).includes("config." + field);
-  const start = (remove: boolean) => {
+  const start = async (remove: boolean) => {
     if (!config || !canEdit) return;
     const owner = bindProviderSetup(config);
     if (!owner?.primary || !owner.current()) {
@@ -52,7 +54,23 @@ export function ProviderCredential({
       return;
     }
     setError(false);
-    setDraft({ owner, remove, destination });
+    setBusy(true);
+    try {
+      const fresh = await owner.read();
+      const account = editableAccount(fresh, driver, driver);
+      if (
+        !owner.current() ||
+        account?.target !== "default" ||
+        providerCredentialDestination(definition, account.config) !== destination ||
+        !account.config[field] !== !value
+      )
+        throw new Error();
+      setDraft({ owner, remove, destination, account });
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
   };
   const save = async () => {
     if (!draft || busy || !canEdit) return;
@@ -66,12 +84,15 @@ export function ProviderCredential({
       if (
         !owner.current() ||
         config?.environment.environmentId !== owner.id ||
+        current.providerAccountVersions?.[draft.account.instanceId] !== draft.account.version ||
         Object.hasOwn(current.settings.providerInstances, driver) ||
         providerCredentialDestination(definition, current.settings.providers[driver]) !==
           draft.destination
       )
         throw new Error("Account changed");
-      await owner.server().updateSettings({ providers: { [driver]: { [field]: next } } });
+      await owner
+        .server()
+        .mutateProviderInstance(editAccount(draft.account, { config: { [field]: next } }));
       if (!owner.current()) throw new Error("Connection changed");
       onConfig(await owner.read());
       setDraft(null);
@@ -100,11 +121,23 @@ export function ProviderCredential({
         {!draft && canEdit && (
           <div className="flex items-center gap-1">
             {value && (
-              <Button type="button" size="xs" variant="ghost" onClick={() => start(true)}>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void start(true)}
+              >
                 Remove
               </Button>
             )}
-            <Button type="button" size="xs" variant="outline" onClick={() => start(false)}>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void start(false)}
+            >
               {value ? "Replace" : "Add"} {field === "token" ? "token" : "key"}
             </Button>
           </div>

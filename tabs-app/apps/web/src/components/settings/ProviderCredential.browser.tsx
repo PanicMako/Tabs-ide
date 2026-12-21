@@ -10,7 +10,11 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ProviderCredential } from "./ProviderCredential";
 
-const setup = vi.hoisted(() => ({ read: vi.fn(), current: vi.fn(), updateSettings: vi.fn() }));
+const setup = vi.hoisted(() => ({
+  read: vi.fn(),
+  current: vi.fn(),
+  mutateProviderInstance: vi.fn(),
+}));
 vi.mock("./providerSetupConnection", () => ({
   bindProviderSetup: () => ({ ...setup, primary: true, id: "primary", server: () => setup }),
 }));
@@ -18,6 +22,7 @@ const config = (apiKey = "", baseUrl = "https://openrouter.ai/api/v1") =>
   ({
     environment: { environmentId: EnvironmentId.make("primary"), label: "This machine" },
     canManageProviders: true,
+    providerAccountVersions: { openrouter: "version" },
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       providers: {
@@ -36,11 +41,12 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 beforeEach(() => {
   setup.read.mockResolvedValue(config());
   setup.current.mockReturnValue(true);
-  setup.updateSettings.mockResolvedValue({});
+  setup.mutateProviderInstance.mockResolvedValue({});
 });
 afterEach(() => vi.resetAllMocks());
 
 it("never reveals a saved key and only transmits a replacement on explicit submit", async () => {
+  setup.read.mockResolvedValue(config(PROVIDER_SECRET_REDACTED));
   const view = await show(config("should-never-be-rendered"));
   try {
     expect(document.body.innerHTML).not.toContain("should-never-be-rendered");
@@ -50,13 +56,18 @@ it("never reveals a saved key and only transmits a replacement on explicit submi
     await expect.element(field).toHaveValue("");
     await field.fill("never-send-on-blur");
     await button("Cancel").click();
-    expect(setup.updateSettings).not.toHaveBeenCalled();
+    expect(setup.mutateProviderInstance).not.toHaveBeenCalled();
     await button("Replace key").click();
     await field.fill("new-key");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => publish.mock.calls.length).toBe(1);
-    expect(setup.updateSettings).toHaveBeenCalledExactlyOnceWith({
-      providers: { openrouter: { apiKey: "new-key" } },
+    expect(setup.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
+      operation: "edit",
+      target: "default",
+      instanceId: "openrouter",
+      driver: "openrouter",
+      version: "version",
+      changes: { config: { apiKey: "new-key" } },
     });
     expect(document.body.innerHTML).not.toContain("new-key");
   } finally {
@@ -65,14 +76,20 @@ it("never reveals a saved key and only transmits a replacement on explicit submi
 });
 
 it("confirms removal and refuses an owner or address change", async () => {
+  setup.read.mockResolvedValue(config(PROVIDER_SECRET_REDACTED));
   const view = await show(config(PROVIDER_SECRET_REDACTED));
   try {
     await button("Remove").click();
-    expect(setup.updateSettings).not.toHaveBeenCalled();
+    expect(setup.mutateProviderInstance).not.toHaveBeenCalled();
     await button("Confirm removal").click();
     await expect.poll(() => publish.mock.calls.length).toBe(1);
-    expect(setup.updateSettings).toHaveBeenCalledExactlyOnceWith({
-      providers: { openrouter: { apiKey: "" } },
+    expect(setup.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
+      operation: "edit",
+      target: "default",
+      instanceId: "openrouter",
+      driver: "openrouter",
+      version: "version",
+      changes: { config: { apiKey: "" } },
     });
     await button("Replace key").click();
     await page.getByLabelText("OpenRouter API key").fill("private");
@@ -81,7 +98,7 @@ it("confirms removal and refuses an owner or address change", async () => {
     await expect.element(page.getByRole("alert")).toBeVisible();
     setup.current.mockReturnValue(false);
     await button("Save").click();
-    expect(setup.updateSettings).toHaveBeenCalledTimes(1);
+    expect(setup.mutateProviderInstance).toHaveBeenCalledTimes(1);
   } finally {
     await view.unmount();
   }

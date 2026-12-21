@@ -52,3 +52,21 @@ describe("provider environment rows", () => {
     expect(rowError(rows, badRef, isReference, false)).toMatch(/secret provider/u);
   });
 });
+
+it("retains a non-default vault and never transfers a saved value to a new row", () => {
+  const previous: ProviderInstanceEnvironmentVariable[] = [
+    {
+      name: "KEY",
+      value: { provider: "work" as SecretProviderId, reference: "op://V/I/F" },
+      sensitive: true,
+    },
+    { name: "TOKEN", value: "", valueRedacted: true, sensitive: true },
+  ];
+  const rows = rowsFromEnvironment(previous);
+  expect(environmentFromRows(rows, provider, previous)).toEqual(previous);
+  const replacement = { ...newEnvironmentRow(), name: "TOKEN" };
+  expect(environmentFromRows([replacement], provider, previous)).toEqual([
+    { name: "TOKEN", value: "", sensitive: true },
+  ]);
+  expect(rowError(rows, { ...rows[1]!, name: "OTHER" }, isReference, true)).toMatch(/renaming/);
+});

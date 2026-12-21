@@ -7,6 +7,8 @@ import {
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderInstanceId,
+  ProviderDriverKind,
+  SecretProviderId,
   type OrchestrationEvent,
   ProjectId,
   RunId,
@@ -148,6 +150,54 @@ describe("wsNativeApi", () => {
       connectedOnly: true,
       connectionGeneration: 18,
     });
+  });
+
+  it("round trips the owning vault through unary account requests", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const instanceId = ProviderInstanceId.make("work");
+    const driver = ProviderDriverKind.make("codex");
+    const vault = { provider: SecretProviderId.make("other"), reference: "op://work/item/value" };
+    const environment = [{ name: "KEY", sensitive: true, value: vault }];
+    const wire = [{ name: "KEY", sensitive: true, value: "", secret: vault }];
+    const settings = { providerInstances: { work: { driver, environment: wire } } };
+    requestMock.mockResolvedValueOnce(settings);
+    const saved = await api.server.mutateProviderInstance({
+      operation: "edit",
+      target: "instance",
+      version: "version",
+      driver,
+      instanceId,
+      changes: { environment },
+    });
+    expect(requestMock).toHaveBeenCalledWith(
+      WS_METHODS.serverUpdateSettings,
+      {
+        patch: {},
+        providerInstanceMutation: {
+          operation: "edit",
+          target: "instance",
+          version: "version",
+          driver,
+          instanceId,
+          changes: { environment: wire },
+        },
+      },
+      { connectedOnly: true },
+    );
+    expect(saved.providerInstances[instanceId]?.environment).toEqual(environment);
+    requestMock.mockResolvedValueOnce(settings);
+    expect((await api.server.getSettings()).providerInstances[instanceId]?.environment).toEqual(
+      environment,
+    );
+    requestMock.mockResolvedValueOnce({
+      environment: { capabilities: {} },
+      providers: [],
+      settings,
+    });
+    expect(
+      (await api.server.getConfig()).settings.providerInstances[instanceId]?.environment,
+    ).toEqual(environment);
   });
 
   it("never queues account writes or agent preparation for the next socket", async () => {

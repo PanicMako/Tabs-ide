@@ -10,7 +10,9 @@ import { ProviderSignInButton, supportsProviderSignIn } from "./ProviderAccountD
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
 import { ProviderDirectory } from "./ProviderDirectory";
 import { applyProviderOrder, isCustomProviderOrder } from "./providerOrder";
-import { CustomAgentProviders } from "./CustomAgentProviders";
+import { ProviderAccountsByMachine } from "./ProviderAccountsByMachine";
+import { ProviderAccountEditButton } from "./ProviderAccountEditor";
+import { editableAccount, editAccount } from "./providerAccountEdit";
 import { PinnedModelsPanel } from "./PinnedModelsPanel";
 import { useState, useCallback, useMemo, useRef, type ReactNode } from "react";
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
@@ -75,7 +77,6 @@ import {
 import { useServerConfig, setServerConfig } from "~/state/settings";
 import { useSettingsViewState } from "~/state/scopedStateStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { readNativeApi } from "~/nativeApi";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { getPinnedModels, isPinnedModel, togglePinnedModel } from "~/modelPinning";
@@ -634,8 +635,15 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       const defaultProvidersMap = DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
       const currentProvidersMap = settings.providers as Record<string, any>;
       const defaultProviderConfig = defaultProvidersMap[providerSettings.provider];
-      const providerConfig =
-        currentProvidersMap[providerSettings.provider] ?? defaultProviderConfig;
+      const override =
+        settings.providerInstances?.[ProviderInstanceId.make(providerSettings.provider)];
+      const providerConfig = override
+        ? {
+            ...defaultProviderConfig,
+            ...(override.config as object),
+            enabled: override.enabled ?? liveProvider?.enabled ?? defaultProviderConfig.enabled,
+          }
+        : (currentProvidersMap[providerSettings.provider] ?? defaultProviderConfig);
       const statusKey = (liveProvider?.status ??
         (providerConfig?.enabled ? "warning" : "disabled")) as keyof typeof PROVIDER_STATUS_STYLES;
       const statusStyle = PROVIDER_STATUS_STYLES[statusKey] ?? PROVIDER_STATUS_STYLES.disabled;
@@ -699,7 +707,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         homeDescription: providerSettings.homeDescription,
         binaryPathValue,
         managedFields,
-        isDirty,
+        isDirty: !override && isDirty,
+        explicit: !!override,
         hasPendingOrderChanges,
         liveProvider,
         models,
@@ -961,21 +970,30 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                 kind: "logout" as const,
               };
               const secretPatch = isCopilot
-                ? { copilot: { token: "", byokApiKey: "" } }
-                : providerCard.provider === "opencode"
-                  ? { opencode: { serverPassword: "" } }
-                  : providerCard.provider === "kilo"
-                    ? { kilo: { serverPassword: "" } }
-                    : null;
+                ? { token: "", byokApiKey: "" }
+                : providerCard.provider === "opencode" || providerCard.provider === "kilo"
+                  ? { serverPassword: "" }
+                  : null;
               if (!secretPatch) {
                 startProviderAction(action);
                 return;
               }
-              const api = readNativeApi();
-              if (!api) return;
+              const owner = serverConfig && bindProviderSetup(serverConfig);
+              if (!owner?.primary) return;
               setClearingProviderCredentials(true);
               try {
-                await api.server.updateSettings({ providers: secretPatch });
+                const account = editableAccount(
+                  await owner.read(),
+                  providerCard.provider,
+                  providerCard.provider,
+                );
+                if (!account || (account.target === "instance") !== providerCard.explicit)
+                  throw new Error();
+                await owner
+                  .server()
+                  .mutateProviderInstance(editAccount(account, { config: secretPatch }));
+                if (!owner.current()) return;
+                setServerConfig(await owner.read());
                 startProviderAction(action);
               } catch {
                 toastManager.add({
@@ -1042,7 +1060,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             </TooltipPopup>
                           </Tooltip>
                         ) : null}
-                        {providerCard.isDirty &&
+                        {serverConfig?.canManageProviders &&
+                        providerCard.isDirty &&
                         !providerCard.usesManagedCodex &&
                         !providerCard.managedFields.some((field) => field.startsWith("config.")) ? (
                           <Tooltip>
@@ -1055,7 +1074,6 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                       DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
                                     updateSettings({
                                       providers: {
-                                        ...settings.providers,
                                         [providerCard.provider]:
                                           defaultProvidersMap[providerCard.provider],
                                       },
@@ -1164,24 +1182,44 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                       ) : (
                         <Switch
                           checked={providerCard.providerConfig.enabled}
+                          disabled={!serverConfig?.canManageProviders}
                           onCheckedChange={(checked) => {
                             if (!checked && enabledProvidersCount <= 1) {
+                              return;
+                            }
+                            if (providerCard.explicit) {
+                              const binding = serverConfig && bindProviderSetup(serverConfig);
+                              if (!binding?.primary) return;
+                              void binding
+                                .read()
+                                .then(async (current) => {
+                                  const account = editableAccount(
+                                    current,
+                                    providerCard.provider,
+                                    providerCard.provider,
+                                  );
+                                  if (account?.target !== "instance") throw new Error();
+                                  await binding
+                                    .server()
+                                    .mutateProviderInstance(
+                                      editAccount(account, { enabled: checked }),
+                                    );
+                                  setServerConfig(await binding.read());
+                                })
+                                .catch(() =>
+                                  toastManager.add({
+                                    type: "error",
+                                    title: "Could not update this account",
+                                  }),
+                                );
                               return;
                             }
                             const isDisabling = !checked;
                             const shouldClearModelSelection =
                               isDisabling && textGenInstanceId === providerCard.provider;
-                            const currentProvidersMap = settings.providers as Record<string, any>;
-                            const defaultProvidersMap =
-                              DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
                             updateSettings({
                               providers: {
-                                ...settings.providers,
-                                [providerCard.provider]: {
-                                  ...(currentProvidersMap[providerCard.provider] ??
-                                    defaultProvidersMap[providerCard.provider]),
-                                  enabled: Boolean(checked),
-                                },
+                                [providerCard.provider]: { enabled: Boolean(checked) },
                               },
                               ...(shouldClearModelSelection
                                 ? {
@@ -1218,6 +1256,29 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         role="region"
                         aria-label={`${providerDisplayName} connection settings`}
                       >
+                        {!providerCard.usesManagedCodex && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-3 sm:px-5">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-medium">
+                                {providerCard.provider === "antigravity"
+                                  ? "Sign-in method"
+                                  : "Connection settings"}
+                              </div>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                {providerCard.provider === "antigravity"
+                                  ? "Choose Google, Gemini Enterprise, an API key or Agent Platform."
+                                  : "Launch options for this account."}
+                              </p>
+                            </div>
+                            <ProviderAccountEditButton
+                              config={serverConfig}
+                              id={providerCard.provider}
+                              driver={providerCard.provider}
+                              name={providerDisplayName}
+                              onConfig={setServerConfig}
+                            />
+                          </div>
+                        )}
                         {signInCommand || logoutCommand ? (
                           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-4 py-3 sm:px-5">
                             <div>
@@ -1269,7 +1330,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             </div>
                           </div>
                         ) : null}
-                        {providerCard.provider === "openrouter" ? (
+                        {!providerCard.explicit && providerCard.provider === "openrouter" ? (
                           <div className="border-t border-border/60 px-4 py-3 sm:px-5 space-y-3">
                             <div className="text-xs font-medium">Agent harness</div>
                             <p className="text-sm text-foreground">DeepSeek Harness</p>
@@ -1318,7 +1379,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           </p>
                         ) : null}
                         {/* Binary path */}
-                        {providerCard.hasBinaryPath && providerCard.provider !== "openrouter" ? (
+                        {!providerCard.explicit &&
+                        providerCard.hasBinaryPath &&
+                        providerCard.provider !== "openrouter" ? (
                           <div className="border-t border-border/60 px-4 py-3 sm:px-5">
                             <label
                               htmlFor={`provider-install-${providerCard.provider}-binary-path`}
@@ -1356,8 +1419,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           </div>
                         ) : null}
 
-                        {providerCard.provider === "droid" ||
-                        providerCard.provider === "openrouter" ? (
+                        {!providerCard.explicit &&
+                        (providerCard.provider === "droid" ||
+                          providerCard.provider === "openrouter") ? (
                           <ProviderCredential
                             key={serverConfig?.environment.environmentId}
                             driver={providerCard.provider}
@@ -1368,7 +1432,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         ) : null}
 
                         {/* Home path (Codex only) */}
-                        {providerCard.homePathKey ? (
+                        {!providerCard.explicit && providerCard.homePathKey ? (
                           <div className="border-t border-border/60 px-4 py-3 sm:px-5">
                             <label
                               htmlFor={`provider-install-${providerCard.homePathKey}`}
@@ -1409,7 +1473,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         ) : null}
 
                         {/* GitHub Enterprise Host & Token (Copilot only) */}
-                        {providerCard.provider === "copilot" ? (
+                        {!providerCard.explicit && providerCard.provider === "copilot" ? (
                           <>
                             <div className="border-t border-border/60 px-4 py-3 sm:px-5">
                               <label htmlFor="provider-copilot-ghe-host" className="block">
@@ -1420,6 +1484,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                   id="provider-copilot-ghe-host"
                                   className="mt-1.5"
                                   value={settings.providers.copilot?.gheHost ?? ""}
+                                  readOnly={providerCard.managedFields.includes("config.gheHost")}
                                   onPersist={(val) =>
                                     updateSettings({
                                       providers: {
@@ -2074,7 +2139,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
             onClose={() => setCodexSetup(null)}
           />
         )}
-      <CustomAgentProviders
+      <ProviderAccountsByMachine
         serverConfig={serverConfig}
         managedPolicy={policy}
         instances={settings.providerInstances ?? {}}

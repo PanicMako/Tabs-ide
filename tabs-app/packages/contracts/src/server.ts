@@ -774,6 +774,10 @@ export const ServerConfig = Schema.Struct({
   canStopSubagent: Schema.optionalKey(Schema.Boolean),
   /** Account setup may change executable paths, credentials and the provider environment. */
   canManageProviders: Schema.optionalKey(Schema.Boolean),
+  /** Opaque revisions for checked edits. Absent on older or read-only connections. */
+  providerAccountVersions: Schema.optionalKey(
+    Schema.Record(ProviderInstanceId, TrimmedNonEmptyString),
+  ),
   /** Whether the authenticated session can prepare triage on this environment. */
   canPrepareTriage: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports older-settled shell paging and exact counts. */

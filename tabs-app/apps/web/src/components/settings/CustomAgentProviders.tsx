@@ -1,5 +1,5 @@
 import {
-  defaultInstanceIdForDriver,
+  resolveProviderInstanceEnabled,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
@@ -7,10 +7,9 @@ import {
   type ServerConfig,
 } from "@tabs/contracts";
 import { PlusIcon, TerminalSquareIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
-import { ensureNativeApi } from "~/nativeApi";
-import { refreshServerConfig, setServerConfig } from "~/state/settings";
+import { setServerConfig } from "~/state/settings";
 import { FxIcon, KiroIcon } from "../Icons";
 import { Button } from "../ui/button";
 import {
@@ -24,8 +23,8 @@ import {
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { AddProviderDialog } from "./AddProviderDialog";
-import { ProviderAccentPicker } from "./ProviderAccentPicker";
-import { withProviderAccent } from "./providerAccent";
+import { ProviderAccountEditButton } from "./ProviderAccountEditor";
+import { editableAccount, editAccount, type EditableAccount } from "./providerAccountEdit";
 import { instanceLoginCommand, providerSetupAccounts } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
 import { ProviderSignInButton, supportsProviderSignIn } from "./ProviderAccountDialog";
@@ -34,7 +33,6 @@ import { managedCodexConfig } from "./codexSetup.logic";
 import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
 import { getDriverOption } from "./providerDriverMeta";
 import { managedProviderFields, managedProviderFieldLabels } from "./providerSettings.shared";
-import { ProviderEnvironmentDialog } from "./ProviderEnvironmentDialog";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 
 const ACP_DRIVER = ProviderDriverKind.make("acpRegistry");
@@ -107,15 +105,12 @@ export function splitCommandArgs(value: string): string[] {
   );
 }
 
-async function mutate(
-  mutation: Parameters<ReturnType<typeof ensureNativeApi>["server"]["mutateProviderInstance"]>[0],
-) {
-  await ensureNativeApi().server.mutateProviderInstance(mutation);
-  await refreshServerConfig();
-}
-
 export function CustomAgentProviders(props: {
   readonly serverConfig: ServerConfig | null;
+  readonly machine?: string;
+  readonly onConfig?: (next: ServerConfig) => void;
+  readonly children?: ReactNode;
+  readonly machinePicker?: ReactNode;
   readonly managedPolicy?: import("@tabs/contracts").ManagedPolicySummary | undefined;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly serverProviders: ReadonlyArray<ServerProvider>;
@@ -143,7 +138,7 @@ export function CustomAgentProviders(props: {
   } | null>(null);
   const openSetup = (instanceId?: string, name?: string) => {
     const binding = props.serverConfig && bindProviderSetup(props.serverConfig);
-    if (!binding?.primary || !binding.current()) {
+    if (!binding?.current() || (!binding.primary && !props.onConfig)) {
       toastManager.add({ type: "error", title: "Reconnect to this machine to manage providers." });
       return;
     }
@@ -155,21 +150,80 @@ export function CustomAgentProviders(props: {
       });
     else setAdding(binding);
   };
-  const [removing, setRemoving] = useState<string | null>(null);
-  const [editingEnvironment, setEditingEnvironment] = useState<string | null>(null);
-  // Everything beyond each provider's built-in default: extra accounts and ACP agents.
-  const agents = Object.entries(props.instances).filter(
-    ([instanceId, instance]) =>
-      instance.driver === ACP_DRIVER || instanceId !== defaultInstanceIdForDriver(instance.driver),
-  );
-  const run = (action: () => Promise<void>, failure: string) =>
-    action().catch((error) =>
-      toastManager.add({
-        type: "error",
-        title: failure,
-        description: error instanceof Error ? error.message : String(error),
-      }),
-    );
+  const [removing, setRemoving] = useState<{
+    owner: ProviderSetupBinding;
+    account: EditableAccount;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const publish = props.onConfig ?? setServerConfig;
+  const agents = Object.entries(props.instances);
+  const manage = async (
+    id: string,
+    instance: ProviderInstanceConfig,
+    operation: boolean | "remove",
+  ) => {
+    if (busy) return;
+    const owner = props.serverConfig && bindProviderSetup(props.serverConfig);
+    setBusy(true);
+    try {
+      if (!owner) throw new Error();
+      const snapshot = await owner.read();
+      if (!mounted.current || !owner.current()) return;
+      const account = editableAccount(snapshot, id, instance.driver);
+      if (
+        account?.target !== "instance" ||
+        account.instance.displayName !== instance.displayName ||
+        resolveProviderInstanceEnabled(account.instance) !==
+          resolveProviderInstanceEnabled(instance)
+      )
+        throw new Error();
+      if (operation === "remove") {
+        setRemoving({ owner, account });
+        return;
+      }
+      await owner.server().mutateProviderInstance(editAccount(account, { enabled: operation }));
+      if (mounted.current && owner.current()) {
+        const fresh = await owner.read();
+        if (mounted.current && owner.current()) publish(fresh);
+      }
+    } catch {
+      if (mounted.current)
+        toastManager.add({
+          type: "error",
+          title: "Could not update this account",
+          description: "Check the connection and reopen the account.",
+        });
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!removing || busy) return;
+    const { owner, account } = removing;
+    const { driver, instanceId, version } = account;
+    setBusy(true);
+    try {
+      await owner
+        .server()
+        .mutateProviderInstance({ operation: "removeIfUnchanged", driver, instanceId, version });
+      if (mounted.current && owner.current()) {
+        const next = await owner.read();
+        if (mounted.current && owner.current()) publish(next);
+      }
+    } catch {
+      if (mounted.current)
+        toastManager.add({
+          type: "error",
+          title: "Could not remove the account",
+          description: "Check the connection and current settings before trying again.",
+        });
+    } finally {
+      if (mounted.current) {
+        setRemoving(null);
+        setBusy(false);
+      }
+    }
+  };
 
   return (
     <>
@@ -177,17 +231,21 @@ export function CustomAgentProviders(props: {
         title="Accounts and agents"
         searchId="provider-accounts"
         headerAction={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!props.serverConfig?.canManageProviders}
-            onClick={() => openSetup()}
-          >
-            <PlusIcon className="mr-1.5 size-3.5" />
-            Add provider
-          </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {props.machinePicker}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!props.serverConfig?.canManageProviders}
+              onClick={() => openSetup()}
+            >
+              <PlusIcon className="mr-1.5 size-3.5" />
+              Add provider
+            </Button>
+          </div>
         }
       >
+        {props.children}
         {agents.length === 0 ? (
           <SettingsRow
             title="No custom agents yet"
@@ -204,7 +262,11 @@ export function CustomAgentProviders(props: {
             const config = acpConfig(instance);
             const allowed = props.managedPolicy?.limits?.providers?.allowedDrivers;
             const denied = allowed !== undefined && !allowed.includes(instance.driver);
-            const enabled = !denied && instance.enabled !== false;
+            const enabled =
+              !denied &&
+              (instance.driver === ACP_DRIVER && instance.enabled === undefined
+                ? (live?.enabled ?? true)
+                : resolveProviderInstanceEnabled(instance));
             const fields = managedProviderFields(props.managedPolicy, instance.driver);
             const isChatGpt = instance.driver === "codex" && managedCodexConfig(instance.config);
             const baseLogin = live?.lifecycleActions?.find((action) => action.kind === "login");
@@ -249,21 +311,13 @@ export function CustomAgentProviders(props: {
                 }
                 control={
                   <div className="flex flex-wrap items-center gap-2">
-                    <ProviderAccentPicker
-                      name={instance.displayName ?? instanceId}
-                      value={instance.accentColor}
-                      onChange={(accent) =>
-                        void run(
-                          () =>
-                            mutate({
-                              operation: "upsert",
-                              instanceId: ProviderInstanceId.make(instanceId),
-                              instance: withProviderAccent(instance, accent),
-                            }),
-                          "Could not change the colour",
-                        )
-                      }
-                    />
+                    {instance.accentColor && /^#[0-9a-f]{6}$/i.test(instance.accentColor) && (
+                      <span
+                        className="size-2.5 rounded-full"
+                        aria-hidden
+                        style={{ backgroundColor: instance.accentColor }}
+                      />
+                    )}
                     {isChatGpt && enabled && (
                       <Button
                         size="xs"
@@ -279,6 +333,7 @@ export function CustomAgentProviders(props: {
                     {enabled && live && supportsProviderSignIn(live) && (
                       <ProviderSignInButton
                         config={props.serverConfig}
+                        onConfig={publish}
                         provider={live}
                         name={instance.displayName ?? instanceId}
                       />
@@ -301,36 +356,30 @@ export function CustomAgentProviders(props: {
                         {live?.auth.status === "authenticated" ? "Switch account" : "Sign in"}
                       </Button>
                     ) : null}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setEditingEnvironment(instanceId)}
-                    >
-                      Variables
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`Remove ${instance.displayName ?? instanceId}`}
-                      onClick={() => setRemoving(instanceId)}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                    </Button>
+                    <ProviderAccountEditButton
+                      config={props.serverConfig}
+                      id={instanceId}
+                      driver={instance.driver}
+                      name={instance.displayName ?? instanceId}
+                      onConfig={publish}
+                      compact
+                    />
+                    {!Object.hasOwn(props.serverConfig?.settings.providers ?? {}, instanceId) && (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        disabled={busy || !props.serverConfig?.canManageProviders}
+                        aria-label={`Remove ${instance.displayName ?? instanceId}`}
+                        onClick={() => void manage(instanceId, instance, "remove")}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                      </Button>
+                    )}
                     <Switch
                       aria-label={`Enable ${instance.displayName ?? instanceId}`}
                       checked={enabled}
-                      disabled={denied}
-                      onCheckedChange={(checked) =>
-                        void run(
-                          () =>
-                            mutate({
-                              operation: "upsert",
-                              instanceId: ProviderInstanceId.make(instanceId),
-                              instance: { ...instance, enabled: checked },
-                            }),
-                          "Could not update agent",
-                        )
-                      }
+                      disabled={busy || denied || !props.serverConfig?.canManageProviders}
+                      onCheckedChange={(checked) => void manage(instanceId, instance, checked)}
                     />
                   </div>
                 }
@@ -346,14 +395,6 @@ export function CustomAgentProviders(props: {
           })
         )}
       </SettingsSection>
-      {editingEnvironment !== null && props.instances[editingEnvironment] ? (
-        <ProviderEnvironmentDialog
-          instanceId={editingEnvironment}
-          instance={props.instances[editingEnvironment]}
-          managedPolicy={props.managedPolicy}
-          onClose={() => setEditingEnvironment(null)}
-        />
-      ) : null}
       {adding ? (
         <AddProviderDialog
           open
@@ -376,7 +417,8 @@ export function CustomAgentProviders(props: {
             if (instance.driver === "codex" && managedCodexConfig(instance.config)) {
               setManaged({ connection: adding, instanceId, name: instance.displayName ?? id });
             } else {
-              await refreshServerConfig();
+              const saved = await adding.read();
+              if (mounted.current && adding.current()) publish(saved);
             }
             return true;
           }}
@@ -388,39 +430,27 @@ export function CustomAgentProviders(props: {
           <CodexAccountDialog
             key={managed.instanceId}
             {...managed}
-            machine="This machine"
-            onConfig={setServerConfig}
+            machine={props.machine ?? "This machine"}
+            onConfig={publish}
             onClose={() => setManaged(null)}
           />
         )}
-      <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
+      <Dialog open={removing !== null} onOpenChange={(open) => !open && !busy && setRemoving(null)}>
         <DialogPopup className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Remove this agent?</DialogTitle>
+            <DialogTitle>
+              Remove {removing?.account.instance.displayName ?? removing?.account.instanceId}?
+            </DialogTitle>
             <DialogDescription>
-              Threads that used it keep their history but can no longer send messages to it.
+              This removes the account from {props.machine ?? "this machine"}. Threads that used it
+              keep their history but can no longer send messages to it.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRemoving(null)}>
+            <Button variant="outline" disabled={busy} onClick={() => setRemoving(null)}>
               Cancel
             </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                const instanceId = removing;
-                setRemoving(null);
-                if (instanceId)
-                  void run(
-                    () =>
-                      mutate({
-                        operation: "remove",
-                        instanceId: ProviderInstanceId.make(instanceId),
-                      }),
-                    "Could not remove agent",
-                  );
-              }}
-            >
+            <Button variant="destructive" disabled={busy} onClick={() => void remove()}>
               Remove
             </Button>
           </DialogFooter>

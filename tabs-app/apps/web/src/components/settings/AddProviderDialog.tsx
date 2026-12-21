@@ -35,7 +35,6 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { MuseIcon, PiIcon } from "../Icons";
 import {
   accountFolderFieldFor,
   accountFolderError,
@@ -60,16 +59,12 @@ interface BuiltInChoice {
   readonly badge?: string | undefined;
 }
 
-const BUILT_IN_CHOICES: ReadonlyArray<BuiltInChoice> = [
-  ...DRIVER_OPTIONS.map((option) => ({
-    driver: option.value as string,
-    label: option.label,
-    icon: option.icon,
-    badge: option.badgeLabel,
-  })),
-  { driver: "muse", label: "Muse Code", icon: MuseIcon },
-  { driver: "pi", label: "Pi", icon: PiIcon },
-];
+const BUILT_IN_CHOICES: ReadonlyArray<BuiltInChoice> = DRIVER_OPTIONS.map((option) => ({
+  driver: option.value as string,
+  label: option.label,
+  icon: option.icon,
+  badge: option.badgeLabel,
+}));
 
 type Choice =
   | { readonly kind: "builtIn"; readonly choice: BuiltInChoice }
@@ -350,7 +345,9 @@ export function AddProviderDialog(props: {
   const instanceId = managedCodex
     ? newCodexId
     : (idOverride ?? availableInstanceId(driver, name, props.takenIds));
-  const binaryManaged = fields.includes("config.binaryPath");
+  const binaryManaged = fields.includes(
+    driver === "openrouter" ? "config.deepseekBinaryPath" : "config.binaryPath",
+  );
   const folderField =
     choice?.kind === "builtIn" && !managedCodex ? accountFolderFieldFor(driver) : undefined;
   const folderManaged =
@@ -761,7 +758,7 @@ export function AddProviderDialog(props: {
                       A unique ID on this machine. Use letters, numbers, hyphens or underscores.
                     </p>
                     <Label className="mt-3" htmlFor="provider-binary">
-                      Binary path
+                      {driver === "openrouter" ? "DeepSeek executable" : "Binary path"}
                     </Label>
                     <Input
                       id="provider-binary"

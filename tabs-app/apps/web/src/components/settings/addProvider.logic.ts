@@ -177,7 +177,8 @@ export function buildBuiltInInstance(input: {
     const folder = input.accountFolder.trim();
     if (folderField && folder) config[folderField.configKey] = folder;
     const binaryPath = input.binaryPath.trim();
-    if (binaryPath) config.binaryPath = binaryPath;
+    if (binaryPath)
+      config[input.driver === "openrouter" ? "deepseekBinaryPath" : "binaryPath"] = binaryPath;
   }
   return {
     driver: input.driver,

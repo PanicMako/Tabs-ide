@@ -41,10 +41,12 @@ export function ProviderSignInButton({
   config,
   provider,
   name,
+  onConfig = setServerConfig,
 }: {
   config: ServerConfig | null | undefined;
   provider: ServerProvider;
   name: string;
+  onConfig?: (next: ServerConfig) => void;
 }) {
   const [connection, setConnection] = useState<ProviderSetupBinding | null>(null);
   const signedIn = provider.auth.status === "authenticated";
@@ -56,7 +58,11 @@ export function ProviderSignInButton({
         disabled={!config?.canManageProviders}
         onClick={() => {
           const binding = config && bindProviderSetup(config);
-          if (!binding?.primary || !binding.setup || !binding.current()) {
+          if (
+            !binding?.setup ||
+            !binding.current() ||
+            (!binding.primary && onConfig === setServerConfig)
+          ) {
             toastManager.add({
               type: "error",
               title: "Reconnect to this machine to manage sign-in.",
@@ -80,10 +86,10 @@ export function ProviderSignInButton({
             instanceId={provider.instanceId}
             name={name}
             driver={provider.driver}
-            machine="This machine"
+            machine={connection.primary ? "This machine" : config.environment.label}
             connection={connection}
             onClose={() => setConnection(null)}
-            onConfig={setServerConfig}
+            onConfig={onConfig}
           />
         )}
     </>

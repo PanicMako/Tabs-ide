@@ -2680,6 +2680,32 @@ export const ServerSettings = Schema.Struct({
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
+/** The same launch schema drives account forms and validates sparse edits. */
+const accountSchemas = {
+  codex: CodexSettings,
+  claudeAgent: ClaudeSettings,
+  cursor: CursorSettings,
+  grok: GrokSettings,
+  kiro: KiroSettings,
+  fx: FxSettings,
+  copilot: CopilotSettings,
+  droid: DroidSettings,
+  kilo: KiloSettings,
+  openrouter: OpenRouterSettings,
+  pi: PiSettings,
+  muse: MuseSettings,
+  opencode: OpenCodeSettings,
+  antigravity: AntigravitySettings,
+  acpRegistry: AcpRegistrySettings,
+} satisfies Record<keyof ServerSettings["providers"] | "acpRegistry", Schema.Top>;
+export function providerAccountSchema(
+  driver: string,
+): (Schema.Top & { readonly fields: Readonly<Record<string, Schema.Top>> }) | undefined {
+  return Object.hasOwn(accountSchemas, driver)
+    ? accountSchemas[driver as keyof typeof accountSchemas]
+    : undefined;
+}
+
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeUnknownSync(ServerSettings)(
   {},
 ) as ServerSettings;
@@ -2783,6 +2809,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "normalize",
   "check-exists",
   "create-provider-instance",
+  "edit-provider-instance",
   "write-secret-provider",
   "write-managed-setting",
   "read-file",
@@ -2812,6 +2839,8 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "edit-provider-instance")
+      return "This account changed or its settings are invalid. Reopen it and check your changes.";
     if (this.managedSetting !== undefined) {
       return `Server setting "${this.managedSetting}" is managed by ${this.managedBy ?? "machine policy"}.`;
     }

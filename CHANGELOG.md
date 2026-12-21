@@ -21,6 +21,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Complete provider sign-in on the selected machine with browser consent, device codes, masked credential fields or the agent’s own terminal. Tabs checks the account before showing it as connected.
 - Connect OpenRouter for dictation from Voice settings. Finish in a browser on this desktop or paste a one-time code for a connected machine. Approve the audio destination and model separately.
 - Keep provider keys separate for each account and machine. Save, replace or remove a coding key in Connection. Changing the destination now clears a retained credential.
+- Edit provider accounts on a selected machine, choose Antigravity sign-in methods, and keep vault references and private variables attached to their original account. Tabs checks for conflicting saves.
 
 ## [v2.16.0] - 2026-12-19
 

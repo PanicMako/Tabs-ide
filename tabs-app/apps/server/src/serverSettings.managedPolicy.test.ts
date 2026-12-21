@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { providerAccountVersions } from "./provider/ProviderAccountEdit.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CodexSettings,
@@ -354,6 +355,20 @@ it.layer(NodeServices.layer)("managed server settings", (it) => {
             });
           }
           const shown = settings.providerInstances[codexAccount]!;
+          const blockedEdit = yield* service
+            .updateProviderInstance({
+              operation: "edit",
+              target: "instance",
+              instanceId: codexAccount,
+              driver: shown.driver,
+              version: providerAccountVersions(settings)[codexAccount]!,
+              changes: { config: { binaryPath: "/attempted/override" } },
+            })
+            .pipe(Effect.flip);
+          assert.equal(
+            blockedEdit.managedSetting,
+            `providerInstances.${codexAccount}.config.binaryPath`,
+          );
           assert.deepEqual(
             shown.environment?.map(({ name }) => name),
             ceiling === undefined ? ["MOCK_OTHER", "MOCK_PROVIDER_MODE"] : ["MOCK_PROVIDER_MODE"],

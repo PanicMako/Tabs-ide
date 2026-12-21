@@ -171,8 +171,38 @@ export const ProviderInstanceConfig = Schema.Struct({
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
 
+/** A sparse edit. Null resets a field. An omitted field retains its previous value. */
+export const ProviderAccountPatch = Schema.Struct({
+  displayName: Schema.optionalKey(
+    Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  ),
+  accentColor: Schema.optionalKey(
+    Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  ),
+  enabled: Schema.optionalKey(Schema.Boolean),
+  environment: Schema.optionalKey(ProviderInstanceEnvironment),
+  config: Schema.optionalKey(Schema.Record(slugSchema, Schema.Unknown)),
+});
+export type ProviderAccountPatch = typeof ProviderAccountPatch.Type;
+
+const checkedAccount = {
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  version: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+};
+
 /** Atomic mutation for one provider-instance map entry. */
 export const ProviderInstanceMutation = Schema.Union([
+  Schema.Struct({
+    operation: Schema.Literal("edit"),
+    ...checkedAccount,
+    target: Schema.Literals(["default", "instance"]),
+    changes: ProviderAccountPatch,
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("removeIfUnchanged"),
+    ...checkedAccount,
+  }),
   Schema.Struct({
     operation: Schema.Literal("create"),
     instanceId: ProviderInstanceId,

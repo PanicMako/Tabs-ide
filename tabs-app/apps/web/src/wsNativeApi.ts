@@ -45,6 +45,10 @@ import {
   DatabaseStorageStatus,
   StorageCleanupReport,
   type ServerConfig,
+  type ServerSettings,
+  ProviderInstanceEnvironmentVariable,
+  ProviderInstanceConfigMap,
+  ProviderInstanceMutation,
   type AssetCreateUrlResult,
   DeviceServiceState as DeviceServiceStateSchema,
   DiscoveredLocalServerList,
@@ -83,6 +87,35 @@ import {
 import { WsTransport } from "./wsTransport";
 import { createProviderSetupConnection } from "./connection/providerSetup";
 import { showCustomConfirm } from "./lib/customConfirm";
+
+// Unary requests use raw JSON. Stream events already go through the RPC
+// schema. Decode only the transformed environment rows so unknown settings
+// from a newer server still round-trip.
+const decodeEnvironmentRow = Schema.decodeUnknownSync(ProviderInstanceEnvironmentVariable);
+function decodeProviderReferences(settings: ServerSettings) {
+  if (!settings?.providerInstances) return settings;
+  const instances = Object.entries(settings.providerInstances);
+  if (!instances.some(([, account]) => account.environment?.some((row) => "secret" in row)))
+    return settings;
+  return {
+    ...settings,
+    providerInstances: Object.fromEntries(
+      instances.map(([id, account]) => [
+        id,
+        !account.environment
+          ? account
+          : {
+              ...account,
+              environment: account.environment.map((row) =>
+                "secret" in row ? decodeEnvironmentRow(row) : row,
+              ),
+            },
+      ]),
+    ) as ServerSettings["providerInstances"],
+  };
+}
+const encodeAccountMutation = Schema.encodeSync(ProviderInstanceMutation);
+const encodeProviderInstances = Schema.encodeSync(ProviderInstanceConfigMap);
 
 const decodeShellStreamItem = Schema.decodeUnknownSync(OrchestrationV2ShellStreamItem);
 const decodeFindProgress = Schema.decodeUnknownSync(OrchestrationV2SearchThreadProgress);
@@ -1038,7 +1071,9 @@ export function createWsNativeApi(options?: {
           WS_METHODS.serverGetConfig,
           stockT3 ? {} : { workspaceSnapshotsOnDemand: true },
         );
-        const config = stockT3 ? decodeT3ServerConfig(rawConfig) : rawConfig;
+        const config = stockT3
+          ? decodeT3ServerConfig(rawConfig)
+          : { ...rawConfig, settings: decodeProviderReferences(rawConfig.settings) };
         const generation =
           config.environment.capabilities.projectTransfer === true
             ? transport.getOpenConnectionGeneration()
@@ -1126,24 +1161,42 @@ export function createWsNativeApi(options?: {
       batchRemoveKeybindings: (input) =>
         transport.request(WS_METHODS.serverBatchRemoveKeybindings, input),
       removeKeybinding: (input) => transport.request(WS_METHODS.serverRemoveKeybinding, input),
-      getSettings: () => transport.request(WS_METHODS.serverGetSettings),
+      getSettings: async () =>
+        decodeProviderReferences(
+          await transport.request<ServerSettings>(WS_METHODS.serverGetSettings),
+        ),
       answerAgentFeedbackRequest: (input) =>
         transport.request(WS_METHODS.agentFeedbackAnswerRequest, input),
-      updateSettings: (patch) =>
-        patch.providers !== undefined || patch.providerInstances !== undefined
-          ? transport.request(WS_METHODS.serverUpdateSettings, { patch }, { connectedOnly: true })
-          : transport.request(WS_METHODS.serverUpdateSettings, { patch }),
+      updateSettings: async (patch) => {
+        const payload =
+          patch.providerInstances === undefined
+            ? patch
+            : {
+                ...patch,
+                providerInstances: encodeProviderInstances(patch.providerInstances),
+              };
+        const response =
+          patch.providers !== undefined || patch.providerInstances !== undefined
+            ? await transport.request<ServerSettings>(
+                WS_METHODS.serverUpdateSettings,
+                { patch: payload },
+                { connectedOnly: true },
+              )
+            : await transport.request<ServerSettings>(WS_METHODS.serverUpdateSettings, {
+                patch: payload,
+              });
+        return decodeProviderReferences(response);
+      },
       listTextGeneratorModels: (input) =>
         transport.request(WS_METHODS.serverListTextGeneratorModels, input),
       checkOtlpEndpoint: (input) => transport.request(WS_METHODS.serverCheckOtlpEndpoint, input),
-      mutateProviderInstance: (providerInstanceMutation) =>
-        transport.request(
-          WS_METHODS.serverUpdateSettings,
-          {
-            patch: {},
-            providerInstanceMutation,
-          },
-          { connectedOnly: true },
+      mutateProviderInstance: async (mutation) =>
+        decodeProviderReferences(
+          await transport.request<ServerSettings>(
+            WS_METHODS.serverUpdateSettings,
+            { patch: {}, providerInstanceMutation: encodeAccountMutation(mutation) },
+            { connectedOnly: true },
+          ),
         ),
       providerSetup: () => createProviderSetupConnection(transport),
       searchAcpRegistry: (input) => transport.request(WS_METHODS.serverSearchAcpRegistry, input),

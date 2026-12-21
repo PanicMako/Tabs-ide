@@ -7,6 +7,7 @@ import {
   ProviderInstanceConfigMap,
   ProviderInstanceId,
   ProviderInstanceRef,
+  ProviderInstanceMutation,
 } from "./providerInstance.ts";
 
 const decodeProviderDriverKind = Schema.decodeUnknownSync(ProviderDriverKind);
@@ -204,5 +205,44 @@ describe("ProviderInstanceConfigMap", () => {
         "1codex": { driver: "codex" },
       }),
     ).toThrow();
+  });
+});
+
+describe("checked provider account changes", () => {
+  const decode = Schema.decodeUnknownSync(ProviderInstanceMutation);
+  const common = { instanceId: "work", driver: "codex", version: "one" };
+  const edit = { operation: "edit", target: "instance", ...common };
+  it("round trips a sparse change and its vault identity", () => {
+    const wire = {
+      ...edit,
+      changes: {
+        accentColor: null,
+        environment: [
+          {
+            name: "TOKEN",
+            value: "",
+            sensitive: true,
+            secret: { provider: "other", reference: "op://v/i/f" },
+          },
+        ],
+      },
+    };
+    const decoded = decode(wire);
+    expect(decoded).toMatchObject({
+      changes: {
+        environment: [{ name: "TOKEN", value: { provider: "other", reference: "op://v/i/f" } }],
+      },
+    });
+    expect(Schema.encodeSync(ProviderInstanceMutation)(decoded)).toEqual(wire);
+  });
+  it("requires a version even when removing an account", () => {
+    expect(() => decode({ ...edit, version: "", changes: {} })).toThrow();
+    expect(() =>
+      decode({ operation: "removeIfUnchanged", instanceId: "work", driver: "codex" }),
+    ).toThrow();
+    expect(decode({ operation: "removeIfUnchanged", ...common })).toEqual({
+      operation: "removeIfUnchanged",
+      ...common,
+    });
   });
 });

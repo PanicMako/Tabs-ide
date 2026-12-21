@@ -89,6 +89,7 @@ const config = (connected = false, models = connected) =>
   ({
     environment: { environmentId: EnvironmentId.make("office"), label: "Studio Mac" },
     canManageProviders: true,
+    providerAccountVersions: { [instanceId]: "rev" },
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       providerInstances: {
@@ -385,16 +386,14 @@ test("keeps incomplete cleanup, saved profile selection and the isolated CLI fal
   await button("Use existing CLI").click();
   await expect.poll(() => f.onClose.mock.calls.length).toBe(1);
   expect(f.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
-    operation: "upsert",
+    operation: "edit",
+    target: "instance",
+    version: "rev",
     instanceId,
-    instance: {
-      driver: "codex",
-      enabled: true,
-      displayName: "Design",
-      accentColor: "#8465d6",
+    driver: "codex",
+    changes: {
       config: {
         setupMode: "existing",
-        homePath: "/work",
         shadowHomePath: "~/.codex-tabs/codex_fixture",
       },
     },

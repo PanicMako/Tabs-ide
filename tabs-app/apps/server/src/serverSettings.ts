@@ -82,6 +82,11 @@ import {
   redactProviderConfig,
   withProviderCredentials,
 } from "./provider/ProviderConfigSecrets.ts";
+import {
+  applyCheckedAccountChange,
+  checkedAccountMutation,
+  defaultAccountPatch,
+} from "./provider/ProviderAccountEdit.ts";
 import type { ProviderSecretName } from "./provider/ProviderSecretStore.ts";
 import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
 import { disallowedDriverReason, disallowedSelectionReason } from "./policy/managedProviders.ts";
@@ -408,6 +413,8 @@ export function applyProviderInstanceMutation(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
 ): ServerSettings {
+  if (checkedAccountMutation(mutation))
+    return applyCheckedAccountChange(settings, settings, mutation) ?? settings;
   const providerInstances = { ...settings.providerInstances };
   if (mutation.operation === "upsert" || mutation.operation === "create") {
     providerInstances[mutation.instanceId] = mutation.instance;
@@ -417,6 +424,26 @@ export function applyProviderInstanceMutation(
   return { ...settings, providerInstances };
 }
 
+function checkedAccountUpdate(
+  current: ServerSettings,
+  effective: ServerSettings,
+  mutation: Extract<ProviderInstanceMutation, { operation: "edit" | "removeIfUnchanged" }>,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+) {
+  const next =
+    Object.keys(patch).length === 0 && applyCheckedAccountChange(current, effective, mutation);
+  return next
+    ? Effect.succeed(next)
+    : Effect.fail(
+        new ServerSettingsError({
+          operation: "edit-provider-instance",
+          settingsPath,
+          providerInstanceId: mutation.instanceId,
+        }),
+      );
+}
+
 function ensureProviderInstanceMutationAllowed(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
@@ -424,7 +451,7 @@ function ensureProviderInstanceMutationAllowed(
 ): Effect.Effect<void, ServerSettingsError> {
   if (
     mutation.operation === "create" &&
-    settings.providerInstances[mutation.instanceId] !== undefined
+    Object.hasOwn(settings.providerInstances, mutation.instanceId)
   ) {
     return Effect.fail(
       new ServerSettingsError({
@@ -572,6 +599,14 @@ const makeTest = (overrides: DeepPartial<ServerSettings> = {}) =>
       updateProviderInstance: (mutation, patch = {}) =>
         updateTestSettings((currentSettings) =>
           Effect.gen(function* () {
+            if (checkedAccountMutation(mutation))
+              return yield* checkedAccountUpdate(
+                currentSettings,
+                currentSettings,
+                mutation,
+                patch,
+                "test settings",
+              );
             yield* ensureProviderInstanceMutationAllowed(
               currentSettings,
               mutation,
@@ -1602,7 +1637,10 @@ const make = Effect.gen(function* () {
 
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    update: (
+      current: ServerSettings,
+      stored: StoredSettings,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>,
     cloudSpeechKey?: CloudSpeechKeyUpdate,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
@@ -1620,7 +1658,7 @@ const make = Effect.gen(function* () {
           });
         }
 
-        let updated = yield* update(current);
+        let updated = yield* update(current, stored);
         if (cloudSpeechKey !== undefined) {
           const { key } = cloudSpeechKey;
           if (isSecretReference(key)) {
@@ -1895,12 +1933,23 @@ const make = Effect.gen(function* () {
         cloudSpeechKey,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+      updateAndPersistSettings(
+        checkedAccountMutation(mutation) ? defaultAccountPatch(mutation) : patch,
+        (current, stored) =>
+          Effect.gen(function* () {
+            if (checkedAccountMutation(mutation)) {
+              return yield* checkedAccountUpdate(
+                current,
+                yield* materializeEffectiveSettings(stored),
+                mutation,
+                patch,
+                settingsPath,
+              );
+            }
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const patched = applyServerSettingsPatch(current, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
       ),
     withSettingsSnapshot,
     observeCommits,

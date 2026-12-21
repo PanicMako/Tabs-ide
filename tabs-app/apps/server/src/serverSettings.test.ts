@@ -13,6 +13,7 @@ import { Effect, Exit, FileSystem, Layer, Option, Schema } from "effect";
 import * as PlatformError from "effect/PlatformError";
 import { vi } from "vitest";
 import { ServerConfig } from "./config";
+import { providerAccountVersions } from "./provider/ProviderAccountEdit.ts";
 import {
   redactServerSettingsForClient,
   SECRET_REDACTED,
@@ -1006,5 +1007,206 @@ it.layer(NodeServices.layer)("provider configuration credentials", (it) => {
         Effect.ensuring(Effect.sync(() => keytarMock.getPassword.mockResolvedValue(null))),
         Effect.provide(makeServerSettingsLayer()),
       ),
+  );
+});
+
+it.layer(NodeServices.layer)("editing one provider account", (it) => {
+  const id = ProviderInstanceId.make("work");
+  const driver = ProviderDriverKind.make("droid");
+  const base = { operation: "edit", instanceId: id, target: "instance", driver } as const;
+
+  it.effect(
+    "keeps unrelated writes and future fields while checking the account under the lock",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const initial = yield* service.updateProviderInstance({
+          operation: "create",
+          instanceId: id,
+          instance: {
+            driver,
+            displayName: "Work",
+            accentColor: "#aaaaaa",
+            config: { future: true, apiKey: "one", enabled: false, binaryPath: "/old" },
+            environment: [{ name: "USER_TOKEN", value: "hidden", sensitive: true }],
+          },
+        });
+        const version = providerAccountVersions(initial)[id]!;
+        const unrelated = yield* service.updateSettings({
+          providers: { codex: { homePath: "/codex" } },
+        });
+        assert.equal(providerAccountVersions(unrelated)[id], version);
+        const updated = yield* service.updateProviderInstance({
+          ...base,
+          version,
+          changes: {
+            displayName: "Team",
+            accentColor: null,
+            config: { binaryPath: "/new" },
+            enabled: true,
+          },
+        });
+        const entry = updated.providerInstances[id]!;
+        assert.deepEqual(entry.config, { future: true, apiKey: "one", binaryPath: "/new" });
+        assert.equal(entry.displayName, "Team");
+        assert.isUndefined(entry.accentColor);
+        assert.isTrue(entry.enabled);
+        assert.equal(entry.environment?.[0]?.value, "hidden");
+        assert.equal(updated.providers.codex.homePath, "/codex");
+        const refreshed = providerAccountVersions(updated)[id]!;
+        const saved = yield* service.updateProviderInstance({
+          ...base,
+          version: refreshed,
+          changes: { config: { apiKey: "two" } },
+        });
+        assert.notEqual(refreshed, providerAccountVersions(saved)[id]);
+        assert.deepEqual(
+          redactServerSettingsForClient(updated),
+          redactServerSettingsForClient(saved),
+        );
+        for (const mutation of [
+          { ...base, version: refreshed, changes: { config: { apiKey: "" } } },
+          { operation: "removeIfUnchanged", instanceId: id, driver, version: refreshed },
+          {
+            ...base,
+            version: providerAccountVersions(saved)[id]!,
+            driver: ProviderDriverKind.make("codex"),
+            changes: { displayName: "Other" },
+          },
+        ] as const) {
+          const error = yield* service.updateProviderInstance(mutation).pipe(Effect.flip);
+          assert.equal(error.operation, "edit-provider-instance");
+        }
+        const after = yield* service.getSettings;
+        assert.deepEqual(after.providerInstances[id]?.config, {
+          future: true,
+          apiKey: "two",
+          binaryPath: "/new",
+        });
+        const removed = yield* service.updateProviderInstance({
+          operation: "removeIfUnchanged",
+          instanceId: id,
+          driver,
+          version: providerAccountVersions(saved)[id]!,
+        });
+        assert.isUndefined(removed.providerInstances[id]);
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "admits only one concurrent writer and rejects invalid fields, masks and mixed patches",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const initial = yield* service.updateProviderInstance({
+          operation: "create",
+          instanceId: id,
+          instance: { driver, config: { future: true } },
+        });
+        const version = providerAccountVersions(initial)[id]!;
+        for (const changes of [
+          { config: { future: false } },
+          { config: { constructor: "x" } },
+          { config: { apiKey: SECRET_REDACTED } },
+          { config: { binaryPath: ["bad"] } },
+          { environment: [{ name: "RENAMED", value: "", sensitive: true, valueRedacted: true }] },
+          { environment: [1, 2].map(() => ({ name: "SAME", value: "", sensitive: true })) },
+        ]) {
+          const result = yield* service
+            .updateProviderInstance({ ...base, version, changes })
+            .pipe(Effect.flip);
+          assert.equal(result.operation, "edit-provider-instance");
+        }
+        const mixed = yield* service
+          .updateProviderInstance(
+            { ...base, version, changes: { displayName: "Invalid" } },
+            { providerInstances: {} },
+          )
+          .pipe(Effect.flip);
+        assert.equal(mixed.operation, "edit-provider-instance");
+        const results = yield* Effect.all(
+          ["One", "Two"].map((displayName) =>
+            service
+              .updateProviderInstance({ ...base, version, changes: { displayName } })
+              .pipe(Effect.result),
+          ),
+          { concurrency: "unbounded" },
+        );
+        assert.equal(results.filter((result) => result._tag === "Success").length, 1);
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("updates a built-in in place and never mistakes an explicit override for it", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const instanceId = ProviderInstanceId.make("droid");
+      const initial = yield* service.getSettings;
+      const defaults = { ...base, instanceId, target: "default" } as const;
+      const changed = yield* service.updateProviderInstance({
+        ...defaults,
+        version: providerAccountVersions(initial)[instanceId]!,
+        changes: { config: { apiKey: "one", binaryPath: "/new" } },
+      });
+      assert.equal(changed.providers.droid.apiKey, "one");
+      assert.isUndefined(changed.providerInstances[instanceId]);
+      const reset = yield* service.updateProviderInstance({
+        ...defaults,
+        version: providerAccountVersions(changed)[instanceId]!,
+        changes: { config: { apiKey: null, binaryPath: null } },
+      });
+      assert.equal(reset.providers.droid.apiKey, "");
+      assert.equal(
+        reset.providers.droid.binaryPath,
+        DEFAULT_SERVER_SETTINGS.providers.droid.binaryPath,
+      );
+      const override = yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId,
+        instance: { driver, config: { apiKey: "other" } },
+      });
+      const version = providerAccountVersions(override)[instanceId]!;
+      yield* service
+        .updateProviderInstance({ ...defaults, version, changes: { enabled: true } })
+        .pipe(Effect.flip);
+      yield* service
+        .updateProviderInstance({ operation: "removeIfUnchanged", instanceId, driver, version })
+        .pipe(Effect.flip);
+      const after = yield* service.updateProviderInstance({
+        ...base,
+        instanceId,
+        version,
+        changes: { displayName: "New" },
+      });
+      assert.deepEqual(after.providerInstances[instanceId]?.config, { apiKey: "other" });
+      assert.equal(after.providers.droid.apiKey, "");
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+});
+
+it.layer(NodeServices.layer)("provider account identifiers", (it) => {
+  it.effect("allows prototype-like slugs without treating inherited members as accounts", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const driver = ProviderDriverKind.make("codex");
+      for (const text of ["constructor", "toString", "valueOf"]) {
+        const instanceId = ProviderInstanceId.make(text);
+        const added = yield* service.updateProviderInstance({
+          operation: "create",
+          instanceId,
+          instance: { driver, enabled: false },
+        });
+        const version = providerAccountVersions(added)[instanceId]!;
+        assert.isString(version);
+        const edited = yield* service.updateProviderInstance({
+          operation: "edit",
+          target: "instance",
+          instanceId,
+          driver,
+          version,
+          changes: { displayName: "Studio" },
+        });
+        assert.equal(edited.providerInstances[instanceId]?.displayName, "Studio");
+      }
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 });

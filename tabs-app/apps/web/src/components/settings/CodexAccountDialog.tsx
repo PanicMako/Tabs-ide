@@ -29,6 +29,7 @@ import {
 } from "./codexSetup.logic";
 import { signingIn, useProviderSignIn, type SignInTarget } from "./useProviderSignIn";
 
+import { editableAccount, editAccount } from "./providerAccountEdit";
 import { useProviderAccount, type AccountProps } from "./useProviderAccount";
 
 export function CodexAccountDialog(props: AccountProps) {
@@ -271,15 +272,17 @@ function AccountControls(props: ControlsProps) {
       const { config, provider: live } = await signIn.check();
       const next = existingCodexConfiguration(config, instanceId);
       if (!next || live.auth.status === "authenticated") throw new Error("Account changed.");
-      if (next.kind === "default") {
-        await connection
-          .server()
-          .updateSettings({ providers: { codex: { setupMode: "existing" } } });
-      } else {
-        await connection
-          .server()
-          .mutateProviderInstance({ operation: "upsert", instanceId, instance: next.instance });
-      }
+      const account = editableAccount(config, instanceId, "codex");
+      if (!account || account.target !== next.kind) throw new Error("Account changed.");
+      const shadowHomePath =
+        next.kind === "instance"
+          ? (next.instance.config as Record<string, unknown>).shadowHomePath
+          : undefined;
+      await connection.server().mutateProviderInstance(
+        editAccount(account, {
+          config: { setupMode: "existing", ...(shadowHomePath ? { shadowHomePath } : {}) },
+        }),
+      );
       // Replacing this driver ends its setup subscriptions before the settings
       // write can return. Check the socket and dialog separately from that stream.
       if (!mounted.current || !connection.current()) return;

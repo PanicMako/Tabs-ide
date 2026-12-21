@@ -10,6 +10,9 @@ export interface EnvironmentRow {
   readonly name: string;
   readonly value: string;
   readonly secret: string;
+  readonly provider?: SecretProviderId | undefined;
+  readonly originalName?: string | undefined;
+  readonly stored?: boolean | undefined;
   readonly sensitive: boolean;
 }
 
@@ -30,6 +33,9 @@ export function rowsFromEnvironment(
   return environment.map((variable) => ({
     id: `env-${nextId++}`,
     name: variable.name,
+    originalName: variable.name,
+    ...(variable.valueRedacted && typeof variable.value === "string" ? { stored: true } : {}),
+    ...(typeof variable.value !== "string" ? { provider: variable.value.provider } : {}),
     // A stored sensitive value is redacted by the server, so it is never shown for editing.
     value:
       typeof variable.value === "string" && variable.valueRedacted !== true ? variable.value : "",
@@ -51,9 +57,12 @@ export function rowError(
 ): string | null {
   const name = row.name.trim();
   if (name.length === 0) return row.value === "" && row.secret === "" ? null : "Name the variable.";
+  if (row.stored && name !== row.originalName)
+    return "Remove the saved variable before renaming it.";
+  if (name.length > 128) return "Use 128 characters or fewer.";
   if (!ENVIRONMENT_NAME_PATTERN.test(name)) return "Use letters, digits and underscores.";
   if (isDuplicateName(rows, row)) return "That name is already used.";
-  if (row.secret.trim().length > 0) {
+  if (row.secret.trim().length > 0 || row.provider) {
     if (!hasSecretProvider) return "Add a secret provider first.";
     if (!isReference(row.secret.trim())) return "That is not a valid secret reference.";
   }
@@ -62,7 +71,7 @@ export function rowError(
 
 /**
  * The variables to store. A row with a secret reference keeps only the reference; empty rows are
- * dropped. `firstProvider` owns references, as it is the only provider kind Tabs ships.
+ * dropped. Existing references retain their vault, even if the list is reordered.
  */
 export function environmentFromRows(
   rows: ReadonlyArray<EnvironmentRow>,
@@ -74,14 +83,21 @@ export function environmentFromRows(
     const name = row.name.trim();
     if (!ENVIRONMENT_NAME_PATTERN.test(name)) continue;
     const secret = row.secret.trim();
-    if (secret.length > 0 && firstProvider !== undefined) {
-      const reference: SecretReference = { provider: firstProvider, reference: secret };
+    const provider = row.provider ?? firstProvider;
+    if (secret.length > 0 && provider !== undefined) {
+      const reference: SecretReference = { provider, reference: secret };
       out.push({ name, value: reference, sensitive: true });
       continue;
     }
     const before = previous.find((variable) => variable.name === name);
     // An untouched redacted value stays as the server holds it.
-    if (row.value === "" && before?.valueRedacted === true && typeof before.value === "string") {
+    if (
+      row.stored &&
+      row.originalName === name &&
+      row.value === "" &&
+      before?.valueRedacted === true &&
+      typeof before.value === "string"
+    ) {
       out.push(before);
       continue;
     }
