@@ -8,7 +8,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@tabs/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ServerSettingsError,
+  ThreadId,
+  type ProviderInstallState,
+  type ServerProvider,
+} from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -20,6 +28,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import * as ChildProcess from "effect/unstable/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
@@ -37,6 +46,7 @@ import {
   resolveLatestProviderVersion,
 } from "../providerMaintenance.ts";
 import { CodexDriver } from "./CodexDriver.ts";
+import { ProviderRuntimeGeneration } from "../ProviderRuntimeGeneration.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "../../orchestration-v2/IdAllocator.ts";
 import { ProviderAdapterV2RuntimePolicy } from "../../orchestration-v2/ProviderAdapter.ts";
@@ -99,8 +109,256 @@ const noSpawn = ChildProcessSpawner.make(() =>
 );
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+// Managed update regression adapted from T3 Code, Copyright (c) 2026 T3 Tools Inc. (MIT).
+const managedFixture = Effect.fn("managedFixture")(function* (
+  options: {
+    readonly enabled?: boolean;
+    readonly checks?: boolean;
+    readonly checkForUpdate?: Effect.Effect<void>;
+    readonly settingsError?: boolean;
+    readonly binaryPath?: string;
+    readonly legacy?: boolean;
+    readonly source?: "managed" | "local";
+    readonly missing?: boolean;
+    readonly stalePath?: boolean;
+  } = {},
+) {
+  const installation = yield* CodexInstallation.CodexInstallation;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const config = yield* ServerConfig.ServerConfig;
+  const managedDirectory = "/managed/tools/codex";
+  const executablePath = (version: string) => `${managedDirectory}/${version}/bin/codex`;
+  const state = yield* SubscriptionRef.make<ProviderInstallState>({
+    driver: CodexDriver.driverKind,
+    operationId: null,
+    phase: "succeeded",
+    downloadedBytes: 0,
+    totalBytes: null,
+    version: "0.177.3",
+    installedVersion: "0.166.0",
+    executablePath: options.stalePath ? "/other/bin/codex" : executablePath("0.166.0"),
+    source: "managed",
+    canRemove: true,
+    message: null,
+  });
+  const preferences = yield* SubscriptionRef.make({
+    ...(yield* settings.getSettings),
+    enableProviderUpdateChecks: options.checks ?? true,
+  });
+  const enabled = options.enabled ?? true;
+  let checks = 0;
+  const checked = yield* Deferred.make<void>();
+  const instance = yield* CodexDriver.create({
+    instanceId: ProviderInstanceId.make("outdated-managed"),
+    displayName: "Codex (managed)",
+    enabled,
+    environment: [],
+    config: {
+      ...CodexDriver.defaultConfig(),
+      setupMode: "managed",
+      binaryPath: options.binaryPath ?? "codex",
+      homePath: NodePath.join(config.stateDir, "outdated-managed-home"),
+    },
+  }).pipe(
+    Effect.provideService(ProviderRuntimeGeneration, options.legacy ? "legacy" : "v2"),
+    Effect.provideService(ServerSettings.ServerSettingsService, {
+      ...settings,
+      getSettings: options.settingsError
+        ? Effect.fail(new ServerSettingsError({ operation: "read-file", settingsPath: "test" }))
+        : SubscriptionRef.get(preferences),
+      streamChanges: SubscriptionRef.changes(preferences),
+      subscribeChanges: Effect.succeed(SubscriptionRef.changes(preferences)),
+    }),
+    Effect.provideService(CodexInstallation.CodexInstallation, {
+      ...installation,
+      managedDirectory,
+      resolve: () =>
+        options.missing
+          ? Effect.fail(
+              new CodexInstallation.CodexInstallationError({
+                operation: "resolve",
+                detail: "No installation",
+              }),
+            )
+          : SubscriptionRef.get(state).pipe(
+              Effect.map(({ installedVersion }) => ({
+                source: options.source ?? "managed",
+                version: installedVersion!,
+                executablePath: executablePath(installedVersion!),
+                managedVersionDirectory: `${managedDirectory}/${installedVersion}`,
+              })),
+            ),
+      state: SubscriptionRef.get(state),
+      changes: SubscriptionRef.changes(state),
+      checkForUpdate:
+        options.checkForUpdate ??
+        Effect.gen(function* () {
+          checks++;
+          yield* Deferred.succeed(checked, undefined);
+          // A cached lookup can emit the same release without needing another probe.
+          yield* SubscriptionRef.update(state, (current) => ({ ...current }));
+        }),
+      startUpdate: (version) =>
+        SubscriptionRef.updateAndGet(state, (current) => ({
+          ...current,
+          phase: "succeeded" as const,
+          operationId: "fixture-update",
+          installedVersion: version,
+          executablePath: executablePath(version),
+        })),
+    }),
+    Effect.provide(
+      Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: () => Effect.succeed(Option.none()),
+      }),
+    ),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+  );
+  const nextSnapshot = (matches: (snapshot: ServerProvider) => boolean) =>
+    instance.snapshot.streamChanges.pipe(
+      Stream.filter(matches),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+  return {
+    snapshot: instance.snapshot,
+    state,
+    nextSnapshot,
+    checked: Deferred.await(checked),
+    checks: () => checks,
+    setChecks: (value: boolean) =>
+      SubscriptionRef.update(preferences, (current) => ({
+        ...current,
+        enableProviderUpdateChecks: value,
+      })),
+  };
+});
+
 it.layer(layerTest)("CodexDriver", (it) => {
-  it.effect("disconnect refreshes a restored managed account while its auth flow is idle", () =>
+  it.effect("publishes a managed offer and the activated release while signed out", () =>
+    Effect.gen(function* () {
+      const fixture = yield* managedFixture();
+      yield* fixture.checked;
+      const snapshot = yield* fixture.snapshot.refresh;
+      expect(snapshot.auth.status).toBe("unauthenticated");
+      expect(snapshot.version).toBe("0.166.0");
+      expect(snapshot.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        currentVersion: "0.166.0",
+        latestVersion: "0.177.3",
+        canUpdate: true,
+        updateCommand: null,
+        installationId: expect.any(String),
+      });
+      expect(JSON.stringify(snapshot)).not.toContain("/managed/tools/codex");
+      const capabilities = yield* fixture.snapshot.resolveMaintenance({ fresh: true });
+      expect(capabilities.managedUpdate).toMatchObject({ installedVersion: "0.166.0" });
+      const activated = yield* fixture.nextSnapshot((next) => next.version === "0.177.3");
+      yield* capabilities.managedUpdate!.run("0.177.3", () => Effect.void);
+      const updated = yield* Fiber.join(activated);
+      expect(updated.auth.status).toBe("unauthenticated");
+      expect(updated.versionAdvisory).toMatchObject({
+        status: "current",
+        currentVersion: "0.177.3",
+        canUpdate: false,
+        installationId: snapshot.versionAdvisory?.installationId,
+      });
+      expect((yield* fixture.snapshot.resolveMaintenance()).managedUpdate).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reacts to managed offers and check preferences without a refresh loop", () =>
+    Effect.gen(function* () {
+      const fixture = yield* managedFixture({ checks: false });
+      expect((yield* fixture.snapshot.refresh).versionAdvisory).toBeUndefined();
+      expect(fixture.checks()).toBe(0);
+      const enabled = yield* fixture.nextSnapshot((next) => !!next.versionAdvisory);
+      yield* fixture.setChecks(true);
+      yield* fixture.checked;
+      expect((yield* Fiber.join(enabled)).versionAdvisory?.latestVersion).toBe("0.177.3");
+      const offered = yield* fixture.nextSnapshot(
+        (next) => next.versionAdvisory?.latestVersion === "0.178.0",
+      );
+      yield* SubscriptionRef.update(fixture.state, (state) => ({ ...state, version: "0.178.0" }));
+      expect((yield* Fiber.join(offered)).versionAdvisory?.canUpdate).toBe(true);
+      const disabled = yield* fixture.nextSnapshot((next) => !next.versionAdvisory);
+      yield* fixture.setChecks(false);
+      yield* Fiber.join(disabled);
+      expect(
+        (yield* fixture.snapshot.resolveMaintenance({ fresh: true })).managedUpdate,
+      ).toBeUndefined();
+      expect(fixture.checks()).toBeLessThanOrEqual(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("restores the same managed offer after cancellation", () =>
+    Effect.gen(function* () {
+      const fixture = yield* managedFixture();
+      expect((yield* fixture.snapshot.refresh).versionAdvisory?.canUpdate).toBe(true);
+      const busy = yield* fixture.nextSnapshot((next) => next.versionAdvisory?.canUpdate === false);
+      yield* SubscriptionRef.update(fixture.state, (state) => ({
+        ...state,
+        phase: "downloading" as const,
+        operationId: "cancelled-update",
+      }));
+      yield* Fiber.join(busy);
+      expect((yield* fixture.snapshot.resolveMaintenance()).managedUpdate).toBeUndefined();
+      const retry = yield* fixture.nextSnapshot((next) => next.versionAdvisory?.canUpdate === true);
+      yield* SubscriptionRef.update(fixture.state, (state) => ({
+        ...state,
+        phase: "cancelled" as const,
+      }));
+      expect((yield* Fiber.join(retry)).versionAdvisory?.latestVersion).toBe("0.177.3");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts background managed lookups when the provider is released", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* managedFixture({
+            checkForUpdate: Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Deferred.succeed(stopped, undefined)),
+            ),
+          });
+          yield* Deferred.await(started);
+          expect(yield* Deferred.isDone(stopped)).toBe(false);
+        }),
+      );
+      expect(yield* Deferred.isDone(stopped)).toBe(true);
+    }),
+  );
+
+  it.effect.each([
+    { name: "legacy", legacy: true },
+    { name: "disabled", enabled: false },
+    { name: "checks disabled", checks: false },
+    { name: "unreadable settings", settingsError: true },
+    { name: "custom binary", binaryPath: "/custom/bin/codex" },
+    { name: "active local binary", source: "local" as const },
+    { name: "missing executable", missing: true },
+    { name: "stale installation path", stalePath: true },
+  ])("keeps managed Codex manual for $name", (options) =>
+    Effect.gen(function* () {
+      const fixture = yield* managedFixture(options);
+      const snapshot = yield* fixture.snapshot.refresh;
+      expect(snapshot.enabled).toBe(options.enabled ?? true);
+      expect(snapshot.versionAdvisory).toBeUndefined();
+      expect(yield* fixture.snapshot.resolveMaintenance({ fresh: true })).toEqual({
+        provider: CodexDriver.driverKind,
+        packageName: null,
+        update: null,
+      });
+      yield* Effect.yieldNow;
+      expect(fixture.checks()).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  const testIdleDisconnect = (source: "managed" | "local") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
       const credentials = new Map<string, Uint8Array>();
@@ -130,10 +388,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
           email: "account@example.test",
         });
         yield* store.set(new TextEncoder().encode(json));
+        const managedDirectory = "/managed/tools/codex";
+        const managedVersionDirectory = source === "managed" ? `${managedDirectory}/0.156.1` : null;
         const executable = {
-          executablePath: "/user/bin/codex",
-          managedVersionDirectory: null,
-          source: "local" as const,
+          executablePath: managedVersionDirectory
+            ? `${managedVersionDirectory}/bin/codex`
+            : "/user/bin/codex",
+          managedVersionDirectory,
+          source,
           version: "0.156.1",
         };
         const installation = yield* CodexInstallation.CodexInstallation;
@@ -177,8 +439,23 @@ it.layer(layerTest)("CodexDriver", (it) => {
             CodexInstallation.CodexInstallation,
             CodexInstallation.CodexInstallation.of({
               ...installation,
-              managedDirectory: "unused-managed-installation",
+              managedDirectory,
               resolve: () => Effect.succeed(executable),
+              state: Effect.succeed({
+                driver: CodexDriver.driverKind,
+                operationId: null,
+                phase: "succeeded",
+                downloadedBytes: 0,
+                totalBytes: null,
+                version: "0.177.3",
+                installedVersion: executable.version,
+                executablePath: executable.executablePath,
+                source,
+                canRemove: source === "managed",
+                message: null,
+              }),
+              changes: Stream.empty,
+              checkForUpdate: Effect.void,
               acquire,
             }),
           ),
@@ -209,6 +486,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
         yield* Deferred.await(startupChecksInterrupted);
         const restored = yield* instance.snapshot.refresh;
         expect(restored.auth.email).toBe("account@example.test");
+        if (source === "managed") {
+          expect(restored.status).toBe("error");
+          expect(restored.installed).toBe(true);
+          expect(restored.version).toBe(executable.version);
+          expect(restored.versionAdvisory?.canUpdate).toBe(true);
+          expect(JSON.stringify(restored)).not.toContain(managedDirectory);
+        } else {
+          expect(restored.versionAdvisory).toBeUndefined();
+        }
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           `providers/codex/${instanceId}/shadow`,
@@ -275,7 +561,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
         ),
       );
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped);
+  it.effect.each(["managed", "local"] as const)(
+    "disconnect refreshes an idle managed account on %s Codex",
+    testIdleDisconnect,
   );
 
   it.effect.skipIf(windowsHost)(

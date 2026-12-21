@@ -11,7 +11,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
@@ -26,6 +25,7 @@ import {
 } from "../Layers/CopilotProvider.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
+import { makeVersionAdvisorySettings } from "../providerUpdateSettings.ts";
 import {
   defaultProviderContinuationIdentity,
   makeProviderInstanceCapabilities,
@@ -157,16 +157,15 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, any> = {
         (modelId) => Ref.get(advertisedModelsRef).pipe(Effect.map((models) => models.has(modelId))),
       );
 
-      const snapshot = yield* makeManagedServerProvider<CopilotSettings>({
+      const snapshot = yield* makeManagedServerProvider({
+        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
         maintenanceCapabilities,
-        getSettings: Effect.succeed(effectiveConfig),
-        streamSettings: Stream.never,
-        haveSettingsChanged: () => false,
         initialSnapshot: (settings) =>
-          buildInitialCopilotProviderSnapshot(settings).pipe(Effect.map(stampIdentity)),
+          buildInitialCopilotProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
-        enrichSnapshot: ({ snapshot: currentSnapshot, publishSnapshot }) =>
+        enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
           enrichCopilotSnapshot({
+            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
             snapshot: currentSnapshot,
             maintenanceCapabilities,
             publishSnapshot,

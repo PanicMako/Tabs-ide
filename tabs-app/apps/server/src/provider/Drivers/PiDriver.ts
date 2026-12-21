@@ -16,7 +16,7 @@ import { ChildProcessSpawner } from "effect/unstable/process";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
-import * as ServerSettings from "../../serverSettings.ts";
+import type * as ServerSettings from "../../serverSettings.ts";
 import { makePiTextGeneration } from "../../textGeneration/PiTextGeneration.ts";
 import {
   PiAdapterV2Driver,
@@ -41,8 +41,7 @@ import {
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "../providerMaintenance.ts";
 import {
-  haveProviderSnapshotSettingsChanged,
-  makeProviderSnapshotSettingsSource,
+  makeVersionAdvisorySettings,
   type ProviderSnapshotSettings,
 } from "../providerUpdateSettings.ts";
 
@@ -103,7 +102,6 @@ export const PiDriver: ProviderDriver<PiSettings, any> = {
       const pathService = yield* Path.Path;
       const httpClient = yield* HttpClient.HttpClient;
       const { cwd } = yield* ServerConfig.ServerConfig;
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
       const processEnv = mergeProviderInstanceEnvironment(environment);
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,
@@ -151,12 +149,9 @@ export const PiDriver: ProviderDriver<PiSettings, any> = {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
-      const snapshotSettings = makeProviderSnapshotSettingsSource(effectiveConfig, serverSettings);
       const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
         resolveMaintenance,
-        getSettings: snapshotSettings.getSettings,
-        streamSettings: snapshotSettings.streamSettings,
-        haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
         initialSnapshot: (settings) =>
           buildInitialPiProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,

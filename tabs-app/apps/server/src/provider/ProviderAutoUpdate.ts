@@ -14,6 +14,7 @@ import { ProviderRegistry } from "./ProviderRegistry.ts";
 import { installationTargetKey } from "./providerInstallationIdentity.ts";
 import { makeTargetedProviderUpdateAction } from "./providerMaintenance.modern.ts";
 import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
+import { stableManagedVersion } from "./managedProviderMaintenance.ts";
 import { ProviderMaintenanceRunner } from "./providerMaintenanceRunner.ts";
 
 const DAY = 86_400_000;
@@ -42,12 +43,20 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     const version = advisory.latestVersion?.replace(/^v/, "");
     const previous = releases.get(id);
     const compatibility = account.compatibilityAdvisory?.latestVersionStatus;
-    // No global "latest" installs. Only the precise package release that completed
+    const managed =
+      capabilities.managedRuntime &&
+      capabilities.managedUpdate &&
+      capabilities.latestVersion === version &&
+      capabilities.managedUpdate.installedVersion ===
+        stableManagedVersion(account.driver, account.version);
+    // No global "latest" installs. Only the precise verified release that completed
     // the waiting period is eligible, and all accounts sharing it must agree.
     if (
       !version ||
       advisory.status !== "behind_latest" ||
-      !makeTargetedProviderUpdateAction(capabilities, version) ||
+      capabilities.provider !== account.driver ||
+      (!!advisory.installationId && advisory.installationId !== id) ||
+      (!managed && !makeTargetedProviderUpdateAction(capabilities, version)) ||
       compatibility === "broken" ||
       compatibility === "unsupported" ||
       (previous && previous.version !== version) ||

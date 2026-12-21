@@ -1,3 +1,4 @@
+// Managed update publishing adapted from T3 Code, Copyright (c) 2026 T3 Tools Inc. (MIT).
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
@@ -23,6 +24,7 @@ import type { AcpSessionRuntimeStartResult } from "./acp/AcpSessionRuntime.ts";
 import { acpProviderOptionDescriptors } from "./acp/AcpSessionConfig.ts";
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 import { makeManagedServerProvider } from "./makeManagedServerProvider.ts";
+import type { ServerProviderShape } from "./ServerProvider.ts";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
@@ -156,6 +158,9 @@ interface AntigravityProviderOptions {
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
+  readonly resolveMaintenance?: ServerProviderShape["resolveMaintenance"];
+  /** Inputs consulted by stampIdentity that change independently of a health check. */
+  readonly snapshotInputChanges?: Stream.Stream<unknown>;
   /** Auth type and label published once a session authenticates. */
   readonly auth?: { readonly type: string; readonly label: string };
 }
@@ -297,17 +302,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       packageName: null,
     });
   const managed = yield* makeManagedServerProvider({
-    resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+    resolveMaintenance:
+      options.resolveMaintenance ?? (() => Effect.succeed(maintenanceCapabilities)),
     getSettings: Effect.succeed(settings),
     streamSettings: Stream.empty,
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
     enrichSnapshot: ({ publishSnapshot }) =>
-      SubscriptionRef.changes(metadata).pipe(
-        Stream.runForEach((state) =>
-          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
-        ),
+      Stream.merge(
+        SubscriptionRef.changes(metadata),
+        options.snapshotInputChanges ?? Stream.empty,
+      ).pipe(
+        // Read the current draft after either event. A delayed release check must never
+        // republish an old account, usage limits or workspace model catalog.
+        Stream.runForEach(() => getSnapshot.pipe(Effect.flatMap(publishSnapshot))),
       ),
   });
 

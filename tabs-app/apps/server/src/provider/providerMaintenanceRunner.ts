@@ -5,6 +5,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUpdatedPayload,
+  type ServerProviderUpdateInput,
   type ServerProviderUpdateState,
 } from "@tabs/contracts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -26,6 +27,11 @@ import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
+import { stripVTControlCharacters } from "node:util";
+import { redactSupportBundleText } from "../diagnostics/SupportBundle.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { providerAccountVersions } from "./ProviderAccountEdit.ts";
+import { stableManagedVersion } from "./managedProviderMaintenance.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
@@ -33,7 +39,11 @@ import {
   resolveLatestProviderVersion,
 } from "./providerMaintenance.ts";
 import { makeTargetedProviderUpdateAction } from "./providerMaintenance.modern.ts";
-import { installerEnvironment, installationTargetKey } from "./providerInstallationIdentity.ts";
+import {
+  installerEnvironment,
+  installationTargetKey,
+  sameActivatedInstallation,
+} from "./providerInstallationIdentity.ts";
 import { resolveProviderCompatibility } from "./providerCompatibility.ts";
 import { BUNDLED_MODEL_MANIFEST, ModelManifest } from "./ModelManifest.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
@@ -101,6 +111,7 @@ export type ProviderMaintenanceTarget =
       readonly provider: ProviderDriverKind;
       readonly instanceId?: ProviderInstanceId | undefined;
       readonly targetVersion?: string | undefined;
+      readonly expected?: ServerProviderUpdateInput["expected"];
       /** Internal only. No client can supply a command, a release pin, or an eligibility callback. */
       readonly automatic?: {
         readonly installationId: string;
@@ -229,7 +240,12 @@ function commandOutput(result: ProviderMaintenanceCommandResult): string | null 
   if (!output) {
     return null;
   }
-  return truncateText(output, UPDATE_OUTPUT_MAX_BYTES);
+  // The maintenance state also reaches connected clients with read access.
+  const safe = redactSupportBundleText(stripVTControlCharacters(output))
+    .replace(/\bhttps?:\/\/[^\s"'<>]+/giu, "<registry>")
+    .replace(/\b(?:Bearer|Basic)\s+\S+|(?:_authToken|token)\s*=\s*\S+/giu, "<redacted>")
+    .replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home|private|tmp|root|var)\/)[^\r\n"']*/gu, "<path>");
+  return truncateText(safe, UPDATE_OUTPUT_MAX_BYTES);
 }
 
 function failureMessage(result: ProviderMaintenanceCommandResult): string {
@@ -237,6 +253,23 @@ function failureMessage(result: ProviderMaintenanceCommandResult): string {
     return "Update timed out.";
   }
   if (result.exitCode !== null && result.exitCode !== 0) {
+    // Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+    // Use npm's error code before its trailing proxy hint and debug log path.
+    const code = result.stderr.match(/^npm (?:error|ERR!) code (E[A-Z0-9_]{2,30})\b/m)?.[1];
+    if (code) {
+      const reason = /^(?:EACCES|EPERM)$/.test(code)
+        ? "The installer does not have permission to replace this tool."
+        : /^(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN)$/.test(
+              code,
+            )
+          ? "The installer could not reach the package registry."
+          : code === "E404"
+            ? "The package registry could not find the requested release."
+            : code === "ENOSPC"
+              ? "The machine ran out of disk space."
+              : "The package manager could not install the update.";
+      return `${reason} (npm ${code})`;
+    }
     return `Update command exited with code ${result.exitCode}.`;
   }
   return "Update command failed.";
@@ -269,6 +302,7 @@ function makeUpdateState(input: {
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const providerRegistry = yield* ProviderRegistry;
   const scope = yield* Effect.scope;
+  const settings = yield* Effect.serviceOption(ServerSettingsService);
   const manifest = yield* Effect.serviceOption(ModelManifest);
   const instances = yield* Effect.serviceOption(ProviderInstanceRegistry);
   const gate = yield* Effect.serviceOption(ProviderInstallationGate.ProviderInstallationGate);
@@ -384,12 +418,34 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     if (reason !== undefined) return yield* new ServerProviderUpdateError({ provider, reason });
     const automatic = typeof target === "string" ? undefined : target.automatic;
     const requested = typeof target === "string" ? undefined : target.targetVersion;
+    const expected = typeof target === "string" ? undefined : target.expected;
+    const reviewIsCurrent = Effect.gen(function* () {
+      if (!expected) return true;
+      if (Option.isNone(settings)) return false;
+      const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+      return (
+        !!current &&
+        current.enableProviderUpdateChecks &&
+        providerAccountVersions(current)[instanceId] === expected.accountVersion
+      );
+    });
+    const reviewMatches = (account: ServerProvider) => {
+      if (!expected) return true;
+      const advisory = account.versionAdvisory;
+      return (
+        advisory?.canUpdate &&
+        advisory.status === "behind_latest" &&
+        advisory.installationId === expected.installationId &&
+        advisory.latestVersion === expected.latestVersion
+      );
+    };
     const initial = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
     );
     const targetKey = installationTargetKey(initial);
-    if (initial.provider !== provider || !initial.update || !targetKey) {
+    const lockKey = initial.update?.lockKey ?? initial.managedUpdate?.lockKey;
+    if (initial.provider !== provider || !lockKey || !targetKey) {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "This provider does not support one-click updates.",
@@ -401,6 +457,20 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "Enable and install this provider before updating it.",
+      });
+    }
+    if (
+      expected &&
+      (typeof target === "string" ||
+        !target.instanceId ||
+        requested !== undefined ||
+        expected.installationId !== targetKey ||
+        !reviewMatches(previous) ||
+        !(yield* reviewIsCurrent))
+    ) {
+      return yield* new ServerProviderUpdateError({
+        provider,
+        reason: "The provider account, installation or release changed. Review updates again.",
       });
     }
     if (automatic && automatic.installationId !== targetKey) return { providers: snapshots };
@@ -465,6 +535,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : finish("failed", "The provider installation changed. Refresh and try again.");
     const run = Effect.gen(function* () {
       if (automatic && !(yield* automatic.canStart)) return yield* restore;
+      if (!(yield* reviewIsCurrent)) return yield* changed();
       startedAt = yield* nowIso;
       yield* publish(
         makeUpdateState({
@@ -480,11 +551,18 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           provider,
           { fresh: true },
         );
-        if (!fresh.update || installationTargetKey(fresh) !== targetKey) return yield* changed();
+        if (
+          (fresh.update?.lockKey ?? fresh.managedUpdate?.lockKey) !== lockKey ||
+          installationTargetKey(fresh) !== targetKey ||
+          fresh.managedUpdate?.installedVersion !== initial.managedUpdate?.installedVersion ||
+          (fresh.managedRuntime && fresh.latestVersion !== initial.latestVersion)
+        )
+          return yield* changed();
         const account = (yield* providerRegistry.getProviders).find(
           (p) => p.instanceId === instanceId && p.driver === provider,
         );
-        if (!account?.enabled || !account.installed) return yield* changed();
+        if (!account?.enabled || !account.installed || !reviewMatches(account))
+          return yield* changed();
         if (Option.isSome(instances)) {
           const denial = yield* (
             instances.value.policyDenial?.(instanceId) ?? Effect.succeed(undefined)
@@ -497,6 +575,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         const policy = Option.isSome(manifest)
           ? (yield* manifest.value.current).compatibility
           : undefined;
+        if (expected && latest !== expected.latestVersion) return yield* changed();
         const candidate = requested ?? latest;
         const recommendation =
           resolveProviderCompatibility(policy, provider, candidate) ??
@@ -527,56 +606,78 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 "The latest provider version is incompatible with this release of Tabs.",
               );
         }
-        const pin = requested ?? automatic?.version;
-        const update = pin ? makeTargetedProviderUpdateAction(fresh, pin) : fresh.update;
-        if (
-          !update ||
-          (automatic &&
-            (latest?.replace(/^v/, "") !== automatic.version || !(yield* automatic.canStart)))
-        )
-          return yield* restore;
-        if (automatic) {
-          // Another Tabs server can finish while this one waits for its lock.
+        const managed = fresh.managedUpdate;
+        const pin =
+          requested ??
+          automatic?.version ??
+          (expected || managed ? latest?.replace(/^v/, "") : undefined);
+        const pinnedCommand = pin ? makeTargetedProviderUpdateAction(fresh, pin) : null;
+        const update = pinnedCommand ?? (automatic || requested ? null : fresh.update);
+        if (!managed && !update) return yield* changed();
+        const installedVersion = (p: ServerProvider) =>
+          fresh.managedRuntime
+            ? stableManagedVersion(provider, p.version)
+            : p.version?.replace(/^v/, "");
+        if (automatic || expected || managed) {
+          // A second server can activate a different release while this one waits for its lock.
+          if (
+            !pin ||
+            latest?.replace(/^v/, "") !== pin ||
+            (automatic && !(yield* automatic.canStart))
+          )
+            return yield* changed();
           const observed = (yield* providerRegistry.refreshInstance(instanceId)).find(
             (p) => p.instanceId === instanceId && p.driver === provider,
           );
+          const installed = observed && installedVersion(observed);
           if (
             !observed?.enabled ||
             !observed.installed ||
-            !observed.version ||
-            compareSemverVersions(observed.version, automatic.version) >= 0 ||
+            !installed ||
+            (managed && installed !== managed.installedVersion) ||
+            compareSemverVersions(installed, pin) >= 0 ||
+            !reviewMatches(observed) ||
             observed.compatibilityAdvisory?.latestVersionStatus === "broken" ||
             observed.compatibilityAdvisory?.latestVersionStatus === "unsupported"
           )
-            return yield* restore;
+            return yield* changed();
           const current = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
             instanceId,
             provider,
             { fresh: true },
           );
-          if (installationTargetKey(current) !== targetKey || !(yield* automatic.canStart))
-            return yield* restore;
+          if (
+            installationTargetKey(current) !== targetKey ||
+            current.managedUpdate?.installedVersion !== managed?.installedVersion ||
+            (current.latestVersion !== undefined && current.latestVersion !== latest) ||
+            !(yield* reviewIsCurrent) ||
+            (automatic && !(yield* automatic.canStart))
+          )
+            return yield* changed();
         }
-        yield* publish(
-          makeUpdateState({
-            status: "running",
-            startedAt,
-            finishedAt: null,
-            message: "Updating provider.",
-          }),
-        );
-        const result = yield* runMaintenanceCommand(update.executable, update.args, update.env);
-        if (result.exitCode !== 0 || result.timedOut)
-          return yield* finish("failed", failureMessage(result), commandOutput(result));
+        const progress = (message: string) =>
+          publish(
+            makeUpdateState({
+              status: "running",
+              startedAt,
+              finishedAt: null,
+              message,
+            }),
+          ).pipe(Effect.asVoid);
+        yield* progress("Updating provider.");
+        let output: string | null = null;
+        if (managed && pin) {
+          yield* managed.run(pin, progress);
+        } else if (update) {
+          const result = yield* runMaintenanceCommand(update.executable, update.args, update.env);
+          output = commandOutput(result);
+          if (result.exitCode !== 0 || result.timedOut)
+            return yield* finish("failed", failureMessage(result), output);
+        } else {
+          return yield* changed();
+        }
         (yield* CommandResolutionCache).clear();
-        yield* publish(
-          makeUpdateState({
-            status: "running",
-            startedAt,
-            finishedAt: null,
-            message: "Verifying the installation.",
-          }),
-        );
+        yield* progress("Verifying the installation.");
         const verified = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
           instanceId,
           provider,
@@ -598,10 +699,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           !isStillInstalled(checked) ||
           (checked.status === "error" &&
             !(checked.auth.status === "unauthenticated" && checked.version)) ||
-          (pin && checked.version?.replace(/^v/, "") !== pin) ||
+          (pin && installedVersion(checked) !== pin) ||
+          ((expected || automatic || managed) && !sameActivatedInstallation(fresh, verified)) ||
+          !(yield* reviewIsCurrent) ||
           (account.version && !checked.version);
         const stillOutdated =
-          !requested &&
+          !pin &&
           checked &&
           (isOutdatedProvider(checked) ||
             (checked.version && latest && compareSemverVersions(checked.version, latest) < 0));
@@ -612,7 +715,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             : stillOutdated
               ? "Update completed, but Tabs still detects an outdated provider version."
               : "Provider updated.",
-          commandOutput(result),
+          output,
         );
       });
       if (Option.isNone(gate)) return yield* invoke;
@@ -642,7 +745,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const operation = yield* commandCoordinator
       .withCommandLock({
         targetKey,
-        lockKey: initial.update.lockKey,
+        lockKey,
         onQueued: Effect.gen(function* () {
           queued = true;
           yield* publish(

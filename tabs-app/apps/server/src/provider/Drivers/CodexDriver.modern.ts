@@ -66,8 +66,7 @@ import {
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "../providerMaintenance.modern.ts";
 import {
-  haveProviderSnapshotSettingsChanged,
-  makeProviderSnapshotSettingsSource,
+  makeVersionAdvisorySettings,
   type ProviderSnapshotSettings,
 } from "../providerUpdateSettings.ts";
 import {
@@ -244,12 +243,9 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
-      const snapshotSettings = makeProviderSnapshotSettingsSource(effectiveConfig, serverSettings);
       const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
         resolveMaintenance,
-        getSettings: snapshotSettings.getSettings,
-        streamSettings: snapshotSettings.streamSettings,
-        haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
         initialSnapshot: (settings) =>
           Effect.zipWith(
             makePendingCodexProvider(settings.provider),

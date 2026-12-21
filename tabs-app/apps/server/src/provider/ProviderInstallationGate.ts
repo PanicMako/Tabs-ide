@@ -113,7 +113,7 @@ export class ProviderInstallationGate extends Context.Service<
 
 type MaintenanceIdentity = Pick<
   ProviderMaintenanceCapabilities,
-  "provider" | "update" | "commandPath"
+  "provider" | "update" | "commandPath" | "managedUpdate"
 >;
 
 // Keyed by driver, not package: a driver whose version probe fails cannot name its package.
@@ -122,11 +122,13 @@ const installation = <Location extends string | null>(
   location: Location,
 ) => ({ provider: capabilities.provider, location });
 
-/** The installation a command update replaces, named as the resolver names its command. */
+/** Identify the installation by its executable or its managed runtime directory. */
 export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedInstallation | null =>
   capabilities.update
     ? installation(capabilities, capabilities.commandPath ?? capabilities.update.lockKey)
-    : null;
+    : capabilities.managedUpdate && capabilities.commandPath
+      ? installation(capabilities, capabilities.commandPath)
+      : null;
 
 /**
  * The installation an instance launches. A CLI not found now may be one an update is replacing, so

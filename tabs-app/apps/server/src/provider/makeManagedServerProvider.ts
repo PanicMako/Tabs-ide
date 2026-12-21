@@ -1,13 +1,16 @@
+// Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   type ServerProvider,
   ServerSettingsError,
 } from "@tabs/contracts";
 import { resolveServerBackgroundActivitySettings } from "@tabs/shared/backgroundActivitySettings";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -17,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { installationAdvisory } from "./providerInstallationIdentity.ts";
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./providerUsageLimits.ts";
 import type { ServerProviderShape } from "./ServerProvider.ts";
 import type { ProviderMaintenanceCapabilities } from "./providerMaintenance.ts";
@@ -32,6 +36,67 @@ const retainedSnapshotKey = (snapshot: ServerProvider) =>
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
+  // Explicit refreshes publish once, when the one-shot lookup finishes. Until then
+  // readers may still see the last offer, but an empty result must not re-verify it.
+  readonly pending: {
+    readonly done: Deferred.Deferred<void>;
+    readonly result: ServerProvider;
+  } | null;
+}
+
+const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
+
+function withoutAdvisory(snapshot: ServerProvider): ServerProvider {
+  if (!snapshot.versionAdvisory) return snapshot;
+  const { versionAdvisory: _previous, ...rest } = snapshot;
+  return rest;
+}
+
+function updateChecksEnabled(settings: unknown): boolean {
+  return (
+    settings !== false &&
+    !(
+      typeof settings === "object" &&
+      settings !== null &&
+      "enableProviderUpdateChecks" in settings &&
+      settings.enableProviderUpdateChecks === false
+    )
+  );
+}
+
+function terminalUpdate(snapshot: ServerProvider): boolean {
+  const status = snapshot.updateState?.status;
+  return status === "succeeded" || status === "failed" || status === "unchanged";
+}
+
+// A health probe usually has no release metadata. Preserve the previous answer
+// only while a lookup for the very same installation is in flight.
+function knownAdvisory(previous: ServerProvider, probed: ServerProvider) {
+  const known = previous.versionAdvisory;
+  const next = probed.versionAdvisory;
+  if (
+    !previous.enabled ||
+    !previous.installed ||
+    !probed.enabled ||
+    !probed.installed ||
+    previous.driver !== probed.driver ||
+    previous.instanceId !== probed.instanceId ||
+    !probed.version ||
+    probed.version !== previous.version ||
+    !known?.latestVersion ||
+    known.currentVersion !== probed.version ||
+    !Equal.equals(previous.runtimePaths, probed.runtimePaths) ||
+    terminalUpdate(previous) ||
+    terminalUpdate(probed) ||
+    next?.latestVersion ||
+    (next &&
+      (next.currentVersion !== probed.version ||
+        next.installationId !== known.installationId ||
+        next.updateCommand !== known.updateCommand ||
+        next.canUpdate !== known.canUpdate))
+  )
+    return undefined;
+  return known;
 }
 
 // Every driver kicks off its own first health probe when it is built. Left
@@ -68,6 +133,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     readonly getSnapshot: Effect.Effect<ServerProvider>;
     readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
   }) => Effect.Effect<void>;
+  /** Wait for a bounded one-shot enrichment on explicit refresh. Leave streams asynchronous. */
+  readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean;
   /** Show the last probed status, not a "not checked yet" warning, when this provider is rebuilt. */
@@ -92,24 +159,65 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     : undefined;
   const initialSnapshot =
     retained !== undefined && retained.enabled === pendingSnapshot.enabled
-      ? retained
+      ? withoutAdvisory(retained)
       : pendingSnapshot;
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
+    pending: null,
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const hasProbedRef = yield* Ref.make(false);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const scope = yield* Effect.scope;
+  const closed = yield* Deferred.make<void>();
+  const getSnapshot = Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
+  const awaitOnRefresh = input.awaitEnrichmentOnRefresh === true && !!input.enrichSnapshot;
+  const resolveMaintenance: ServerProviderShape["resolveMaintenance"] =
+    input.resolveMaintenance ??
+    (() =>
+      Effect.succeed(
+        input.maintenanceCapabilities ?? {
+          provider: initialSnapshot.driver,
+          packageName: null,
+          update: null,
+        },
+      ));
+
+  const completeEnrichment = Effect.fn("completeEnrichment")(function* (generation: number) {
+    const completed = yield* Ref.modify(snapshotStateRef, (state) => {
+      if (state.enrichmentGeneration !== generation || !state.pending) {
+        return [null, state] as const;
+      }
+      const snapshot =
+        scope.state._tag === "Closed"
+          ? state.snapshot
+          : withUsageLimits(state.pending.result, state.snapshot.usageLimits);
+      return [
+        { snapshot, done: state.pending.done },
+        // Ignore a late callback from a timed-out lookup.
+        { snapshot, pending: null, enrichmentGeneration: generation + 1 },
+      ] as const;
+    });
+    if (completed) {
+      const publish =
+        scope.state._tag === "Closed"
+          ? Effect.void
+          : PubSub.publish(changesPubSub, completed.snapshot);
+      yield* publish.pipe(Effect.ensuring(Deferred.succeed(completed.done, undefined)));
+    }
+  });
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
     nextSnapshot: ServerProvider,
   ) {
     const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-      if (state.enrichmentGeneration !== generation) {
+      if (scope.state._tag === "Closed" || state.enrichmentGeneration !== generation) {
         return [null, state] as const;
+      }
+      if (state.pending) {
+        return [null, { ...state, pending: { ...state.pending, result: nextSnapshot } }] as const;
       }
       const merged = withUsageLimits(nextSnapshot, state.snapshot.usageLimits);
       if (Equal.equals(state.snapshot, merged)) {
@@ -127,89 +235,140 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     settings: Settings,
     snapshot: ServerProvider,
     generation: number,
+    deferred: boolean,
   ) {
     const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
     if (previousFiber) {
-      yield* Fiber.interrupt(previousFiber).pipe(Effect.ignore);
+      // An old lookup may still be running a finalizer. Generation checks already
+      // make it harmless, so do not hold the probe semaphore waiting for it.
+      yield* Fiber.interrupt(previousFiber).pipe(Effect.forkIn(scope, { startImmediately: true }));
     }
-
-    if (!input.enrichSnapshot) {
-      return;
-    }
-
-    const fiber = yield* input
-      .enrichSnapshot({
+    const enrich = input.enrichSnapshot;
+    if (!enrich || (!snapshot.enabled && awaitOnRefresh)) return;
+    const lookup = Effect.suspend(() =>
+      enrich({
         settings,
         snapshot,
-        getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-        publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
-      })
-      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
-
+        getSnapshot,
+        publishSnapshot: (nextSnapshot) =>
+          publishEnrichedSnapshot(
+            generation,
+            !updateChecksEnabled(settings) && nextSnapshot.versionAdvisory?.latestVersion
+              ? withoutAdvisory(nextSnapshot)
+              : nextSnapshot,
+          ),
+      }),
+    );
+    // The service owns the timeout so a cancelled caller cannot leave publication
+    // suspended. Release readers before waiting for a hung lookup to be interrupted.
+    const bounded = deferred
+      ? lookup.pipe(
+          Effect.timeoutOrElse({
+            duration: ENRICHMENT_REFRESH_TIMEOUT,
+            orElse: () => completeEnrichment(generation),
+          }),
+          Effect.ensuring(completeEnrichment(generation)),
+        )
+      : lookup;
+    const fiber = yield* bounded.pipe(
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(scope, { uninterruptible: false }),
+    );
     yield* Ref.set(enrichmentFiberRef, fiber);
   });
 
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean },
+    options?: { readonly forceRefresh?: boolean; readonly explicit?: boolean },
   ) {
     const forceRefresh = options?.forceRefresh === true;
     const previousSettings = yield* Ref.get(settingsRef);
-    if (!forceRefresh && !input.haveSettingsChanged(previousSettings, nextSettings)) {
+    const settingsChanged =
+      input.haveSettingsChanged(previousSettings, nextSettings) ||
+      updateChecksEnabled(previousSettings) !== updateChecksEnabled(nextSettings);
+    if (!forceRefresh && !settingsChanged) {
       yield* Ref.set(settingsRef, nextSettings);
-      return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
+      return (yield* Ref.get(snapshotStateRef)).snapshot;
     }
 
-    if (
+    const skipProbe =
       !forceRefresh &&
-      input.checkProviderOnSettingsChange?.(previousSettings, nextSettings) === false
-    ) {
-      const state = yield* Ref.get(snapshotStateRef);
-      const nextGeneration = state.enrichmentGeneration + 1;
-      yield* Ref.set(snapshotStateRef, {
-        ...state,
-        enrichmentGeneration: nextGeneration,
-      });
-      yield* Ref.set(settingsRef, nextSettings);
-      yield* restartSnapshotEnrichment(nextSettings, state.snapshot, nextGeneration);
-      return state.snapshot;
+      input.checkProviderOnSettingsChange?.(previousSettings, nextSettings) === false;
+    const probed = skipProbe ? undefined : yield* input.checkProvider;
+    const wasProbed = yield* Ref.get(hasProbedRef);
+    const previous = (yield* Ref.get(snapshotStateRef)).snapshot;
+    const checksEnabled = updateChecksEnabled(nextSettings);
+    let known =
+      input.enrichSnapshot && probed && wasProbed && !settingsChanged && checksEnabled
+        ? knownAdvisory(previous, probed)
+        : undefined;
+    if (known?.installationId) {
+      // Reuse the driver's cached ownership result. Never start a fresh ownership
+      // check just to preserve a provisional offer, or delay a probe indefinitely.
+      const capabilities = yield* resolveMaintenance().pipe(Effect.timeoutOption("1 second"));
+      if (
+        Option.isNone(capabilities) ||
+        // Managed runtimes report release state inline. Their stream observes
+        // later changes, so a missing offer is already an authoritative answer.
+        capabilities.value.managedRuntime ||
+        installationAdvisory(capabilities.value).installationId !== known.installationId
+      ) {
+        known = undefined;
+      }
     }
 
-    const probedSnapshot = yield* input.checkProvider;
-    yield* Ref.set(hasProbedRef, true);
-    if (input.retainSnapshotAcrossRebuilds) {
-      lastProbedSnapshots.set(retainedSnapshotKey(probedSnapshot), probedSnapshot);
-    }
-    const { snapshot: nextSnapshot, generation: nextGeneration } = yield* Ref.modify(
-      snapshotStateRef,
-      (state) => {
-        const generation = input.enrichSnapshot
-          ? state.enrichmentGeneration + 1
-          : state.enrichmentGeneration;
-        const snapshot = withUsageLimits(
-          probedSnapshot,
-          resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
-            probed: probedSnapshot.usageLimits,
-          }),
-        );
-        return [
-          { snapshot, generation },
-          { snapshot, enrichmentGeneration: generation },
-        ] as const;
-      },
+    return yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (scope.state._tag === "Closed") return yield* getSnapshot;
+        if (probed) {
+          yield* Ref.set(hasProbedRef, true);
+          if (input.retainSnapshotAcrossRebuilds) {
+            lastProbedSnapshots.set(retainedSnapshotKey(probed), withoutAdvisory(probed));
+          }
+        }
+        const done = awaitOnRefresh ? yield* Deferred.make<void>() : null;
+        const next = yield* Ref.modify(snapshotStateRef, (state) => {
+          const generation = state.enrichmentGeneration + 1;
+          const base = probed
+            ? withUsageLimits(
+                checksEnabled ? probed : withoutAdvisory(probed),
+                resolveUsageLimitsAfterProbe({
+                  published: state.snapshot.usageLimits,
+                  probed: probed.usageLimits,
+                }),
+              )
+            : withoutAdvisory(state.snapshot);
+          const snapshot =
+            known && state.snapshot.versionAdvisory === known
+              ? { ...base, versionAdvisory: known }
+              : base;
+          // A settings change or timer can supersede an explicit refresh, too.
+          const pending =
+            done && base.enabled && (options?.explicit || state.pending)
+              ? { done, result: base }
+              : null;
+          const publish =
+            !pending && (probed !== undefined || snapshot !== state.snapshot || !!state.pending);
+          return [
+            { snapshot, base, generation, replaced: state.pending, publish, deferred: !!pending },
+            { snapshot, pending, enrichmentGeneration: generation },
+          ] as const;
+        });
+        yield* Ref.set(settingsRef, nextSettings);
+        // Install the replacement before releasing old waiters, even if the old
+        // enrichment fiber has never started and cannot run its own finalizer.
+        if (next.replaced) yield* Deferred.succeed(next.replaced.done, undefined);
+        if (next.publish) yield* PubSub.publish(changesPubSub, next.snapshot);
+        yield* restartSnapshotEnrichment(nextSettings, next.base, next.generation, next.deferred);
+        return next.snapshot;
+      }),
     );
-    yield* Ref.set(settingsRef, nextSettings);
-    yield* PubSub.publish(changesPubSub, nextSnapshot);
-    yield* restartSnapshotEnrichment(nextSettings, nextSnapshot, nextGeneration);
-    return nextSnapshot;
   });
-  const applySnapshot = (nextSettings: Settings, options?: { readonly forceRefresh?: boolean }) =>
-    refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
   const applyUsageLimits: ServerProviderShape["applyUsageLimits"] = (update) =>
     Effect.gen(function* () {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+        if (scope.state._tag === "Closed") return [null, state] as const;
         const usageLimits = applyUsageLimitsUpdate({
           previous: state.snapshot.usageLimits,
           update,
@@ -219,16 +378,28 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           return [null, state] as const;
         }
         const snapshot = withUsageLimits(state.snapshot, usageLimits);
-        return [snapshot, { ...state, snapshot }] as const;
+        return [state.pending ? null : snapshot, { ...state, snapshot }] as const;
       });
       if (snapshotToPublish !== null) {
         yield* PubSub.publish(changesPubSub, snapshotToPublish);
       }
     });
 
-  const refreshSnapshot = Effect.fn("refreshSnapshot")(function* () {
-    const nextSettings = yield* input.getSettings;
-    return yield* applySnapshot(nextSettings, { forceRefresh: true });
+  const refreshSnapshot = Effect.fn("refreshSnapshot")(function* (explicit = false) {
+    if (scope.state._tag === "Closed") return yield* getSnapshot;
+    const snapshot = yield* refreshSemaphore.withPermits(1)(
+      input.getSettings.pipe(
+        Effect.flatMap((settings) => applySnapshotBase(settings, { forceRefresh: true, explicit })),
+      ),
+    );
+    if (!explicit || !awaitOnRefresh) return snapshot;
+    // Wait outside the probe semaphore. If another refresh takes over, follow
+    // its own deadline instead of returning or flushing its incomplete result.
+    while (true) {
+      const state = yield* Ref.get(snapshotStateRef);
+      if (!state.pending) return state.snapshot;
+      yield* Deferred.await(state.pending.done);
+    }
   });
 
   const hasProviderStatusDemand = Effect.gen(function* () {
@@ -268,7 +439,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   }
 
   yield* Stream.runForEach(input.streamSettings, (nextSettings) =>
-    Effect.asVoid(applySnapshot(nextSettings)),
+    refreshSemaphore
+      .withPermits(1)(applySnapshotBase(nextSettings))
+      .pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
   yield* Effect.forever(
@@ -303,29 +476,34 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   // already probed this provider while we waited for a startup slot.
   yield* startupProbeGate
     .withPermits(1)(
-      Ref.get(hasProbedRef).pipe(
-        Effect.flatMap((probed) =>
-          probed ? Effect.void : applySnapshot(initialSettings, { forceRefresh: true }),
-        ),
+      refreshSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          if (yield* Ref.get(hasProbedRef)) return;
+          // Settings may have changed while startup was waiting for a probe slot.
+          yield* applySnapshotBase(yield* Ref.get(settingsRef), { forceRefresh: true });
+        }),
       ),
     )
     .pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
 
-  const resolveMaintenance: ServerProviderShape["resolveMaintenance"] =
-    input.resolveMaintenance ??
-    (() =>
-      Effect.succeed(
-        input.maintenanceCapabilities ?? {
-          provider: initialSnapshot.driver,
-          packageName: null,
-          update: null,
-        },
-      ));
+  // Registry refreshes run in the caller's scope, which can outlive this
+  // instance. A replacement can close us during a probe or before a forked
+  // lookup has even started and installed its own cleanup.
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      yield* Deferred.succeed(closed, undefined);
+      yield* completeEnrichment((yield* Ref.get(snapshotStateRef)).enrichmentGeneration);
+    }),
+  );
 
   return {
     resolveMaintenance,
-    getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-    refresh: refreshSnapshot().pipe(Effect.tapError(Effect.logError), Effect.orDie),
+    getSnapshot,
+    refresh: refreshSnapshot(true).pipe(
+      Effect.raceFirst(Deferred.await(closed).pipe(Effect.andThen(getSnapshot))),
+      Effect.tapError(Effect.logError),
+      Effect.orDie,
+    ),
     applyUsageLimits,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);

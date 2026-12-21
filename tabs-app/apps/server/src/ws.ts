@@ -3907,8 +3907,16 @@ const layerWsRpc = (
                         const maintenance = yield* instance.snapshot.resolveMaintenance({
                           fresh: true,
                         });
-                        if (maintenance.packageName)
+                        // Modern package probes and the compatibility resolver share a cache
+                        // but historically used different keys.
+                        if (maintenance.packageName) {
                           providerVersionCache.delete(maintenance.packageName);
+                          providerVersionCache.delete(`npm:${maintenance.packageName}`);
+                        }
+                        if (maintenance.update?.lockKey === "homebrew") {
+                          const name = maintenance.update.args.at(-1);
+                          if (name) providerVersionCache.delete(`brew:${name}`);
+                        }
                       }),
                     { concurrency: "unbounded", discard: true },
                   );
@@ -4027,6 +4035,7 @@ const layerWsRpc = (
                 provider: input.provider,
                 instanceId: input.instanceId,
                 targetVersion: input.targetVersion,
+                expected: input.expected,
               }),
               {
                 "rpc.aggregate": "server",

@@ -1038,6 +1038,14 @@ export type ServerProviderUpdatedPayload = typeof ServerProviderUpdatedPayload.T
 
 export const ServerProviderUpdateInput = Schema.Struct({
   provider: ProviderDriverKind,
+  /** A precondition on the reviewed update, never an instruction to install an arbitrary version. */
+  expected: Schema.optionalKey(
+    Schema.Struct({
+      installationId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+      accountVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+      latestVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+    }),
+  ),
   targetVersion: Schema.optionalKey(TrimmedNonEmptyString),
   instanceId: Schema.optionalKey(ProviderInstanceId),
 });

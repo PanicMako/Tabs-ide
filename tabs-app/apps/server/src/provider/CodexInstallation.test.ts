@@ -9,6 +9,7 @@ import {
 } from "@tabs/shared/hostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { managedRuntimeCapabilities } from "./managedProviderMaintenance.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
@@ -640,7 +641,14 @@ it.effect("updates a managed install to OpenAI's newest release and never downgr
       .acquire()
       .pipe(Effect.provideService(Scope.Scope, sessionScope));
     expect((yield* Effect.flip(h.installation.startUpdate("0.162.0"))).operation).toBe("update");
-    yield* h.installation.startUpdate(upstreamVersion);
+    const offered = managedRuntimeCapabilities(h.installation, yield* h.installation.state);
+    const progress: string[] = [];
+    yield* offered.managedUpdate!.run(upstreamVersion, (message) =>
+      Effect.sync(() => {
+        progress.push(message);
+      }),
+    );
+    expect(progress).toContain("Downloading Codex.");
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "succeeded",
       downloadedBytes: upstreamArchive.length,

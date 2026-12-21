@@ -265,6 +265,7 @@ export const make = Effect.gen(function* () {
       usagePriceOverrides: true,
       autoUpdateProviders: true,
       vendorCliInstall: true,
+      verifiedProviderUpdates: true,
       usageModelAliases: true,
       threadPinning: true,
       threadPinReorder: true,

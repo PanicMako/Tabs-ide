@@ -10,6 +10,7 @@ import {
 } from "@tabs/shared/hostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { managedRuntimeCapabilities } from "./managedProviderMaintenance.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -576,7 +577,14 @@ esac
         operation: "update",
       });
       expect(requests.every((url) => url.includes("/manifests/"))).toBe(true);
-      yield* installation.startUpdate("1.5.8");
+      const offered = managedRuntimeCapabilities(installation, yield* installation.state);
+      const progress: string[] = [];
+      yield* offered.managedUpdate!.run("1.5.8", (message) =>
+        Effect.sync(() => {
+          progress.push(message);
+        }),
+      );
+      expect(progress).toContain("Downloading Google's official Antigravity runtime.");
       const updated = yield* terminalState(installation);
       expect(updated).toMatchObject({
         phase: "succeeded",

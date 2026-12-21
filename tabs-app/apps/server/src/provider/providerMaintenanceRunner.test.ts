@@ -26,6 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import { ProviderMaintenanceLockDirectory } from "./providerMaintenanceCommandCoordinator.ts";
 import { installationTargetKey } from "./providerInstallationIdentity.ts";
+import { layerTest as settingsLayer, ServerSettingsService } from "../serverSettings.ts";
+import { providerAccountVersions } from "./ProviderAccountEdit.ts";
 import * as Auto from "./ProviderAutoUpdate.ts";
 import * as Gate from "./ProviderInstallationGate.ts";
 type ProviderRegistryShape = ProviderRegistry["Service"];
@@ -1092,3 +1094,264 @@ it.effect("lets a slow provider update retain its lock after the transport timeo
     ),
   );
 });
+
+describe("reviewed provider updates", () => {
+  const latest = "0.162.0";
+  const review = Effect.gen(function* () {
+    const settings = yield* ServerSettingsService;
+    const accountVersion = providerAccountVersions(yield* settings.getSettings)[CODEX_INSTANCE_ID]!;
+    return {
+      provider: CODEX_DRIVER,
+      instanceId: CODEX_INSTANCE_ID,
+      expected: {
+        installationId: installationTargetKey(owned)!,
+        accountVersion,
+        latestVersion: latest,
+      },
+    };
+  });
+  const account: ServerProvider = {
+    ...advised(latest),
+    versionAdvisory: {
+      ...advised(latest).versionAdvisory!,
+      installationId: installationTargetKey(owned)!,
+    },
+  };
+
+  it.effect("rejects a missing or stale account, installation or release before scheduling", () =>
+    Effect.gen(function* () {
+      const { registry, updateStatesRef } = yield* makeRegistry(account);
+      const runner = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+      });
+      const target = yield* review;
+      for (const patch of [
+        { accountVersion: "stale" },
+        { installationId: "another" },
+        { latestVersion: "0.170.0" },
+      ]) {
+        const error = yield* runner
+          .updateProvider({ ...target, expected: { ...target.expected, ...patch } })
+          .pipe(Effect.flip);
+        assert.include(error.reason, "Review updates again");
+      }
+      yield* runner.updateProvider({ ...target, instanceId: undefined }).pipe(Effect.flip);
+      yield* runner.updateProvider({ ...target, targetVersion: latest }).pipe(Effect.flip);
+      yield* (yield* ServerSettingsService).updateSettings({ enableProviderUpdateChecks: false });
+      yield* runner.updateProvider(target).pipe(Effect.flip);
+      assert.deepEqual(yield* Ref.get(updateStatesRef), []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          settingsLayer({ enableProviderUpdateChecks: true }),
+          latestVersionHttpClient(latest),
+          mockSpawnerLayer(() => ({ code: 1 })),
+        ),
+      ),
+    ),
+  );
+
+  for (const scenario of ["changed account", "changed release", "same release"] as const) {
+    it.effect(`checks the review after waiting for the installation with a ${scenario}`, () => {
+      const invoked: string[] = [];
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettingsService;
+        const { registry } = yield* makeRegistry(account);
+        const runner = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+          refreshInstance: (id) =>
+            scenario === "changed account"
+              ? settings
+                  .updateSettings({ providers: { codex: { binaryPath: "/changed" } } })
+                  .pipe(Effect.orDie, Effect.andThen(registry.refreshInstance(id)))
+              : registry.refreshInstance(id),
+        });
+        const result = yield* runner.updateProvider(yield* review);
+        const state = result.providers[0]!.updateState!;
+        if (scenario === "same release") {
+          assert.deepEqual(invoked, ["@openai/codex@0.162.0"]);
+          assert.equal(
+            state.status,
+            "unchanged",
+            "a zero exit code alone does not prove activation",
+          );
+        } else {
+          assert.deepEqual(invoked, []);
+          assert.equal(state.status, "failed");
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            settingsLayer({ enableProviderUpdateChecks: true }),
+            latestVersionHttpClient(scenario === "changed release" ? "0.163.0" : latest),
+            mockSpawnerLayer((_command, args) => {
+              invoked.push(args.at(-1)!);
+              return {};
+            }),
+          ),
+        ),
+      );
+    });
+  }
+
+  for (const scenario of [
+    "manual",
+    "automatic",
+    "new offer",
+    "new root",
+    "failure",
+    "different activation",
+  ] as const) {
+    it.effect(
+      `routes a managed update to the right installation without a shell (${scenario})`,
+      () => {
+        let spawned = false;
+        return Effect.gen(function* () {
+          const invoked: string[] = [];
+          let active = false;
+          const capabilities: ProviderMaintenanceCapabilities = {
+            managedRuntime: true,
+            provider: CODEX_DRIVER,
+            commandPath: "/managed/codex",
+            packageName: null,
+            update: null,
+            latestVersion: latest,
+            managedUpdate: {
+              installedVersion: "0.161.0",
+              lockKey: "codex-managed",
+              run: (pin, progress) =>
+                Effect.gen(function* () {
+                  invoked.push(pin);
+                  yield* progress("Verifying the download.");
+                  if (scenario === "failure")
+                    return yield* Effect.fail(new Error("private file /home/test/credential"));
+                  active = true;
+                }),
+            },
+          };
+          const installationId = installationTargetKey(capabilities)!;
+          const first = {
+            ...account,
+            versionAdvisory: { ...account.versionAdvisory!, installationId, updateCommand: null },
+          };
+          const second = { ...first, instanceId: ProviderInstanceId.make("work") };
+          const { registry, providersRef, updateStatesRef } = yield* makeRegistry([first, second]);
+          const configured: ProviderRegistryShape = {
+            ...registry,
+            getProviderMaintenanceCapabilitiesForInstance: (_id, _provider, opts) => {
+              if (active) {
+                const { managedUpdate: _update, ...current } = capabilities;
+                return Effect.succeed(
+                  scenario === "new root" ? { ...current, commandPath: "/different" } : current,
+                );
+              }
+              return Effect.succeed(
+                opts?.fresh && scenario === "new offer"
+                  ? { ...capabilities, latestVersion: "0.163.0" }
+                  : capabilities,
+              );
+            },
+            refreshInstance: (id) =>
+              Ref.updateAndGet(providersRef, (all) =>
+                all.map((p) =>
+                  active && p.instanceId === id
+                    ? { ...p, version: scenario === "different activation" ? "0.163.0" : latest }
+                    : p,
+                ),
+              ),
+          };
+          const runner = yield* makeTestRunner(configured);
+          if (scenario === "automatic") {
+            const seen: Auto.SeenReleases = new Map();
+            const sweep = Auto.sweep(Effect.succeed(true), seen).pipe(
+              Effect.provideService(ProviderRegistry, configured),
+              Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+            );
+            yield* sweep;
+            assert.equal(seen.size, 1);
+            assert.deepEqual(invoked, []);
+            yield* TestClock.adjust("24 hours");
+            yield* sweep;
+          } else {
+            const target = yield* review;
+            yield* runner.updateProvider({
+              ...target,
+              expected: { ...target.expected, installationId },
+            });
+          }
+          const states = yield* Ref.get(updateStatesRef);
+          assert.isFalse(spawned);
+          assert.deepEqual(invoked, scenario === "new offer" ? [] : [latest]);
+          assert.notInclude(JSON.stringify(states), "credential");
+          if (invoked.length)
+            assert.isTrue(states.some((s) => s.message === "Verifying the download."));
+          const result = yield* registry.getProviders;
+          const status =
+            scenario === "new offer" || scenario === "failure"
+              ? "failed"
+              : scenario === "new root" || scenario === "different activation"
+                ? "unchanged"
+                : "succeeded";
+          assert.deepEqual(
+            result.map((p) => p.updateState?.status),
+            [status, status],
+          );
+          if (status === "succeeded")
+            assert.deepEqual(
+              result.map((p) => p.version),
+              [latest, latest],
+            );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              settingsLayer({ enableProviderUpdateChecks: true }),
+              latestVersionHttpClient(latest),
+              mockSpawnerLayer(() => {
+                spawned = true;
+                return { code: 1 };
+              }),
+            ),
+          ),
+        );
+      },
+    );
+  }
+});
+
+it.effect.each([
+  ["EACCES", "permission"],
+  ["ECONNREFUSED", "reach the package registry"],
+  ["E404", "find the requested release"],
+] as const)("reports npm %s ahead of its hints and masks private details", ([code, reason]) =>
+  Effect.gen(function* () {
+    const { registry } = yield* makeRegistry();
+    const runner = yield* makeTestRunner(registry);
+    const result = yield* runner.updateProvider(CODEX_DRIVER);
+    const state = result.providers[0]?.updateState;
+    assert.equal(state?.status, "failed");
+    assert.include(state?.message ?? "", code);
+    assert.include(state?.message ?? "", reason);
+    assert.notInclude(state?.message ?? "", "proxy");
+    assert.notInclude(JSON.stringify(state), "private-value");
+    assert.notInclude(JSON.stringify(state), "private-user");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        latestVersionHttpClient("0.162.0"),
+        mockSpawnerLayer(() => ({
+          code: 1,
+          stderr: [
+            `npm error code ${code}`,
+            "npm error syscall connect",
+            "npm error FetchError: request to https://proxy:private-value@local/failed",
+            "npm error If you are behind a proxy, check your config.",
+            "npm error A complete log of this run can be found in: /Users/private-user/log",
+          ].join("\n"),
+          stdout: "_authToken=private-value",
+        })),
+      ),
+    ),
+  ),
+);

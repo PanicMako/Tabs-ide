@@ -1,9 +1,11 @@
+// Managed Antigravity advisories adapted from T3 Code, Copyright (c) 2026 T3 Tools Inc. (MIT).
 import { withAgentDeviceEnvironment } from "../../mcp/McpProviderSession.ts";
 import { settingsSecretLiteral } from "@tabs/contracts";
 import {
   AntigravitySettings,
   ProviderDriverKind,
   ProviderSetupError,
+  type ProviderInstallState,
   type ServerProviderUsageLimits,
 } from "@tabs/contracts";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
@@ -21,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
 import { HttpClient } from "effect/unstable/http";
 import type { AcpError } from "effect-acp/errors";
@@ -63,6 +66,9 @@ import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/Antigr
 import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+import { managedRuntimeCapabilities, withManagedAdvisory } from "../managedProviderMaintenance.ts";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "../providerMaintenance.ts";
+import type { ServerProviderShape } from "../ServerProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "../ProviderEventLoggers.ts";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -76,6 +82,10 @@ import { withInstanceIdentity } from "./instanceIdentity.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
+const manualMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
+  provider: DRIVER,
+  packageName: null,
+});
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 
@@ -107,6 +117,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const path = yield* Path.Path;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const serverConfig = yield* ServerConfig.ServerConfig;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const driverScope = yield* Effect.scope;
       const selfInvocation = yield* resolveSelfInvocation();
       const installation = yield* AntigravityInstallation.AntigravityInstallation;
       const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -163,15 +175,119 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
+      const custom = settings.binaryPath.trim() !== "";
+      const canManage = enabled && !custom && authConfigIssue === null;
+      const checksEnabled = serverSettings.getSettings.pipe(
+        Effect.map((current) => current.enableProviderUpdateChecks),
+        Effect.orElseSucceed(() => false),
+      );
+      // Health checks record the actual launcher. The managed install can be present and
+      // shadowed by a PATH agy, even when both report the same version.
+      let observed: AntigravityInstallation.AntigravityExecutable | undefined;
+      const ownsActiveCli = (
+        executable: AntigravityInstallation.AntigravityExecutable | undefined,
+        state: ProviderInstallState,
+      ) =>
+        canManage &&
+        executable?.source === "managed" &&
+        executable.harnessPath === null &&
+        executable.version !== null &&
+        executable.managedVersionDirectory !== null &&
+        path.dirname(executable.executablePath) === executable.managedVersionDirectory &&
+        path.dirname(executable.managedVersionDirectory) ===
+          path.join(installation.managedDirectory, "versions") &&
+        state.driver === DRIVER &&
+        state.source === "managed" &&
+        state.installedVersion === executable.version &&
+        state.executablePath === executable.executablePath;
+
+      const resolveMaintenance: ServerProviderShape["resolveMaintenance"] = (options) =>
+        Effect.gen(function* () {
+          const current = observed;
+          if (
+            !canManage ||
+            current?.source !== "managed" ||
+            current.harnessPath !== null ||
+            !(yield* checksEnabled)
+          )
+            return manualMaintenance;
+          if (options?.fresh) {
+            const resolved = yield* installation
+              .resolve(settings.binaryPath, processEnvironment)
+              .pipe(Effect.orElseSucceed(() => undefined));
+            // PATH probes can take several seconds. Recheck the preference if it changed
+            // while resolving, and never switch the user's action to another runtime.
+            if (!ownsActiveCli(resolved, yield* installation.state) || !(yield* checksEnabled))
+              return manualMaintenance;
+          }
+          const state = yield* installation.state;
+          return current === observed && ownsActiveCli(current, state)
+            ? managedRuntimeCapabilities(installation, state)
+            : manualMaintenance;
+        });
+      const checkForUpdate = Effect.gen(function* () {
+        if (
+          !canManage ||
+          !ownsActiveCli(observed, yield* installation.state) ||
+          !(yield* checksEnabled)
+        )
+          return;
+        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
+      });
+
+      // Keep one settings listener for the instance lifetime. Status enrichment restarts
+      // after every probe, so starting checks from it would keep refetching on publication.
+      let snapshotInputChanges: Stream.Stream<unknown> = Stream.empty;
+      if (canManage) {
+        const settingsChanges = yield* serverSettings.subscribeChanges;
+        const enabledChecks = yield* SubscriptionRef.make(yield* checksEnabled);
+        yield* settingsChanges.pipe(
+          Stream.runForEach((current) =>
+            Effect.gen(function* () {
+              const next = current.enableProviderUpdateChecks;
+              if (next === (yield* SubscriptionRef.get(enabledChecks))) return;
+              yield* SubscriptionRef.set(enabledChecks, next);
+              if (next) yield* checkForUpdate;
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        snapshotInputChanges = Stream.merge(
+          installation.changes.pipe(
+            Stream.changesWith(
+              (previous, next) =>
+                previous.version === next.version &&
+                previous.installedVersion === next.installedVersion &&
+                previous.phase === next.phase &&
+                previous.source === next.source &&
+                previous.executablePath === next.executablePath,
+            ),
+          ),
+          SubscriptionRef.changes(enabledChecks),
+        );
+      }
       // Google returns every model the account can use, including older
       // Gemini generations. The manifest names the current ones so the picker
       // folds the rest under its legacy section, as it does for Codex.
       const classifyModels = (draft: ServerProviderDraft) =>
-        modelManifest.current.pipe(
-          Effect.map((manifest) =>
-            stampIdentity(ModelManifest.applyModelManifest(draft, manifest, DRIVER)),
-          ),
-        );
+        Effect.gen(function* () {
+          const snapshot = stampIdentity(
+            ModelManifest.applyModelManifest(
+              {
+                ...draft,
+                setup: {
+                  canAuthenticate: true,
+                  canInstall: !custom && observed?.source !== "path",
+                },
+              },
+              yield* modelManifest.current,
+              DRIVER,
+            ),
+          );
+          if (!snapshot.installed || !observed || snapshot.version !== observed.version)
+            return snapshot;
+          return withManagedAdvisory(snapshot, yield* resolveMaintenance());
+        });
 
       const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
         input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner">,
@@ -372,11 +488,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       // Kick the TTL-gated manifest refresh alongside the health check, as
       // Codex and Claude do. Without it an environment that only runs
       // Antigravity would keep classifying against a stale disk cache.
-      // The probe must not spawn. The agent is a PyInstaller one-file bundle
-      // that unpacks about 1 GB per launch, and the health check runs every
-      // minute. Resolving the install on disk is enough to report installed
-      // and version. The response below is synthetic: only agentInfo.version
-      // is read from it. Sessions and manual refreshes still spawn.
+      // Do not open an ACP session for health checks. Managed releases use the
+      // local record and PATH discovery uses bounded, cached CLI probes.
       const probe = Effect.gen(function* () {
         yield* modelManifest.refreshInBackground;
         if (authConfigIssue !== null) {
@@ -389,6 +502,11 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         const executable = yield* installation
           .resolve(settings.binaryPath, processEnvironment)
           .pipe(
+            Effect.onError(() =>
+              Effect.sync(() => {
+                observed = undefined;
+              }),
+            ),
             Effect.mapError(
               (cause) =>
                 new ProviderSetupError({
@@ -399,6 +517,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 }),
             ),
           );
+        observed = executable;
+        yield* checkForUpdate;
         return {
           protocolVersion: 1,
           agentCapabilities: {
@@ -427,6 +547,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
 
       const provider = yield* makeAntigravityProvider(settings, {
         stampIdentity: classifyModels,
+        resolveMaintenance,
+        snapshotInputChanges,
         probe,
         probeUsage: usage.probe as Effect.Effect<ServerProviderUsageLimits>,
         clearUsage: usage.clear,
@@ -566,6 +688,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         orchestrationAdapter,
         textGeneration,
         auth: authFlow.controller,
+        invalidateCaches: installation.invalidateUpdateCheck,
         refreshModels,
       } satisfies ProviderInstance;
     }),

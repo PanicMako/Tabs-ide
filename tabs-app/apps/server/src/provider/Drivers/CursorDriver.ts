@@ -20,7 +20,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
@@ -35,6 +34,7 @@ import {
 } from "../Layers/CursorProvider.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
+import { makeVersionAdvisorySettings } from "../providerUpdateSettings.ts";
 import {
   defaultProviderContinuationIdentity,
   makeExternalCliLifecycle,
@@ -149,19 +149,18 @@ const LegacyCursorDriver: ProviderDriver<CursorSettings, any> = {
         Effect.provideService(Path.Path, path),
       );
 
-      const snapshot = yield* makeManagedServerProvider<CursorSettings>({
+      const snapshot = yield* makeManagedServerProvider({
+        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
         maintenanceCapabilities,
-        getSettings: Effect.succeed(effectiveConfig),
-        streamSettings: Stream.never,
-        haveSettingsChanged: () => false,
         initialSnapshot: (settings) =>
-          buildInitialCursorProviderSnapshot(settings).pipe(Effect.map(stampIdentity)),
+          buildInitialCursorProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
         // Model catalog and capabilities come exclusively from Cursor's
         // list_available_models extension method during provider checks.
         enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
           enrichCursorSnapshot({
-            settings,
+            settings: settings.provider,
+            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
             snapshot: currentSnapshot,
             maintenanceCapabilities,
             publishSnapshot,

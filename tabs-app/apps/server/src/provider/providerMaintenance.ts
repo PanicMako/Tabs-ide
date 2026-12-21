@@ -25,6 +25,19 @@ export interface ProviderMaintenanceCapabilities {
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
+  /** Tabs controls the stable runtime directory, including after its last available update. */
+  readonly managedRuntime?: true;
+  readonly managedUpdate?: ProviderMaintenanceManagedAction;
+}
+
+export interface ProviderMaintenanceManagedAction {
+  readonly installedVersion: string;
+  readonly lockKey: string;
+  /** A server-owned release action. Only a verified offer may be passed to it. */
+  readonly run: (
+    expectedVersion: string,
+    onProgress: (message: string) => Effect.Effect<void>,
+  ) => Effect.Effect<void, Error>;
 }
 
 export interface ProviderMaintenanceCommandAction {
@@ -465,7 +478,7 @@ export function createProviderVersionAdvisory(input: {
     latestVersion,
     updateCommand: capabilities.update?.command ?? null,
     ...installationAdvisory(capabilities),
-    canUpdate: capabilities.update !== null,
+    canUpdate: capabilities.update !== null || capabilities.managedUpdate !== undefined,
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
   };
@@ -611,10 +624,19 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
 
 export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
   "enrichProviderSnapshotWithVersionAdvisory",
-)(function* (snapshot: ServerProvider, maintenanceCapabilities?: ProviderMaintenanceCapabilities) {
+)(function* (
+  snapshot: ServerProvider,
+  maintenanceCapabilities?: ProviderMaintenanceCapabilities,
+  options?: { readonly enableProviderUpdateChecks?: boolean | undefined },
+) {
   const capabilities =
     maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(snapshot.driver);
-  if (!snapshot.enabled || !snapshot.installed || !snapshot.version) {
+  if (
+    options?.enableProviderUpdateChecks === false ||
+    !snapshot.enabled ||
+    !snapshot.installed ||
+    !snapshot.version
+  ) {
     return {
       ...snapshot,
       versionAdvisory: createProviderVersionAdvisory({

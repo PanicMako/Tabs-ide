@@ -7,7 +7,7 @@ import { compareSemverVersions } from "@tabs/shared/semver";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { causeErrorTag } from "@tabs/shared/observability";
 import { CommandResolutionCache, resolveCommandPath } from "@tabs/shared/shell";
-import { installationAdvisory } from "./providerInstallationIdentity.ts";
+import { installationAdvisory, installerEnvironment } from "./providerInstallationIdentity.ts";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -63,6 +63,9 @@ export interface ProviderMaintenanceCapabilities {
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
+  /** Tabs controls the stable runtime directory, including after its last available update. */
+  readonly managedRuntime?: true;
+  readonly managedUpdate?: ProviderMaintenanceManagedAction;
   /**
    * Latest version reported by the installer that owns the executable.
    * `undefined` means the installer has no channel of its own and the npm
@@ -71,6 +74,9 @@ export interface ProviderMaintenanceCapabilities {
    */
   readonly latestVersion?: string | null;
 }
+
+type ProviderMaintenanceManagedAction =
+  import("./providerMaintenance.ts").ProviderMaintenanceManagedAction;
 
 export interface ProviderMaintenanceCommandAction {
   readonly command: string;
@@ -377,7 +383,13 @@ const runHomebrew = Effect.fn("runHomebrew")(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const collect = Effect.gen(function* () {
-    const child = yield* spawner.spawn(ChildProcess.make(brewPath, args, { env, extendEnv: true }));
+    const child = yield* spawner.spawn(
+      ChildProcess.make(brewPath, args, {
+        env: installerEnvironment(env),
+        extendEnv: false,
+        stdin: "ignore",
+      }),
+    );
     yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
     // stderr is drained so a chatty brew cannot block on a full pipe.
     const [stdout, exitCode] = yield* Effect.all(
@@ -776,7 +788,7 @@ export function createProviderVersionAdvisory(input: {
     latestVersion,
     updateCommand: capabilities.update?.command ?? null,
     ...installationAdvisory(capabilities),
-    canUpdate: capabilities.update !== null,
+    canUpdate: capabilities.update !== null || capabilities.managedUpdate !== undefined,
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
   };

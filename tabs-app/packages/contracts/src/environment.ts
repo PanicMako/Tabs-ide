@@ -172,6 +172,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   /** Installation can be bound to a reviewed account and an explicit vendor. */
   vendorCliInstall: Schema.optionalKey(Schema.Boolean),
+  /** The server checks the reviewed installation, account revision and release before updating. */
+  verifiedProviderUpdates: Schema.optionalKey(Schema.Boolean),
   /** Server persists model mappings and folds mapped usage into the target model. */
   usageModelAliases: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.pin / thread.unpin commands. Same

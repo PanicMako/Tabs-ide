@@ -6,11 +6,13 @@ Open **Settings → About**. If several machines are connected, use **Provider u
 
 ## When Tabs can update a tool
 
-Tabs waits until a supported release has stayed current for a full day on a running server. A restart starts a new waiting period. Replaced or withdrawn versions lose their place. Only package installations for which Tabs can request that exact version qualify. Custom paths with unknown ownership, native self-updaters and tools with no compatible update stay manual.
+Tabs waits until a supported release has stayed current for a full day on a running server. A restart starts a new waiting period. Replaced or withdrawn versions lose their place. Eligible installations include supported package managers and the private Codex and Antigravity runtimes managed by Tabs. Tabs must be able to request the exact version. Custom paths with unknown ownership, native self-updaters and tools with no compatible update stay manual.
 
 An automatic update waits for agents on the machine, including queued runs, approvals and background tasks. Accounts sharing a tool share the wait and the result. If an update fails, Tabs can retry once a day later. Switching off automatic updates prevents future attempts. An installer that has already started can finish even if the client disconnects.
 
-Use **Review updates** to inspect available updates. When a tool is in use, finish the turn or answer its pending request and try again.
+Use **Review updates** to inspect available updates. Tabs checks the account, installation and release again before updating a reviewed tool. If anything changes while you wait, reopen the review. When a tool is in use, finish the turn or answer its pending request and try again.
+
+For a managed runtime, Tabs downloads and verifies a separate copy before changing the active version. Older copies can still serve existing sessions. If a different CLI takes precedence on the machine, Tabs stops offering the managed update for that account.
 
 ## Install a missing CLI
 

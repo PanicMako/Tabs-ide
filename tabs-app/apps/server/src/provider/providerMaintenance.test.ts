@@ -4,11 +4,14 @@ import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import os from "node:os";
 import path from "node:path";
-import { ProviderDriverKind } from "@tabs/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@tabs/contracts";
 import { randomUUID as nodeRandomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
+import { enrichGrokSnapshot } from "./GrokProvider.ts";
+import { enrichPiSnapshot } from "./PiProvider.ts";
+import { buildServerProvider } from "./providerSnapshot.ts";
 import {
   clearLatestProviderVersionCacheForTests,
   createProviderVersionAdvisory,
@@ -16,6 +19,7 @@ import {
   makeProviderMaintenanceCapabilities,
   makeStaticProviderMaintenanceResolver,
   normalizeCommandPath,
+  ProviderVersionCache,
   resolveLatestProviderVersion,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "./providerMaintenance";
@@ -93,6 +97,84 @@ afterEach(() => {
 });
 
 it.layer(NodeServices.layer)("providerMaintenance", (it) => {
+  it.effect.each([
+    { name: "pi", enrich: enrichPiSnapshot, source: "npm" },
+    { name: "grok", enrich: enrichGrokSnapshot, source: "brew" },
+  ])("honors the update preference before looking up $name releases", ({ name, enrich, source }) =>
+    Effect.gen(function* () {
+      const provider = ProviderDriverKind.make(name);
+      const snapshot: ServerProvider = {
+        ...buildServerProvider({
+          enabled: true,
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          presentation: { displayName: name },
+          models: [],
+          probe: {
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "unknown" },
+          },
+        }),
+        driver: provider,
+        instanceId: ProviderInstanceId.make(name),
+      };
+      const maintenanceCapabilities = makeProviderMaintenanceCapabilities({
+        provider,
+        packageName: `@example/${name}`,
+        updateExecutable: source,
+        updateArgs:
+          source === "brew" ? ["upgrade", name] : ["install", "-g", `@example/${name}@latest`],
+        updateLockKey: source,
+      });
+      const requests: string[] = [];
+      const publications: ServerProvider[] = [];
+      const httpClient = HttpClient.make((request) => {
+        requests.push(request.url);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, Response.json({ version: "1.1.0" })),
+        );
+      });
+      const publish = (enableProviderUpdateChecks?: boolean) =>
+        enrich({
+          snapshot: publications.at(-1) ?? snapshot,
+          maintenanceCapabilities,
+          ...(enableProviderUpdateChecks === undefined ? {} : { enableProviderUpdateChecks }),
+          httpClient,
+          publishSnapshot: (value) =>
+            Effect.sync(() => {
+              publications.push(value);
+            }),
+        });
+
+      yield* publish(false);
+      expect(requests).toEqual([]);
+      expect(publications.at(-1)?.versionAdvisory).toMatchObject({
+        currentVersion: "1.0.0",
+        status: "unknown",
+        latestVersion: null,
+        checkedAt: snapshot.checkedAt,
+      });
+      yield* publish(true);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toContain(source === "brew" ? "formulae.brew.sh" : "registry.npmjs.org");
+      expect(publications.at(-1)?.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "1.1.0",
+      });
+      // Disabling checks also removes an old advisory while the version remains cached.
+      yield* publish(false);
+      expect(publications.at(-1)?.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+      yield* publish();
+      expect(publications.at(-1)?.versionAdvisory?.latestVersion).toBe("1.1.0");
+      expect(requests).toHaveLength(1);
+      expect(publications).toHaveLength(4);
+    }).pipe(Effect.provideService(ProviderVersionCache, new Map())),
+  );
+
   it("marks providers with unknown current versions as unknown", () => {
     expect(
       createProviderVersionAdvisory({

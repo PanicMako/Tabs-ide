@@ -6,6 +6,14 @@ export function installationTargetKey(
   capabilities: ProviderMaintenanceCapabilities,
 ): string | null {
   const { provider, commandPath, update } = capabilities;
+  if (capabilities.managedRuntime) {
+    // Version directories rotate during activation. Key the owner by its stable private root.
+    return !commandPath || update
+      ? null
+      : createHash("sha256")
+          .update(JSON.stringify(["managed", provider, commandPath]))
+          .digest("hex");
+  }
   if (!update) return null;
   // The same CLI can appear via multiple accounts. A native updater can instead
   // act on a home directory independent of its launcher, as Codex does.
@@ -39,4 +47,36 @@ export function installerEnvironment(
     }
   }
   return env;
+}
+
+/**
+ * An update can rotate a symlink within the same vendor installation. Allow only
+ * the version segment to change, and only after the command finished. Before
+ * launch the reviewed location, executable and arguments must all match exactly.
+ */
+export function sameActivatedInstallation(
+  before: ProviderMaintenanceCapabilities,
+  after: ProviderMaintenanceCapabilities,
+): boolean {
+  const key = installationTargetKey(before);
+  if (!key) return false;
+  if (key === installationTargetKey(after)) return true;
+  const path = before.commandPath?.replaceAll("\\", "/");
+  const next = after.commandPath?.replaceAll("\\", "/");
+  if (!before.update || !after.update || !path || !next) return false;
+  const pattern =
+    before.update.lockKey === "homebrew"
+      ? /^(.*\/(?:Cellar|Caskroom)\/[^/]+\/)\d[^/]*(\/.*)$/
+      : before.provider === "claudeAgent" && before.update.lockKey === "claudeAgent-native"
+        ? /^(.*\/\.local\/share\/claude\/versions\/)\d+\.\d+\.\d+(\.exe)?$/
+        : null;
+  const oldPath = pattern?.exec(path);
+  const newPath = pattern?.exec(next);
+  return (
+    !!oldPath &&
+    !!newPath &&
+    oldPath[1] === newPath[1] &&
+    oldPath[2] === newPath[2] &&
+    key === installationTargetKey({ ...after, commandPath: before.commandPath! })
+  );
 }

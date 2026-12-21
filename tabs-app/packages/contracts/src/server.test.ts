@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ServerProvider } from "./server.ts";
+import { ServerProvider, ServerProviderUpdateInput } from "./server.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 
@@ -89,4 +89,14 @@ describe("ServerProvider", () => {
 
     expect(parsed.continuation?.groupKey).toBe("codex:home:/Users/julius/.codex");
   });
+});
+
+it("preserves checked provider updates and rejects incomplete review data", () => {
+  const decode = Schema.decodeUnknownSync(ServerProviderUpdateInput);
+  const legacy = { provider: "codex", instanceId: "team" };
+  const expected = { accountVersion: "v1", installationId: "local", latestVersion: "1.2.0" };
+  expect(decode(legacy)).toEqual(legacy);
+  expect(decode({ ...legacy, expected, command: "other" })).toEqual({ ...legacy, expected });
+  expect(() => decode({ ...legacy, expected: { ...expected, accountVersion: "" } })).toThrow();
+  expect(() => decode({ ...legacy, expected: { installationId: "local" } })).toThrow();
 });
