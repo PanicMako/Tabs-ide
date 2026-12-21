@@ -41,6 +41,7 @@ const manual = makeManualOnlyProviderMaintenanceCapabilities({
 const packages = makePackageManagedProviderMaintenanceResolver({
   provider: DRIVER,
   npmPackageName: "@anthropic-ai/claude-code",
+  mise: { tool: "claude" },
   nativeUpdate: { args: ["update"] },
 });
 
@@ -50,7 +51,7 @@ const installation: ProviderMaintenanceCapabilitiesResolver = {
       if (!context) return manual;
       const capabilities = yield* packages.resolve(context);
       const update = capabilities.update;
-      if (!update) return manual;
+      if (!update) return capabilities.manualCommand ? capabilities : manual;
       if (update.lockKey !== "claudeAgent-native") return capabilities;
       const real = normalizeCommandPath(context.realCommandPath);
       // Unproven package installations and version-manager shims must not
@@ -164,7 +165,7 @@ export const makeClaudeMaintenanceResolution = Effect.fn("ClaudeMaintenance.make
   return (request?: { readonly fresh?: boolean; readonly checkLatest?: boolean }) =>
     Effect.gen(function* () {
       const capabilities = yield* resolveInstallation(request);
-      if (!capabilities.requireVerifiedLatestVersion) return capabilities;
+      if (capabilities.update?.lockKey !== "claudeAgent-native") return capabilities;
       const channel = yield* readChannel;
       // Passive ownership checks bind the action to its channel without
       // initiating an HTTP request. A later policy change invalidates the ID.

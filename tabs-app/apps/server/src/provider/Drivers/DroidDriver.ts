@@ -5,18 +5,20 @@ import {
   type ServerProvider,
 } from "@tabs/contracts";
 import { settingsSecretLiteral } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
+import { HttpClient } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { createModelCapabilities } from "@tabs/shared/model";
 
 import { ServerConfig } from "../../config.ts";
 import { DroidAdapterV2Driver } from "../../orchestration-v2/Adapters/DroidAdapterV2.ts";
+import { expandHomePathWith } from "../../pathExpansion.ts";
 import { makeUnsupportedTextGeneration } from "../../textGeneration/UnsupportedTextGeneration.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeDroidAdapter } from "../Layers/DroidAdapter.ts";
@@ -32,11 +34,18 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
+import { resolveHomebrew } from "../providerHomebrew.ts";
+import { resolveMiseOwner, systemPackageOwner } from "../providerLauncherOwner.ts";
+import type { ProviderMaintenanceCapabilitiesResolver as SynchronousResolver } from "../providerMaintenance.ts";
 import {
-  makePackageManagedProviderMaintenanceResolver,
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeInstalledProviderMaintenance,
+  makeProviderMaintenanceCapabilities,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
-} from "../providerMaintenance.ts";
+  type ProviderMaintenanceCapabilitiesResolver,
+} from "../providerMaintenance.modern.ts";
+import { makeVersionAdvisorySettings } from "../providerUpdateSettings.ts";
 
 const decodeDroidSettings = Schema.decodeSync(DroidSettings);
 
@@ -49,21 +58,67 @@ const isDroidNativeCommandPath = (commandPath: string) => {
     normalized.endsWith("/appdata/local/droid/bin/droid.exe")
   );
 };
-export const DROID_MAINTENANCE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: "droid",
-  homebrewFormula: "droid",
-  nativeUpdate: {
-    executable: "droid",
-    args: ["update"],
-    lockKey: "droid-native",
-    isCommandPath: isDroidNativeCommandPath,
+
+// Factory's standalone installer has no verified npm package or registry feed.
+const droidMaintenance: ProviderMaintenanceCapabilitiesResolver = {
+  resolve: Effect.fn("DroidDriver.resolveOwner")(function* (context) {
+    const manual = { provider: DRIVER_KIND, packageName: null, update: null, latestVersion: null };
+    if (!context) return manual;
+    const { realCommandPath, resolvedCommandPath, platform } = context;
+    if (
+      [realCommandPath, resolvedCommandPath].some((file) =>
+        normalizeCommandPath(file).includes("/node_modules/"),
+      ) ||
+      (yield* resolveMiseOwner(manual, undefined, context)) ||
+      (yield* systemPackageOwner(manual, context))
+    )
+      return manual;
+    const brew = yield* resolveHomebrew(context, DRIVER_KIND, null);
+    if (brew) return brew;
+    if (!isDroidNativeCommandPath(realCommandPath)) return manual;
+    const path = yield* Path.Path;
+    const root = path.resolve(realCommandPath, "../../..");
+    return makeProviderMaintenanceCapabilities({
+      ...manual,
+      updateExecutable: realCommandPath,
+      updateArgs: ["update"],
+      updateLockKey: "droid-native",
+      platform,
+      env:
+        platform === "win32"
+          ? { LOCALAPPDATA: root, USERPROFILE: path.resolve(root, "../..") }
+          : { HOME: root },
+    });
+  }),
+};
+
+// Keep the synchronous command preview for older callers. Live updates always
+// resolve the actual executable and check the Homebrew prefix first.
+export const DROID_MAINTENANCE: SynchronousResolver = {
+  resolveEffect: (options) =>
+    resolveProviderMaintenanceCapabilitiesEffect(droidMaintenance, options),
+  resolve: (options) => {
+    const file =
+      options?.realCommandPath ?? options?.resolvedCommandPath ?? options?.binaryPath?.trim() ?? "";
+    const owner = { provider: DRIVER_KIND, packageName: "droid" };
+    const native =
+      isDroidNativeCommandPath(file) && !normalizeCommandPath(file).includes("/node_modules/");
+    const brew = /^(?:\/opt\/homebrew|\/usr\/local)\/bin\/droid$/u.test(file);
+    if (!native && !brew) return { ...owner, update: null };
+    return makeProviderMaintenanceCapabilities({
+      ...owner,
+      updateExecutable: native ? file : "brew",
+      updateArgs: native ? ["update"] : ["upgrade", "droid"],
+      updateLockKey: native ? "droid-native" : "homebrew",
+      ...(options?.platform ? { platform: options.platform } : {}),
+    });
   },
-});
+};
 
 export type DroidDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
+  | HttpClient.HttpClient
   | Path.Path
   | ProviderEventLoggers
   | ServerConfig;
@@ -95,8 +150,12 @@ export const DroidDriver: ProviderDriver<DroidSettings, any> = {
   create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
-      const processEnv = mergeProviderInstanceEnvironment(environment);
+      const processEnv = mergeProviderInstanceEnvironment(
+        environment,
+        yield* HostProcessEnvironment,
+      );
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,
         instanceId,
@@ -110,14 +169,12 @@ export const DroidDriver: ProviderDriver<DroidSettings, any> = {
       const effectiveConfig = {
         ...config,
         enabled,
+        binaryPath: expandHomePathWith(config.binaryPath.trim() || "droid", yield* Path.Path),
       } satisfies DroidSettings;
-      const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-        DROID_MAINTENANCE,
-        {
-          binaryPath: effectiveConfig.binaryPath,
-          env: processEnv,
-        },
-      );
+      const resolveMaintenance = yield* makeInstalledProviderMaintenance(droidMaintenance, {
+        binaryPath: effectiveConfig.binaryPath,
+        env: processEnv,
+      });
 
       const advertisedModelsRef = yield* Ref.make<ReadonlySet<string>>(new Set());
       const checkHealth: Effect.Effect<ServerProvider> = checkDroidProviderStatus(
@@ -194,11 +251,9 @@ export const DroidDriver: ProviderDriver<DroidSettings, any> = {
       );
       const textGeneration = makeUnsupportedTextGeneration("Factory Droid");
 
-      const snapshot = yield* makeManagedServerProvider<DroidSettings>({
-        maintenanceCapabilities,
-        getSettings: Effect.succeed(effectiveConfig),
-        streamSettings: Stream.never,
-        haveSettingsChanged: () => false,
+      const snapshot = yield* makeManagedServerProvider({
+        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
+        resolveMaintenance,
         // Starting the server must not wait for the full probe: enumerating a Droid's
         // models launches its agent and makes dozens of ACP round trips (seconds), and
         // the HTTP listener and the whole UI sit behind provider construction. Begin
@@ -206,7 +261,14 @@ export const DroidDriver: ProviderDriver<DroidSettings, any> = {
         initialSnapshot: () =>
           checkHealth.pipe(Effect.map((health) => ({ ...health, models: [] }))),
         checkProvider,
-        enrichSnapshot: ({ snapshot: currentSnapshot }) => Effect.succeed(currentSnapshot),
+        enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
+          resolveMaintenance().pipe(
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities, settings),
+            ),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
+          ),
         refreshInterval: SNAPSHOT_REFRESH_INTERVAL,
       }).pipe(
         Effect.mapError(
@@ -258,7 +320,7 @@ export const DroidDriver: ProviderDriver<DroidSettings, any> = {
           login: "supported",
           logout: "supported",
           accountSwitch: "supported",
-          installation: "supported",
+          installation: "external",
         }),
         lifecycle: {
           actions: [

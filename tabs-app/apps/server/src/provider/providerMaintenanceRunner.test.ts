@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
@@ -230,6 +231,7 @@ const makeTestRunner = (registry: ProviderRegistryShape) =>
       fs.makeTempDirectoryScoped({ prefix: "tabs-test-maintenance-" }),
     ).pipe(Effect.provide(NodeFileSystem.layer));
     return yield* ProviderMaintenanceRunner.make().pipe(
+      Effect.provide(NodeFileSystem.layer),
       Effect.provideService(ProviderRegistry, registry),
       Effect.provideService(ProviderMaintenanceLockDirectory, directory),
     );
@@ -1362,6 +1364,7 @@ describe("native provider updates", () => {
     "missing release",
     "changed channel",
     "new release after refresh",
+    "deferred release changed after refresh",
     "already active",
     "automatic",
     "other revision",
@@ -1413,6 +1416,12 @@ describe("native provider updates", () => {
                 ...initial,
                 releaseChannel:
                   scenario === "changed channel" ? "muse-canary" : initial.releaseChannel!,
+                ...(scenario === "deferred release changed after refresh"
+                  ? {
+                      lookupLatestVersion: (fresh?: boolean) =>
+                        Effect.succeed(fresh && refreshed ? "1.0.0-R11" : latestVersion),
+                    }
+                  : {}),
                 latestVersion:
                   scenario === "new release after refresh" && refreshed
                     ? "1.0.0-R11"
@@ -1488,3 +1497,75 @@ describe("native provider updates", () => {
     );
   }
 });
+
+for (const custom of [false, true]) {
+  it.effect(
+    "scopes stalled download limits to each Homebrew command and preserves a host override (" +
+      custom +
+      ")",
+    () => {
+      const configs: string[] = [];
+      const files: string[] = [];
+      const command = makeProviderMaintenanceCapabilities({
+        provider: CODEX_DRIVER,
+        packageName: null,
+        updateExecutable: "/test/brew",
+        updateArgs: ["upgrade", "codex"],
+        updateLockKey: "homebrew",
+      });
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { registry } = yield* makeRegistry({ ...baseProvider, version: "0.155.0" });
+        let attempts = 0;
+        const runner = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: () =>
+            Effect.succeed({ ...command, latestVersion: "0.156.0", commandPath: "/test/codex" }),
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((executable, _, env) => {
+              assert.equal(executable, "/test/brew");
+              const file = env?.HOMEBREW_CURLRC;
+              assert.isString(file);
+              files.push(file!);
+              attempts++;
+              return {
+                exitCode: (custom
+                  ? Effect.succeed("custom")
+                  : fs.readFileString(file!).pipe(Effect.orDie)
+                ).pipe(
+                  Effect.map((body) => {
+                    configs.push(body);
+                    return ChildProcessSpawner.ExitCode(28);
+                  }),
+                ),
+              };
+            }),
+          ),
+        );
+        for (let n = 0; n < 2; n++) {
+          const result = yield* runner.updateProvider(CODEX_DRIVER);
+          assert.equal(result.providers[0]?.updateState?.status, "failed");
+          if (!custom) assert.isFalse(yield* fs.exists(files[n]!));
+        }
+        assert.equal(attempts, 2);
+        if (custom) assert.deepStrictEqual(files, ["/custom/curlrc", "/custom/curlrc"]);
+        else {
+          assert.notEqual(files[0], files[1]);
+          assert.isTrue(
+            configs.every(
+              (value) => value === "connect-timeout = 30\nspeed-limit = 1\nspeed-time = 120\n",
+            ),
+          );
+        }
+      }).pipe(
+        Effect.provide(NodeFileSystem.layer),
+        Effect.provide(latestVersionHttpClient("0.156.0")),
+        Effect.provideService(
+          HostProcessEnvironment,
+          custom ? { HOMEBREW_CURLRC: "/custom/curlrc" } : {},
+        ),
+      );
+    },
+  );
+}

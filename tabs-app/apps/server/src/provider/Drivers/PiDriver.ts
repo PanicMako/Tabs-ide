@@ -1,3 +1,4 @@
+// Maintenance wiring adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. (MIT).
 /**
  * PiDriver — v1 `ProviderDriver` for the Pi coding agent, composing the
  * orchestrator-v2 adapter (`PiAdapterV2`), the snapshot/probe layer
@@ -7,9 +8,10 @@
  * `~/.pi/agent`, so continuation identity uses the default instance grouping.
  */
 import { PiSettings, ProviderDriverKind, type ServerProvider } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -36,30 +38,16 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import {
-  makePackageManagedProviderMaintenanceResolver,
-  resolveProviderMaintenanceCapabilitiesEffect,
-} from "../providerMaintenance.ts";
+import { makeInstalledProviderMaintenance } from "../providerMaintenance.modern.ts";
 import {
   makeVersionAdvisorySettings,
   type ProviderSnapshotSettings,
 } from "../providerUpdateSettings.ts";
+import { manualPiMaintenance, PiMaintenanceResolver } from "./PiMaintenance.ts";
 
 const decodePiSettings = Schema.decodeSync(PiSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("pi");
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: "@earendil-works/pi-coding-agent",
-  homebrewFormula: null,
-  // Pi's updater covers its own installer and npm, pnpm, yarn, and bun globals.
-  nativeUpdate: {
-    executable: "pi",
-    args: ["update", "--self"],
-    lockKey: "pi-native",
-    isCommandPath: (p: string) => p.endsWith("/pi") || p.endsWith("\\pi") || p === "pi",
-  },
-});
 
 export type PiDriverEnv =
   | PiAdapterV2DriverEnv
@@ -87,7 +75,7 @@ const withInstanceIdentity =
     continuation: { groupKey: input.continuationGroupKey },
   });
 
-export const PiDriver: ProviderDriver<PiSettings, any> = {
+export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv> = {
   driverKind: DRIVER_KIND,
   metadata: {
     displayName: "Pi",
@@ -98,11 +86,12 @@ export const PiDriver: ProviderDriver<PiSettings, any> = {
   create: ({ instanceId, displayName, accentColor, environment, enabled, config }) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const pathService = yield* Path.Path;
       const httpClient = yield* HttpClient.HttpClient;
       const { cwd } = yield* ServerConfig.ServerConfig;
-      const processEnv = mergeProviderInstanceEnvironment(environment);
+      const processEnv = mergeProviderInstanceEnvironment(
+        environment,
+        yield* HostProcessEnvironment,
+      );
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,
         instanceId,
@@ -114,15 +103,18 @@ export const PiDriver: ProviderDriver<PiSettings, any> = {
         continuationGroupKey: continuationIdentity.continuationKey,
       });
       const effectiveConfig = { ...config, enabled } satisfies PiSettings;
-      const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        ...(effectiveConfig.binaryPath ? { binaryPath: effectiveConfig.binaryPath } : {}),
+      const snapshotSettings = yield* makeVersionAdvisorySettings(effectiveConfig);
+      const installation = yield* makeInstalledProviderMaintenance(PiMaintenanceResolver, {
+        binaryPath: effectiveConfig.binaryPath || "pi",
         env: processEnv,
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, pathService),
-      );
-      const resolveMaintenance = () => Effect.succeed(maintenanceCapabilities);
+      });
+      const resolveMaintenance = Effect.fn("PiDriver.resolveMaintenance")(function* (options?: {
+        readonly fresh?: boolean;
+      }) {
+        if (!enabled || !(yield* snapshotSettings.getSettings).enableProviderUpdateChecks)
+          return manualPiMaintenance;
+        return yield* installation(options);
+      });
 
       const orchestrationAdapter = yield* PiAdapterV2Driver.create({
         instanceId,
@@ -144,19 +136,34 @@ export const PiDriver: ProviderDriver<PiSettings, any> = {
       );
       const textGeneration = yield* makePiTextGeneration(effectiveConfig, processEnv);
 
-      const checkProvider = checkPiProviderStatus(effectiveConfig, processEnv, cwd).pipe(
+      const checkProvider = checkPiProviderStatus(
+        effectiveConfig,
+        {
+          ...processEnv,
+          PI_SKIP_VERSION_CHECK: "1",
+          MISE_OFFLINE: "1",
+          MISE_AUTO_INSTALL: "0",
+          COREPACK_ENABLE_NETWORK: "0",
+        },
+        cwd,
+      ).pipe(
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
       const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
         resolveMaintenance,
-        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
+        ...snapshotSettings,
         initialSnapshot: (settings) =>
           buildInitialPiProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
         enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
-          resolveMaintenance().pipe(
+          (settings.enableProviderUpdateChecks &&
+          currentSnapshot.installed &&
+          currentSnapshot.version
+            ? resolveMaintenance()
+            : Effect.succeed(manualPiMaintenance)
+          ).pipe(
             Effect.flatMap((maintenanceCapabilities) =>
               enrichPiSnapshot({
                 snapshot: currentSnapshot,

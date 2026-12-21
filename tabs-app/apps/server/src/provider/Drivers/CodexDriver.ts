@@ -69,9 +69,9 @@ import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { vendorProviderEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
-  makePackageManagedProviderMaintenanceResolver,
-  resolveProviderMaintenanceCapabilitiesEffect,
-} from "../providerMaintenance.ts";
+  makeInstalledProviderMaintenance,
+} from "../providerMaintenance.modern.ts";
+import { makeCodexMaintenanceResolver } from "./CodexMaintenance.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import {
   codexContinuationIdentity,
@@ -84,20 +84,6 @@ const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = "codex" as ProviderDriverKind;
 const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(5);
-const makeUpdateResolver = (sharedHomePath: string) =>
-  makePackageManagedProviderMaintenanceResolver({
-    provider: DRIVER_KIND,
-    npmPackageName: "@openai/codex",
-    homebrewFormula: "codex",
-    nativeUpdate: {
-      executable: "codex",
-      args: ["update"],
-      lockKey: "codex-native",
-      env: { CODEX_HOME: sharedHomePath },
-      isCommandPath: (commandPath) =>
-        commandPath.replaceAll("\\", "/").includes("/packages/standalone/"),
-    },
-  });
 
 /**
  * Services the driver needs to materialize an instance. Surfaced as the
@@ -190,8 +176,8 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
         homePath: homeLayout.effectiveHomePath ?? "",
         launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
       } satisfies CodexSettings;
-      const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-        makeUpdateResolver(homeLayout.sharedHomePath),
+      const resolveMaintenance = yield* makeInstalledProviderMaintenance(
+        yield* makeCodexMaintenanceResolver(),
         {
           binaryPath: effectiveConfig.binaryPath,
           env: processEnv,
@@ -219,14 +205,17 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
       );
       const snapshot = yield* makeManagedServerProvider({
         ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
-        maintenanceCapabilities,
+        resolveMaintenance,
         initialSnapshot: (settings) =>
           makePendingCodexProvider(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
         enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
-          enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
-            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
-          }).pipe(
+          resolveMaintenance().pipe(
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }),
+            ),
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
           ),

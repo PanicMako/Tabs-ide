@@ -13,6 +13,7 @@ import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { CommandResolutionCache, resolveSpawnCommand } from "@tabs/shared/shell";
 import { compareSemverVersions } from "@tabs/shared/semver";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -83,12 +84,12 @@ const PROVIDER_INSTALL_COMMANDS: Readonly<Record<string, ProviderInstallCommand>
   },
   grok: {
     executable: "npm",
-    args: ["install", "-g", "@vibe-kit/grok-cli"],
+    args: ["install", "-g", "@xai-official/grok"],
     lockKey: "npm-global",
   },
   opencode: { executable: "npm", args: ["install", "-g", "opencode-ai"], lockKey: "npm-global" },
   kilo: { executable: "npm", args: ["install", "-g", "@kilocode/cli"], lockKey: "npm-global" },
-  droid: { executable: "npm", args: ["install", "-g", "droid"], lockKey: "npm-global" },
+  // Factory distributes Droid via its own installer. The unscoped npm name is unrelated.
   copilot: { executable: "npm", args: ["install", "-g", "@github/copilot"], lockKey: "npm-global" },
 };
 
@@ -155,6 +156,7 @@ const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceRunner.runCommand")(
   function* (input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly fs: FileSystem.FileSystem;
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly env?: Readonly<Record<string, string>>;
@@ -162,11 +164,30 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
-        const env = providerUpdateEnvironment(
-          yield* HostProcessEnvironment,
-          input.env,
-          input.lockKey,
-        );
+        const host = yield* HostProcessEnvironment;
+        const env = providerUpdateEnvironment(host, input.env, input.lockKey);
+        if (input.lockKey === "homebrew") {
+          // Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+          // Let the downloader report a stall and let brew unwind its locks itself.
+          env.HOMEBREW_CURLRC =
+            host.HOMEBREW_CURLRC ??
+            (yield* Effect.gen(function* () {
+              const file = yield* input.fs.makeTempFileScoped({ prefix: "tabs-homebrew-curl-" });
+              yield* input.fs.writeFileString(
+                file,
+                "connect-timeout = 30\nspeed-limit = 1\nspeed-time = 120\n",
+              );
+              return file;
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderMaintenanceCommandError({
+                    message: "Could not configure Homebrew download timeouts.",
+                    cause,
+                  }),
+              ),
+            ));
+        }
         const resolved = yield* resolveSpawnCommand(input.command, input.args, {
           env,
           extendEnv: false,
@@ -314,6 +335,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const { summary: policy } = yield* ManagedPolicy;
   const antigravityInstallation = yield* Effect.serviceOption(AntigravityInstallation);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fs = yield* FileSystem.FileSystem;
   const httpClient = yield* HttpClient.HttpClient;
   const runMaintenanceCommand = (
     command: string,
@@ -323,6 +345,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   ) =>
     runProviderMaintenanceCommandWithSpawner({
       spawner,
+      fs,
       command,
       args,
       ...(env ? { env } : {}),
@@ -427,13 +450,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const requested = typeof target === "string" ? undefined : target.targetVersion;
     const expected = typeof target === "string" ? undefined : target.expected;
     const reviewIsCurrent = Effect.gen(function* () {
-      if (!expected) return true;
-      if (Option.isNone(settings)) return false;
+      if (!expected && !automatic && !initial.requireVerifiedLatestVersion) return true;
+      if (Option.isNone(settings)) return !expected;
       const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
       return (
         !!current &&
         current.enableProviderUpdateChecks &&
-        providerAccountVersions(current)[instanceId] === expected.accountVersion
+        (!expected || providerAccountVersions(current)[instanceId] === expected.accountVersion)
       );
     });
     const reviewMatches = (account: ServerProvider) => {
@@ -577,6 +600,16 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           );
           if (denial) return yield* finish("failed", denial);
         }
+        if (fresh.requireVerifiedLatestVersion && Option.isSome(settings)) {
+          const enabled = yield* settings.value.getSettings.pipe(
+            Effect.map((s) => s.enableProviderUpdateChecks),
+            Effect.orElseSucceed(() => false),
+          );
+          if (!enabled)
+            return yield* automatic
+              ? restore
+              : finish("failed", "Turn on provider update checks before updating this tool.");
+        }
         const latest = yield* resolveLatestProviderVersion(fresh, { fresh: true }).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),
         );
@@ -669,8 +702,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             installationTargetKey(current) !== targetKey ||
             current.managedUpdate?.installedVersion !== managed?.installedVersion ||
             current.requireVerifiedLatestVersion !== fresh.requireVerifiedLatestVersion ||
-            (fresh.requireVerifiedLatestVersion && current.latestVersion !== latest) ||
-            (current.latestVersion !== undefined && current.latestVersion !== latest) ||
+            (current.lookupLatestVersion
+              ? (yield* resolveLatestProviderVersion(current, { fresh: true }).pipe(
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                )) !== latest
+              : (fresh.requireVerifiedLatestVersion || current.latestVersion !== undefined) &&
+                current.latestVersion !== latest) ||
             !(yield* reviewIsCurrent) ||
             (automatic && !(yield* automatic.canStart))
           )
@@ -691,7 +728,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           yield* managed.run(pin, progress);
         } else if (update) {
           const result = yield* runMaintenanceCommand(
-            update.executable,
+            update.resolvedExecutable ?? update.executable,
             update.args,
             update.env,
             update.lockKey,
@@ -877,7 +914,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             );
 
             if (managedAntigravity) {
-              if (antigravityInstallation._tag === "None") {
+              if (Option.isNone(antigravityInstallation)) {
                 return yield* new ServerProviderUpdateError({
                   provider,
                   reason: "The managed Antigravity installer is unavailable in this environment.",

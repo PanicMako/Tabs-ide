@@ -97,6 +97,7 @@ export const openCodeUpdateFor = (generation: ProbedOpenCode["generation"]) =>
     npmPackageName: generation === "v2" ? "@opencode/cli" : "opencode-ai",
     nativeUpdate: {
       args: ["upgrade"],
+      requiresCommandPath: true,
       isCommandPath: isOpenCodeNativeCommandPath,
     },
   });
@@ -261,7 +262,7 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
       // A fresh read (an update about to run, or a manual refresh) re-probes, so
       // a binary replaced by the other major version gets its own package.
       const resolveMaintenance = (options?: { readonly fresh?: boolean }) =>
-        !effectiveConfig.enabled
+        !effectiveConfig.enabled || effectiveConfig.serverUrl.trim().length > 0
           ? Effect.succeed(noUpdate)
           : options?.fresh === true
             ? runtimeProbe.refresh.pipe(

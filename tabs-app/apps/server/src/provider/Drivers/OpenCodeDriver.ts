@@ -1,6 +1,7 @@
-import { openCodeUpdateFor as modernOpenCodeUpdateFor } from "./OpenCodeDriver.modern.ts";
-import { resolveProviderMaintenanceCapabilitiesEffect as resolveModernMaintenance } from "../providerMaintenance.modern.ts";
-import { OpenCodeDriver as ModernOpenCodeDriver } from "./OpenCodeDriver.modern.ts";
+import {
+  OpenCodeDriver as ModernOpenCodeDriver,
+  openCodeUpdateFor as modernOpenCodeUpdateFor,
+} from "./OpenCodeDriver.modern.ts";
 import { ProviderRuntimeGeneration } from "../ProviderRuntimeGeneration.ts";
 /**
  * OpenCodeDriver — `ProviderDriver` for the OpenCode runtime.
@@ -40,6 +41,7 @@ import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
 import { makeVersionAdvisorySettings } from "../providerUpdateSettings.ts";
 import { OpenCodeRuntime } from "../opencodeRuntime.ts";
+import { probeOpenCodeRuntime } from "../opencodeVersionProbe.ts";
 import {
   defaultProviderContinuationIdentity,
   makeExternalCliLifecycle,
@@ -52,37 +54,18 @@ import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   enrichProviderSnapshotWithVersionAdvisory,
-  makePackageManagedProviderMaintenanceResolver,
-  normalizeCommandPath,
-  resolveProviderMaintenanceCapabilitiesEffect,
-} from "../providerMaintenance.ts";
+  makeInstalledProviderMaintenance,
+  resolveProviderMaintenanceCapabilitiesEffect as resolveModernMaintenance,
+} from "../providerMaintenance.modern.ts";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DRIVER_KIND = "opencode" as ProviderDriverKind;
 const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(5);
 
-function isOpenCodeNativeCommandPath(commandPath: string): boolean {
-  const normalized = normalizeCommandPath(commandPath);
-  return (
-    normalized.endsWith("/.opencode/bin/opencode") ||
-    normalized.endsWith("/.opencode/bin/opencode.exe")
-  );
-}
-
-const legacyOpenCodeUpdateFor = (generation: "v1" | "v2") =>
-  makePackageManagedProviderMaintenanceResolver({
-    provider: DRIVER_KIND,
-    npmPackageName: generation === "v2" ? "@opencode/cli" : "opencode-ai",
-    homebrewFormula: "anomalyco/tap/opencode",
-    nativeUpdate: {
-      executable: "opencode",
-      args: ["upgrade"],
-      lockKey: "opencode-native",
-      isCommandPath: isOpenCodeNativeCommandPath,
-    },
-  });
-
-const UPDATE = legacyOpenCodeUpdateFor("v1");
+const noUpdate = makeManualOnlyProviderMaintenanceCapabilities({
+  provider: DRIVER_KIND,
+  packageName: null,
+});
 
 export type OpenCodeDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -142,10 +125,32 @@ const LegacyOpenCodeDriver: ProviderDriver<OpenCodeSettings, any> = {
         ...config,
         enabled,
       } satisfies OpenCodeSettings;
-      const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        ...(effectiveConfig.binaryPath ? { binaryPath: effectiveConfig.binaryPath } : {}),
-        env: processEnv,
-      });
+      // A server URL says nothing about the locally installed package. For a
+      // local runtime, probe the exact launcher whose ownership we are checking
+      // again before an update, since 1.x and 2.x use different packages.
+      const resolveMaintenance = yield* makeInstalledProviderMaintenance(
+        {
+          resolve: (context) =>
+            !context
+              ? Effect.succeed(noUpdate)
+              : probeOpenCodeRuntime(
+                  { ...effectiveConfig, binaryPath: context.resolvedCommandPath },
+                  context.env,
+                ).pipe(
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                  Effect.provideService(OpenCodeRuntime, openCodeRuntime),
+                  Effect.flatMap(({ generation }) =>
+                    modernOpenCodeUpdateFor(generation).resolve(context),
+                  ),
+                  Effect.orElseSucceed(() => noUpdate),
+                ),
+        },
+        {
+          binaryPath:
+            enabled && !effectiveConfig.serverUrl.trim() ? effectiveConfig.binaryPath : null,
+          env: processEnv,
+        },
+      );
 
       const adapter = yield* makeOpenCodeAdapter(effectiveConfig, {
         instanceId,
@@ -182,14 +187,17 @@ const LegacyOpenCodeDriver: ProviderDriver<OpenCodeSettings, any> = {
 
       const snapshot = yield* makeManagedServerProvider({
         ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
-        maintenanceCapabilities,
+        resolveMaintenance,
         initialSnapshot: (settings) =>
           makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
         enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
-          enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
-            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
-          }).pipe(
+          resolveMaintenance().pipe(
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }),
+            ),
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
           ),
@@ -293,8 +301,7 @@ export const OpenCodeDriver: typeof LegacyOpenCodeDriver = {
 };
 
 export const openCodeUpdateFor = (generation: "v1" | "v2") => ({
-  resolve: () =>
-    makeManualOnlyProviderMaintenanceCapabilities({ provider: DRIVER_KIND, packageName: null }),
+  resolve: () => noUpdate,
   resolveEffect: (
     options?: import("../providerMaintenance.ts").ProviderMaintenanceCapabilityResolutionOptions,
   ) => resolveModernMaintenance(modernOpenCodeUpdateFor(generation), options),

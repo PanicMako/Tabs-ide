@@ -43,6 +43,7 @@ import * as Yauzl from "yauzl";
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
+import { stripAppImageRuntimeEnv } from "./appImageRuntimeEnv.ts";
 import {
   isLauncherExecutable,
   localBinaryFingerprint,
@@ -347,7 +348,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcessPlatform;
   const arch = yield* HostProcessArchitecture;
-  const environment = yield* HostProcessEnvironment;
+  // Both the disposable validation profile and archive tools must be isolated
+  // from the host's credentials, shell hooks and bundled AppImage libraries.
+  const environment: NodeJS.ProcessEnv = installerEnvironment(yield* HostProcessEnvironment);
   const home = yield* HostProcessHomeDirectory;
   const manifest = yield* Effect.serviceOption(ModelManifest);
   const currentManifest = Option.isSome(manifest)
@@ -598,8 +601,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const commandCandidates = Effect.fn("AntigravityInstallation.commandCandidates")(function* (
     command: string,
-    env: NodeJS.ProcessEnv,
+    processEnvironment: NodeJS.ProcessEnv,
   ) {
+    // This API also accepts environments supplied directly by a caller. Clean
+    // the search path before choosing which executable to probe.
+    const env = stripAppImageRuntimeEnv(processEnvironment);
     const windows = platform === "win32";
     const read = (name: string) => {
       const key = windows ? Object.keys(env).findLast((key) => key.toUpperCase() === name) : name;
@@ -1043,9 +1049,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         if (asset.format === "executable") {
           yield* fs.copyFile(archivePath, cliExecutablePath);
         } else {
-          const tar = cliArchiveTarCommand(platform, environment);
-          const list = yield* spawner.string(ChildProcess.make(tar, ["-tzf", archivePath]));
-          const types = yield* spawner.string(ChildProcess.make(tar, ["-tvzf", archivePath]));
+          const tar =
+            platform !== "win32" && (yield* fs.exists("/usr/bin/tar"))
+              ? "/usr/bin/tar"
+              : cliArchiveTarCommand(platform, environment);
+          const tarOptions = { env: environment, extendEnv: false, stdin: "ignore" } as const;
+          const list = yield* spawner.string(
+            ChildProcess.make(tar, ["-tzf", archivePath], tarOptions),
+          );
+          const types = yield* spawner.string(
+            ChildProcess.make(tar, ["-tvzf", archivePath], tarOptions),
+          );
           if (
             list.trim() !== asset.executable.name ||
             types.trim().split(/\r?\n/u).length !== 1 ||
@@ -1059,8 +1073,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           yield* Effect.gen(function* () {
             const child = yield* spawner.spawn(
               ChildProcess.make(tar, ["-xOzf", archivePath, asset.executable.name], {
+                ...tarOptions,
                 stdout: "pipe",
-                stderr: "pipe",
+                stderr: "ignore",
               }),
             );
             let extractedBytes = 0;

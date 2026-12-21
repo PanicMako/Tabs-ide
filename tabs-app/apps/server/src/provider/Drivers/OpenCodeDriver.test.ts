@@ -101,6 +101,10 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         server,
       );
 
+      // A remote server must never choose a package for a local binary.
+      const maintenance = yield* instance.snapshot.resolveMaintenance({ fresh: true });
+      assert.isNull(maintenance.update);
+      assert.isNull(maintenance.packageName);
       const workspace = yield* instance.snapshotForCwd!("/work");
       assert.includeMembers(
         workspace.skills.map((skill) => skill.name),

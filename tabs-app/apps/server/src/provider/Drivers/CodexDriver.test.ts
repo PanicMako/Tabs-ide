@@ -568,7 +568,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "runs the standalone updater against the shared home, not the shadow home",
+    "uses the standalone installation's home even with separate account and shadow homes",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -577,10 +577,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
         const sharedHome = NodePath.join(tempDir, "codex-home");
         const shadowHome = NodePath.join(tempDir, "codex-shadow");
-        const binaryPath = NodePath.join(sharedHome, "packages", "standalone", "bin", "codex");
-        yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
-        yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
-        yield* fs.chmod(binaryPath, 0o755);
+        const owner = NodePath.join(tempDir, "Codex install");
+        const target = NodePath.join(owner, "packages", "standalone", "bin", "codex");
+        const binaryPath = NodePath.join(tempDir, "codex");
+        yield* fs.makeDirectory(NodePath.dirname(target), { recursive: true });
+        yield* fs.writeFileString(target, "#!/bin/sh\n");
+        yield* fs.chmod(target, 0o755);
+        yield* fs.symlink(target, binaryPath);
 
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("codex-shadow"),
@@ -596,11 +599,19 @@ it.layer(layerTest)("CodexDriver", (it) => {
         });
 
         const capabilities = yield* instance.snapshot.resolveMaintenance();
+        expect(capabilities).toMatchObject({
+          commandPath: target,
+          requireVerifiedLatestVersion: true,
+          releaseChannel: "latest",
+          latestVersion: null,
+          packageName: null,
+        });
+        expect(capabilities.lookupLatestVersion).toBeDefined();
         expect(capabilities.update).toMatchObject({
           executable: binaryPath,
           args: ["update"],
           lockKey: "codex-native",
-          env: { CODEX_HOME: sharedHome },
+          env: { CODEX_HOME: owner },
         });
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
@@ -937,6 +948,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
           },
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, metadataSpawner));
         const capabilities = yield* instance.snapshot.resolveMaintenance();
+        // This test covers owner selection, without a package manager on the fixture PATH.
+        // An npm-owned release requires an actual installer check, never a public cache hit.
         const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
           Effect.provideService(
             ProviderVersionCache,
@@ -946,7 +959,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
         );
         expect(probes).toEqual([]);
-        expect(latestVersion).toBe("0.153.4");
+        expect(latestVersion).toBeNull();
         expect(
           createProviderVersionAdvisory({
             driver: CodexDriver.driverKind,
@@ -955,10 +968,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
             maintenanceCapabilities: capabilities,
           }),
         ).toMatchObject({
-          status: fixture.version === "0.153.4" ? "current" : "behind_latest",
+          status: "unknown",
           currentVersion: fixture.version,
-          latestVersion: "0.153.4",
-          canUpdate: fixture.nodeFirst,
+          latestVersion: null,
+          canUpdate: false,
         });
         if (fixture.nodeFirst) {
           expect(capabilities.update).toMatchObject({

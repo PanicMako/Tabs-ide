@@ -6,6 +6,7 @@
  * @module provider/Drivers/KiloDriver
  */
 import { KiloSettings, ProviderDriverKind, type ServerProvider } from "@tabs/contracts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,6 +18,7 @@ import { ChildProcessSpawner } from "effect/unstable/process";
 import { makeOpenCodeTextGeneration } from "../../textGeneration/OpenCodeTextGeneration.ts";
 import { ServerConfig } from "../../config.ts";
 import { KiloAdapterV2Driver } from "../../orchestration-v2/Adapters/KiloAdapterV2.ts";
+import { expandHomePathWith } from "../../pathExpansion.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeOpenCodeAdapter } from "../Layers/OpenCodeAdapter.ts";
 import { checkKiloProviderStatus, makePendingKiloProvider } from "../Layers/KiloProvider.ts";
@@ -36,10 +38,11 @@ import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
-  makePackageManagedProviderMaintenanceResolver,
+  makeInstalledProviderMaintenance,
   normalizeCommandPath,
-  resolveProviderMaintenanceCapabilitiesEffect,
-} from "../providerMaintenance.ts";
+  resolvePackageManagedProviderMaintenance,
+  type ProviderMaintenanceCapabilitiesResolver,
+} from "../providerMaintenance.modern.ts";
 
 const decodeKiloSettings = Schema.decodeSync(KiloSettings);
 
@@ -51,17 +54,29 @@ function isKiloNativeCommandPath(commandPath: string): boolean {
   return normalized.endsWith("/.kilo/bin/kilo") || normalized.endsWith("/.kilo/bin/kilo.exe");
 }
 
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: "@kilocode/cli",
-  homebrewFormula: "kilocode/tap/kilo",
-  nativeUpdate: {
-    executable: "kilo",
-    args: ["upgrade"],
-    lockKey: "kilo-native",
-    isCommandPath: isKiloNativeCommandPath,
-  },
-});
+const kiloMaintenance: ProviderMaintenanceCapabilitiesResolver = {
+  resolve: Effect.fn("KiloDriver.resolveOwner")(function* (context) {
+    const manual = { provider: DRIVER_KIND, packageName: null, update: null, latestVersion: null };
+    if (!context) return manual;
+    // A link in ~/.kilo/bin can point to a package manager or an unrelated binary.
+    const path = yield* Path.Path;
+    const home = path.resolve(context.realCommandPath, "../../..");
+    const owner = yield* resolvePackageManagedProviderMaintenance(
+      {
+        provider: DRIVER_KIND,
+        npmPackageName: "@kilocode/cli",
+        nativeUpdate: isKiloNativeCommandPath(context.realCommandPath)
+          ? {
+              args: ["upgrade"],
+              env: context.platform === "win32" ? { USERPROFILE: home } : { HOME: home },
+            }
+          : null,
+      },
+      context,
+    );
+    return owner.update ? owner : manual;
+  }),
+};
 
 export type KiloDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -102,7 +117,10 @@ export const KiloDriver: ProviderDriver<KiloSettings, any> = {
       const serverConfig = yield* ServerConfig;
       const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
-      const processEnv = mergeProviderInstanceEnvironment(environment);
+      const processEnv = mergeProviderInstanceEnvironment(
+        environment,
+        yield* HostProcessEnvironment,
+      );
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,
         instanceId,
@@ -116,9 +134,11 @@ export const KiloDriver: ProviderDriver<KiloSettings, any> = {
       const effectiveConfig = {
         ...config,
         enabled,
+        binaryPath: expandHomePathWith(config.binaryPath.trim() || "kilo", yield* Path.Path),
       } satisfies KiloSettings;
-      const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        binaryPath: effectiveConfig.binaryPath,
+      const resolveMaintenance = yield* makeInstalledProviderMaintenance(kiloMaintenance, {
+        // External servers are provisioned independently of any local CLI.
+        binaryPath: effectiveConfig.serverUrl.trim() ? null : effectiveConfig.binaryPath,
         env: processEnv,
       });
 
@@ -140,14 +160,15 @@ export const KiloDriver: ProviderDriver<KiloSettings, any> = {
 
       const snapshot = yield* makeManagedServerProvider({
         ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
-        maintenanceCapabilities,
+        resolveMaintenance,
         initialSnapshot: (settings) =>
           makePendingKiloProvider(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
         enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
-          enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
-            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
-          }).pipe(
+          resolveMaintenance().pipe(
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities, settings),
+            ),
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
           ),

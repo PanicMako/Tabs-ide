@@ -1,39 +1,52 @@
-import {
-  ProviderDriverKind,
-  type ServerProvider,
-  type ServerProviderVersionAdvisory,
-} from "@tabs/contracts";
+// Shared package ownership adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+import { ProviderDriverKind } from "@tabs/contracts";
 import { compareSemverVersions } from "@tabs/shared/semver";
-import { HostProcessPlatform } from "@tabs/shared/hostProcess";
-import { causeErrorTag } from "@tabs/shared/observability";
-import { CommandResolutionCache, resolveCommandPath } from "@tabs/shared/shell";
+import * as Context from "effect/Context";
 import {
-  installationAdvisory,
-  installerEnvironment,
-  withInstallerPath,
-} from "./providerInstallationIdentity.ts";
+  HostProcessPlatform,
+  HostProcessEnvironment,
+  HostProcessHomeDirectory,
+} from "@tabs/shared/hostProcess";
+import { CommandResolutionCache, resolveCommandPath } from "@tabs/shared/shell";
+import { providerUpdateEnvironment, withInstallerPath } from "./providerInstallationIdentity.ts";
+import { resolveHomebrew } from "./providerHomebrew.ts";
+import { resolvePackageOwner } from "./providerPackageOwner.ts";
+import {
+  followProviderLauncher,
+  resolveMiseOwner,
+  systemPackageOwner,
+  type MiseProviderTool,
+} from "./providerLauncherOwner.ts";
+import { installerProbe, stableRelease, withInstallableRelease } from "./providerInstallerProbe.ts";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
-import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest } from "effect/unstable/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
+import { ChildProcessSpawner } from "effect/unstable/process";
+import type {
+  ProviderMaintenanceCapabilities,
+  ProviderMaintenanceCommandAction,
+} from "./providerMaintenance.ts";
 
-import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
-
-const LATEST_VERSION_CACHE_TTL_MS = 60 * 60 * 1_000;
-const LATEST_VERSION_TIMEOUT_MS = 4_000;
-const HOMEBREW_INFO_TIMEOUT_MS = 10_000;
-const HOMEBREW_INFO_MAX_BYTES = 256 * 1_024;
-const MISE_WRAPPER_MAX_BYTES = 16 * 1_024;
-const PROVIDER_UPDATE_ACTION_TOAST_MESSAGE = "Install the update now or review provider settings.";
+export type {
+  ProviderMaintenanceCapabilities,
+  ProviderMaintenanceCommandAction,
+  ProviderVersionCacheEntry,
+} from "./providerMaintenance.ts";
+export {
+  createProviderVersionAdvisory,
+  enrichProviderSnapshotWithVersionAdvisory,
+  ProviderVersionCache,
+  resolveLatestProviderVersion,
+} from "./providerMaintenance.ts";
+export {
+  homebrewOwnershipFromCommandPath,
+  parseHomebrewLatestVersion,
+  type HomebrewOwnership,
+} from "./providerHomebrew.ts";
 
 /**
  * Ownership is re-derived from the executable this often. Installs do not
@@ -61,45 +74,6 @@ const CommandLookupEnvConfig = Config.all({
 
 const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
-export interface ProviderMaintenanceCapabilities {
-  /** Canonical executable for installation gates and shared-account updates. */
-  readonly commandPath?: string;
-  readonly provider: ProviderDriverKind;
-  readonly packageName: string | null;
-  readonly update: ProviderMaintenanceCommandAction | null;
-  /** Tabs controls the stable runtime directory, including after its last available update. */
-  readonly managedRuntime?: true;
-  readonly managedUpdate?: ProviderMaintenanceManagedAction;
-  /** Native launchers can use a separate revision syntax and their own channel. */
-  readonly compareVersions?: (left: string, right: string) => number;
-  readonly requireVerifiedLatestVersion?: true;
-  readonly releaseChannel?: string;
-  /**
-   * Latest version reported by the installer that owns the executable.
-   * `undefined` means the installer has no channel of its own and the npm
-   * registry entry for `packageName` is authoritative; `null` means the
-   * installer was asked and did not know.
-   */
-  readonly latestVersion?: string | null;
-}
-
-type ProviderMaintenanceManagedAction =
-  import("./providerMaintenance.ts").ProviderMaintenanceManagedAction;
-
-export interface ProviderMaintenanceCommandAction {
-  readonly command: string;
-  readonly executable: string;
-  readonly args: ReadonlyArray<string>;
-  readonly lockKey: string;
-  /**
-   * Extra environment for the spawned updater, on top of the server's own.
-   * A native updater finds its install through the same variables the
-   * provider runs with (e.g. `CODEX_HOME`), so an instance with a custom home
-   * must update that home and not the default one.
-   */
-  readonly env?: Readonly<Record<string, string>>;
-}
-
 /** Where the provider executable was found; every path is absolute. */
 export interface ProviderMaintenanceResolutionContext {
   readonly binaryPath: string;
@@ -124,6 +98,7 @@ export interface ProviderMaintenanceCapabilitiesResolver {
 export interface PackageManagedProviderMaintenanceDefinition {
   readonly provider: ProviderDriverKind;
   readonly npmPackageName: string;
+  readonly mise?: MiseProviderTool;
   /**
    * The provider's own updater (`claude update`, `pi update --self`). It runs
    * first for paths its installer owns, and otherwise only when no package
@@ -134,24 +109,12 @@ export interface PackageManagedProviderMaintenanceDefinition {
     /** Paths the provider's own installer owns; omit when it has none. */
     readonly isCommandPath?: (commandPath: string) => boolean;
     /** Environment the native updater needs to target this instance's install. */
-    readonly env?: NodeJS.ProcessEnv;
+    readonly requiresCommandPath?: boolean;
+    readonly env?:
+      | NodeJS.ProcessEnv
+      | ((context: ProviderMaintenanceResolutionContext) => NodeJS.ProcessEnv);
   } | null;
 }
-
-export interface ProviderVersionCacheEntry {
-  readonly expiresAt: number;
-  readonly version: string | null;
-}
-
-export const ProviderVersionCache = Context.Reference<Map<string, ProviderVersionCacheEntry>>(
-  "@tabs/server/providerMaintenance/ProviderVersionCache",
-  {
-    defaultValue: () => new Map(),
-  },
-);
-const NpmLatestVersionResponse = Schema.Struct({
-  version: Schema.optional(Schema.String),
-});
 
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
@@ -165,7 +128,7 @@ function quoteShellWord(word: string, platform: NodeJS.Platform): string {
   const safeWord = platform === "win32" ? /^[\w./:\\@=-]+$/ : /^[\w./:@=-]+$/;
   if (safeWord.test(word)) return word;
   return platform === "win32"
-    ? `'${word.replace(/['\u2018\u2019]/g, "$&$&")}'`
+    ? `'${word.replace(/['\u2018-\u201b]/g, "$&$&")}'`
     : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
@@ -267,36 +230,6 @@ export function normalizeCommandPath(commandPath: string): string {
   return commandPath.replaceAll("\\", "/").toLowerCase();
 }
 
-function isVitePlusGlobalCommandPath(commandPath: string): boolean {
-  return normalizeCommandPath(commandPath).includes("/.vite-plus/bin/");
-}
-
-function isBunGlobalCommandPath(commandPath: string): boolean {
-  return normalizeCommandPath(commandPath).includes("/.bun/bin/");
-}
-
-function isYarnGlobalCommandPath(commandPath: string): boolean {
-  // `~/.config/yarn/global/…` on POSIX, `%LOCALAPPDATA%\Yarn\Data\global\…` on Windows.
-  return /\/yarn\/(?:data\/)?global\/node_modules\//.test(normalizeCommandPath(commandPath));
-}
-
-/** Version-manager installs are pinned in its config, so updating them means editing that. */
-function isMiseCommandPath(commandPath: string): boolean {
-  const normalized = normalizeCommandPath(commandPath);
-  return normalized.includes("/mise/installs/") || normalized.includes("/mise/shims/");
-}
-
-function isPnpmGlobalCommandPath(commandPath: string): boolean {
-  const normalized = normalizeCommandPath(commandPath);
-  return (
-    normalized.includes("/.local/share/pnpm/") ||
-    normalized.includes("/library/pnpm/") ||
-    normalized.includes("/local/share/pnpm/") ||
-    normalized.includes("/appdata/local/pnpm/") ||
-    normalized.includes("/pnpm/global/")
-  );
-}
-
 /**
  * The npm global prefix that owns a package, derived from the real path of
  * its entry point: `<prefix>/lib/node_modules/<pkg>/…`. Windows global
@@ -324,348 +257,120 @@ export function npmGlobalPrefixFromCommandPath(
   return packageIndex === 0 ? "/" : slashPath.slice(0, packageIndex);
 }
 
-// `<prefix>/Cellar/<name>/<version>/…` or `<prefix>/Caskroom/<name>/<version>/…`.
-// Homebrew always nests a version directory under the keg.
-const HOMEBREW_KEG_PATTERN = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i;
-
-export interface HomebrewOwnership {
-  readonly kind: "formula" | "cask";
-  readonly name: string;
-  /** The Homebrew prefix the keg sits under; must match `brew --prefix`. */
-  readonly prefix: string;
-}
-
-/**
- * Homebrew looks like the owner when the real path runs through a versioned
- * keg or cask. It is only proven once the prefix matches the `brew` that will
- * run the upgrade (see `resolvePackageManagedProviderMaintenance`).
- */
-export function homebrewOwnershipFromCommandPath(
-  realCommandPath: string,
-): HomebrewOwnership | null {
-  const match = HOMEBREW_KEG_PATTERN.exec(realCommandPath.replaceAll("\\", "/"));
-  if (!match) {
-    return null;
-  }
-  return {
-    kind: match[2]!.toLowerCase() === "cellar" ? "formula" : "cask",
-    name: match[3]!,
-    prefix: match[1]!,
-  };
-}
-
-const HomebrewInfoResponse = Schema.Struct({
-  formulae: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        versions: Schema.optional(Schema.Struct({ stable: Schema.optional(Schema.String) })),
-      }),
-    ),
-  ),
-  casks: Schema.optional(Schema.Array(Schema.Struct({ version: Schema.optional(Schema.String) }))),
-});
-
-const decodeHomebrewInfo = Schema.decodeUnknownOption(Schema.fromJsonString(HomebrewInfoResponse));
-
-/** Cask versions may carry a build suffix after a comma (`1.2.3,456`). */
-export function parseHomebrewLatestVersion(
-  infoJson: string,
-  ownership: HomebrewOwnership,
-): string | null {
-  const decoded = decodeHomebrewInfo(infoJson);
-  if (Option.isNone(decoded)) {
-    return null;
-  }
-  const raw =
-    ownership.kind === "formula"
-      ? decoded.value.formulae?.[0]?.versions?.stable
-      : decoded.value.casks?.[0]?.version?.split(",", 1)[0];
-  return nonEmptyString(raw);
-}
-
-/** Run `brew <args>` and return stdout, or null on failure, timeout, or oversized output. */
-const runHomebrew = Effect.fn("runHomebrew")(function* (
-  brewPath: string,
-  args: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv,
-) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const collect = Effect.gen(function* () {
-    const child = yield* spawner.spawn(
-      ChildProcess.make(brewPath, args, {
-        env: installerEnvironment(env),
-        extendEnv: false,
-        stdin: "ignore",
-      }),
-    );
-    yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
-    // stderr is drained so a chatty brew cannot block on a full pipe.
-    const [stdout, exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: HOMEBREW_INFO_MAX_BYTES }),
-        child.exitCode,
-        Stream.runDrain(child.stderr),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return Number(exitCode) !== 0 || stdout.truncated ? null : stdout.text;
-  });
-  return yield* collect.pipe(
-    Effect.scoped,
-    Effect.timeoutOption(Duration.millis(HOMEBREW_INFO_TIMEOUT_MS)),
-    Effect.map(Option.getOrNull),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Homebrew probe failed", {
-        subcommand: args[0],
-        errorTag: causeErrorTag(cause),
-      }).pipe(Effect.as(null)),
-    ),
-  );
-});
-
-/**
- * Derive update capabilities from where the executable actually lives. Every
- * package-manager branch has evidence that the named tool owns that path, so
- * Tabs never runs a package manager against an install it did not create.
- * An unproven install falls back to the provider's own updater, which detects
- * its installer itself, and stays manual-only without one.
- */
+/** Prefer a proven owner to a self-updater. A shim can live under a native-looking path. */
 export const resolvePackageManagedProviderMaintenance = Effect.fn(
   "resolvePackageManagedProviderMaintenance",
 )(function* (
   definition: PackageManagedProviderMaintenanceDefinition,
   context: ProviderMaintenanceResolutionContext | null,
-) {
-  const manual = makeManualOnlyProviderMaintenanceCapabilities({
-    provider: definition.provider,
-    packageName: definition.npmPackageName,
-  });
-  if (!context) {
-    return manual;
-  }
-  const commandPaths = [context.resolvedCommandPath, context.realCommandPath];
-  const packageName = definition.npmPackageName;
-
-  const nativeUpdate = definition.nativeUpdate;
-  const native = nativeUpdate
-    ? makeProviderMaintenanceCapabilities({
-        provider: definition.provider,
-        packageName,
-        updateExecutable: context.resolvedCommandPath,
-        updateArgs: nativeUpdate.args,
-        updateLockKey: `${definition.provider}-native`,
-        platform: context.platform,
-        ...(nativeUpdate.env ? { env: nativeUpdate.env } : {}),
-      })
-    : manual;
-  if (nativeUpdate?.isCommandPath && commandPaths.some(nativeUpdate.isCommandPath)) {
-    return native;
-  }
-  // A `node_modules` path not proven below belongs to another package or a
-  // project, so the provider's own updater could act on the wrong install.
-  const fallback = commandPaths.some((commandPath) =>
-    normalizeCommandPath(commandPath).includes("/node_modules/"),
-  )
-    ? manual
-    : native;
-  if (commandPaths.some(isVitePlusGlobalCommandPath)) {
+): Effect.fn.Return<ProviderMaintenanceCapabilities, never, ProviderMaintenanceResolverServices> {
+  const { provider, npmPackageName: packageName, nativeUpdate } = definition;
+  const owner = { provider, packageName };
+  const manual = makeManualOnlyProviderMaintenanceCapabilities(owner);
+  if (!context) return manual;
+  const files = [context.resolvedCommandPath, context.realCommandPath];
+  const mise = yield* resolveMiseOwner(owner, definition.mise, context);
+  if (mise) return mise;
+  const system = yield* systemPackageOwner(owner, context);
+  if (system) return system;
+  const packageOwner = yield* resolvePackageOwner(context, packageName);
+  if (packageOwner === "manual") return manual;
+  if (packageOwner) {
+    let updateArgs = packageOwner.updateArgs;
+    if (packageOwner.updateLockKey === "pnpm-global") {
+      const env = providerUpdateEnvironment(
+        {},
+        { ...context.env, ...packageOwner.env },
+        "pnpm-global",
+      );
+      const manager = yield* resolveCommandPath(packageOwner.updateExecutable, { env }).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (manager) {
+        const version = stableRelease(
+          yield* installerProbe(manager, ["--version"], {
+            ...env,
+            COREPACK_ENABLE_NETWORK: "0",
+            COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+          }),
+        );
+        if (version && compareSemverVersions(version, "10.4.0") >= 0)
+          updateArgs = [
+            ...updateArgs.slice(0, 2),
+            "--allow-build=" + packageName,
+            ...updateArgs.slice(2),
+          ];
+      }
+    }
     return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      updateExecutable: "vp",
-      updateArgs: ["i", "-g", packageName],
-      updateLockKey: "vite-plus-global",
+      ...owner,
+      ...packageOwner,
+      updateArgs,
+      platform: context.platform,
     });
   }
-  if (commandPaths.some(isBunGlobalCommandPath)) {
+  const prefix = yield* resolveNpmGlobalPrefix(context, packageName);
+  if (prefix) {
+    // npm 12 needs explicit approval for a provider's postinstall. Permit only this package.
     return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      updateExecutable: "bun",
-      updateArgs: ["i", "-g", `${packageName}@latest`],
-      updateLockKey: "bun-global",
-    });
-  }
-  if (commandPaths.some(isPnpmGlobalCommandPath)) {
-    return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      updateExecutable: "pnpm",
-      updateArgs: ["add", "-g", `${packageName}@latest`],
-      updateLockKey: "pnpm-global",
-    });
-  }
-
-  if (commandPaths.some(isYarnGlobalCommandPath)) {
-    return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      updateExecutable: "yarn",
-      updateArgs: ["global", "add", `${packageName}@latest`],
-      updateLockKey: "yarn-global",
-    });
-  }
-  if (yield* isVoltaPackageInstall(context, packageName)) {
-    return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      updateExecutable: "volta",
-      updateArgs: ["install", `${packageName}@latest`],
-      updateLockKey: "volta",
-    });
-  }
-
-  // npm proof names the package, so it outranks a keg the path merely passes
-  // through: a Homebrew-installed Node keeps its globals under
-  // `Cellar/node/<ver>/lib/node_modules/`, and that is npm's install, not brew's.
-  const npmPrefix = yield* resolveNpmGlobalPrefix(context, packageName);
-  if (npmPrefix) {
-    // npm 12 blocks install scripts by default (empty allow-scripts allowlist)
-    // and still exits 0, so a package whose postinstall finishes the install
-    // (claude copies its native binary over a placeholder stub) is left broken
-    // while the update reports success. Allow this one package's scripts.
-    // Older npm warns about the unknown config and continues.
-    return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
+      ...owner,
       updateExecutable: "npm",
       updateArgs: [
         "install",
         "-g",
         "--prefix",
-        npmPrefix,
-        `--allow-scripts=${packageName}`,
-        `${packageName}@latest`,
+        prefix,
+        "--allow-scripts=" + packageName,
+        packageName + "@latest",
       ],
-      updateLockKey: `npm-global:${normalizeCommandPath(npmPrefix)}`,
+      updateLockKey: "npm-global:" + normalizeCommandPath(prefix),
+      platform: context.platform,
     });
   }
-
-  if (commandPaths.some(isMiseCommandPath) || (yield* isMiseWrapperScript(context))) {
-    return manual;
-  }
-
-  const homebrew = homebrewOwnershipFromCommandPath(context.realCommandPath);
-  if (homebrew) {
-    // Mise shims resolve to the version manager, not the provider.
-    if (homebrew.kind === "formula" && homebrew.name.toLowerCase() === "mise") {
-      return manual;
-    }
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    // The keg's own brew works even when a GUI-launched server has no
-    // Homebrew on PATH; the prefix check below still applies to it.
-    const kegBrewPath = path.join(homebrew.prefix, "bin", "brew");
-    const brewPath = (yield* fileSystem.exists(kegBrewPath).pipe(Effect.orElseSucceed(() => false)))
-      ? kegBrewPath
-      : yield* resolveCommandPath("brew", { env: context.env }).pipe(
-          Effect.catchTags({ CommandResolutionError: () => Effect.succeed(null) }),
-        );
-    if (!brewPath) {
-      return fallback;
-    }
-    // A keg-shaped path is only Homebrew's if it sits under the prefix of the
-    // `brew` that would upgrade it; `brew --prefix` is a cheap shell script.
-    const brewPrefix = nonEmptyString(yield* runHomebrew(brewPath, ["--prefix"], context.env));
-    const realBrewPrefix = brewPrefix
-      ? yield* fileSystem.realPath(brewPrefix).pipe(Effect.orElseSucceed(() => brewPrefix))
-      : null;
-    if (
-      !realBrewPrefix ||
-      normalizeCommandPath(realBrewPrefix) !== normalizeCommandPath(homebrew.prefix)
-    ) {
-      return fallback;
-    }
-    const args =
-      homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
-    // Homebrew lags npm by hours on every release, so compare against what
-    // `brew upgrade` can actually deliver.
-    const info = yield* runHomebrew(brewPath, ["info", "--json=v2", homebrew.name], context.env);
-    return makeProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      updateExecutable: brewPath,
-      updateArgs: args,
-      updateLockKey: "homebrew",
-      updateCommand: ["brew", ...args].join(" "),
-      latestVersion: info ? parseHomebrewLatestVersion(info, homebrew) : null,
-    });
-  }
-
-  return fallback;
-});
-
-/** A launcher script that runs the provider through mise (`exec mise x codex -- codex`). */
-const isMiseWrapperScript = Effect.fn("isMiseWrapperScript")(function* (
-  context: ProviderMaintenanceResolutionContext,
-) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const size = yield* fileSystem.stat(context.realCommandPath).pipe(
-    Effect.map((info) => Number(info.size)),
-    Effect.orElseSucceed(() => Infinity),
-  );
-  if (size > MISE_WRAPPER_MAX_BYTES) {
-    return false;
-  }
-  const script = yield* fileSystem
-    .readFileString(context.realCommandPath)
-    .pipe(Effect.orElseSucceed(() => ""));
-  return script.startsWith("#!") && /\bmise\s+(?:x|exec)\b/.test(script);
-});
-
-/**
- * Volta's `bin/<cmd>` is a link to its `volta-shim`, which picks the package
- * at run time; the package's own image directory proves Volta installed it.
- */
-const isVoltaPackageInstall = Effect.fn("isVoltaPackageInstall")(function* (
-  context: ProviderMaintenanceResolutionContext,
-  packageName: string,
-) {
-  const path = yield* Path.Path;
+  if (files.some((file) => normalizeCommandPath(file).includes("/node_modules/"))) return manual;
+  const brew = yield* resolveHomebrew(context, provider, packageName);
+  if (brew) return brew;
   if (
-    path.basename(normalizeCommandPath(context.realCommandPath)).replace(/\.exe$/, "") !==
-    "volta-shim"
-  ) {
-    return false;
-  }
-  const voltaHome = path.dirname(path.dirname(context.resolvedCommandPath));
-  const packageDir = path.join(voltaHome, "tools", "image", "packages", ...packageName.split("/"));
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem.exists(packageDir).pipe(Effect.orElseSucceed(() => false));
+    !nativeUpdate ||
+    (nativeUpdate.requiresCommandPath && !files.some((file) => nativeUpdate.isCommandPath?.(file)))
+  )
+    return manual;
+  const env = typeof nativeUpdate.env === "function" ? nativeUpdate.env(context) : nativeUpdate.env;
+  return makeProviderMaintenanceCapabilities({
+    ...owner,
+    updateExecutable: context.resolvedCommandPath,
+    updateArgs: nativeUpdate.args,
+    updateLockKey: provider + "-native",
+    platform: context.platform,
+    ...(env ? { env } : {}),
+  });
 });
 
-/**
- * POSIX npm links `<prefix>/bin/<cmd>` into the package, so the real path is
- * proof. Windows npm writes `.cmd` shims beside `node_modules`, so the proof
- * is the package manifest next to the shim.
- */
+/** Windows native package binaries need both the global root shim and a matching manifest. */
 const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   context: ProviderMaintenanceResolutionContext,
   packageName: string,
 ) {
   const fromRealPath = npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName);
-  if (fromRealPath) {
-    return fromRealPath;
-  }
-  if ((yield* HostProcessPlatform) !== "win32") {
-    return null;
-  }
-  const fileSystem = yield* FileSystem.FileSystem;
+  if (fromRealPath) return fromRealPath;
+  if (context.platform !== "win32") return null;
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+  const manifest = (prefix: string) =>
+    exists(path.join(prefix, "node_modules", ...packageName.split("/"), "package.json"));
   const shimDir = path.dirname(context.resolvedCommandPath);
-  const manifestPath = path.join(
-    shimDir,
-    "node_modules",
-    ...packageName.split("/"),
-    "package.json",
-  );
-  // npm writes both `<cmd>.cmd` and an extensionless sh script into the
-  // Windows prefix; either one sits directly beside `node_modules`. A POSIX
-  // project checkout has the same shape, which is why this is Windows-only.
-  const hasManifest = yield* fileSystem
-    .exists(manifestPath)
-    .pipe(Effect.orElseSucceed(() => false));
-  return hasManifest ? shimDir : null;
+  if (!normalizeCommandPath(shimDir).includes("/node_modules/") && (yield* manifest(shimDir)))
+    return shimDir;
+  const slashPath = context.realCommandPath.replaceAll("\\", "/");
+  const suffix = "/node_modules/" + packageName.toLowerCase() + "/";
+  const index = slashPath.toLowerCase().indexOf(suffix);
+  if (index <= 0 || slashPath.slice(0, index).toLowerCase().includes("/node_modules/")) return null;
+  const prefix = context.realCommandPath.slice(0, index);
+  const name = path.parse(context.realCommandPath).name;
+  return (yield* exists(path.join(prefix, name + ".cmd"))) && (yield* manifest(prefix))
+    ? prefix
+    : null;
 });
 
 export function makePackageManagedProviderMaintenanceResolver(
@@ -674,15 +379,6 @@ export function makePackageManagedProviderMaintenanceResolver(
   return {
     resolve: (context) => resolvePackageManagedProviderMaintenance(definition, context),
   };
-}
-
-function makeManualProviderMaintenanceCapabilities(
-  provider: ProviderDriverKind,
-): ProviderMaintenanceCapabilities {
-  return makeManualOnlyProviderMaintenanceCapabilities({
-    provider,
-    packageName: null,
-  });
 }
 
 /**
@@ -722,14 +418,21 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   if (!realCommandPath) {
     return yield* resolver.resolve(null);
   }
-  const capability = yield* resolver.resolve({
+  const context = yield* followProviderLauncher({
     binaryPath,
     resolvedCommandPath,
     realCommandPath,
     env,
     platform: yield* HostProcessPlatform,
   });
-  return withInstallerPath({ ...capability, commandPath: realCommandPath }, env);
+  if (!context) return yield* resolver.resolve(null);
+  const capability = yield* resolver.resolve(context);
+  return yield* withInstallableRelease(
+    withInstallerPath(
+      { ...capability, commandPath: capability.commandPath ?? context.realCommandPath },
+      context.env,
+    ),
+  );
 });
 
 /**
@@ -756,142 +459,27 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
       : cached;
 });
 
-function deriveVersionAdvisory(input: {
-  readonly compareVersions: (left: string, right: string) => number;
-  readonly currentVersion: string | null;
-  readonly latestVersion: string | null;
-}): Pick<ServerProviderVersionAdvisory, "status" | "message"> {
-  if (!input.currentVersion) {
-    return { status: "unknown", message: null };
-  }
-  if (!input.latestVersion) {
-    return { status: "unknown", message: null };
-  }
-  if (input.compareVersions(input.currentVersion, input.latestVersion) < 0) {
-    return {
-      status: "behind_latest",
-      message: PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
-    };
-  }
-  return { status: "current", message: null };
-}
-
-export function createProviderVersionAdvisory(input: {
-  readonly driver: ProviderDriverKind;
-  readonly currentVersion: string | null;
-  readonly latestVersion?: string | null;
-  readonly checkedAt?: string | null;
-  readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
-}): ServerProviderVersionAdvisory {
-  const capabilities =
-    input.maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(input.driver);
-  const latestVersion = input.latestVersion ?? null;
-  const advisory = deriveVersionAdvisory({
-    compareVersions: capabilities.compareVersions ?? compareSemverVersions,
-    currentVersion: input.currentVersion,
-    latestVersion,
-  });
-
-  return {
-    status: advisory.status,
-    currentVersion: input.currentVersion,
-    latestVersion,
-    updateCommand: capabilities.update?.command ?? null,
-    ...installationAdvisory(capabilities),
-    canUpdate:
-      (!capabilities.requireVerifiedLatestVersion || advisory.status === "behind_latest") &&
-      (capabilities.update !== null || capabilities.managedUpdate !== undefined),
-    checkedAt: input.checkedAt ?? null,
-    message: advisory.message,
-  };
-}
-
-const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (packageName: string) {
-  const client = yield* HttpClient.HttpClient;
-  const request = HttpClientRequest.get(
-    `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
-  ).pipe(HttpClientRequest.setHeader("accept", "application/json"));
-  const response = yield* client.execute(request).pipe(
-    Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
-    Effect.orElseSucceed(() => Option.none()),
-  );
-  if (Option.isNone(response)) {
-    return null;
-  }
-  const httpResponse = response.value;
-  if (httpResponse.status < 200 || httpResponse.status >= 300) {
-    return null;
-  }
-  const payload = yield* httpResponse.json.pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(NpmLatestVersionResponse)),
-    Effect.orElseSucceed(() => null),
-  );
-  return payload ? nonEmptyString(payload.version) : null;
-});
-
-export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
-  maintenanceCapabilities: ProviderMaintenanceCapabilities,
-) {
-  if (maintenanceCapabilities.latestVersion !== undefined) {
-    return maintenanceCapabilities.latestVersion;
-  }
-  const packageName = maintenanceCapabilities.packageName;
-  if (maintenanceCapabilities.requireVerifiedLatestVersion || !packageName) {
-    return null;
-  }
-
-  const latestVersionCache = yield* ProviderVersionCache;
-  const cached = latestVersionCache.get(packageName);
-  const now = DateTime.toEpochMillis(yield* DateTime.now);
-  if (cached && cached.expiresAt > now) {
-    return cached.version;
-  }
-
-  const version = yield* fetchNpmLatestVersion(packageName);
-  latestVersionCache.set(packageName, {
-    expiresAt: now + LATEST_VERSION_CACHE_TTL_MS,
-    version,
-  });
-  return version;
-});
-
-export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
-  "enrichProviderSnapshotWithVersionAdvisory",
-)(function* (
-  snapshot: ServerProvider,
-  maintenanceCapabilities?: ProviderMaintenanceCapabilities,
-  options?: {
-    readonly enableProviderUpdateChecks: boolean | undefined;
+/** Retain the driver's filesystem, host and spawner for all subsequent ownership checks. */
+export const makeInstalledProviderMaintenance = Effect.fn("makeInstalledProviderMaintenance")(
+  function* (
+    resolver: ProviderMaintenanceCapabilitiesResolver,
+    options: { readonly binaryPath?: string | null; readonly env?: NodeJS.ProcessEnv },
+  ) {
+    // Do not capture CommandResolutionCache. Fresh checks need a clean lookup.
+    const services = (yield* Effect.context<ProviderMaintenanceResolverServices>()).pipe(
+      Context.pick(
+        FileSystem.FileSystem,
+        Path.Path,
+        ChildProcessSpawner.ChildProcessSpawner,
+        HostProcessPlatform,
+        HostProcessEnvironment,
+        HostProcessHomeDirectory,
+      ),
+    );
+    return yield* makeCachedProviderMaintenanceResolution(
+      resolveProviderMaintenanceCapabilitiesEffect(resolver, options).pipe(
+        Effect.provide(services),
+      ),
+    );
   },
-) {
-  const capabilities =
-    maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(snapshot.driver);
-  const shouldResolveLatestVersion =
-    options?.enableProviderUpdateChecks !== false &&
-    snapshot.enabled &&
-    snapshot.installed &&
-    Boolean(snapshot.version);
-  if (!shouldResolveLatestVersion) {
-    return {
-      ...snapshot,
-      versionAdvisory: createProviderVersionAdvisory({
-        driver: snapshot.driver,
-        currentVersion: snapshot.version,
-        checkedAt: snapshot.checkedAt,
-        maintenanceCapabilities: capabilities,
-      }),
-    };
-  }
-
-  const latestVersion = yield* resolveLatestProviderVersion(capabilities);
-  return {
-    ...snapshot,
-    versionAdvisory: createProviderVersionAdvisory({
-      driver: snapshot.driver,
-      currentVersion: snapshot.version,
-      latestVersion,
-      checkedAt: DateTime.formatIso(yield* DateTime.now),
-      maintenanceCapabilities: capabilities,
-    }),
-  };
-});
+);

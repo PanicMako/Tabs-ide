@@ -209,7 +209,7 @@ it.layer(NodeServices.layer)("Claude maintenance", (it) => {
           packageName: null,
           update: { lockKey: "claudeAgent-native", executable: f.binaryPath, args: ["update"] },
         });
-        expect(passive.update?.env).toEqual({ CLAUDE_CONFIG_DIR: f.hostConfig });
+        expect(passive.update?.env).toEqual({ CLAUDE_CONFIG_DIR: f.hostConfig, PATH: "" });
         expect(f.requests).toEqual([]);
         expect(yield* f.enrich).toMatchObject({
           status: "behind_latest",
@@ -277,9 +277,10 @@ it.layer(NodeServices.layer)("Claude maintenance", (it) => {
         expect(capability.update?.lockKey).toMatch(/^npm-global:/);
         expect(capability.update?.executable).toBe("npm");
         expect(capability.update?.args).toContain("@anthropic-ai/claude-code@latest");
-        expect(capability.requireVerifiedLatestVersion).toBeUndefined();
-        expect(capability.releaseChannel).toBeUndefined();
-        expect(capability.latestVersion).toBeUndefined();
+        expect(capability.requireVerifiedLatestVersion).toBe(true);
+        expect(capability.releaseChannel).toMatch(/^package:npm-global:/);
+        expect(capability.latestVersion).toBeNull();
+        expect(capability.lookupLatestVersion).toBeDefined();
         expect(f.requests).toEqual([]);
       }),
   );

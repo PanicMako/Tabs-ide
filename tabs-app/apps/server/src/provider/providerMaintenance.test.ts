@@ -562,6 +562,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         provider: driver("packageTool"),
         packageName: "@example/package-tool",
         update: {
+          env: { PATH: "" },
           command: `npm install -g --prefix ${realpathSync(tempDir)} --allow-scripts=@example/package-tool @example/package-tool@latest`,
 
           executable: "npm",
@@ -618,6 +619,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         provider: driver("packageTool"),
         packageName: "@example/package-tool",
         update: {
+          env: { PATH: "" },
           command: "pnpm add -g @example/package-tool@latest",
 
           executable: "pnpm",

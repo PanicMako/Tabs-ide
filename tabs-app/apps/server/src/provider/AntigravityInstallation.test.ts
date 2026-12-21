@@ -194,6 +194,7 @@ interface HarnessOptions {
   readonly contentEncoding?: string;
   readonly platform?: NodeJS.Platform;
   readonly path?: string;
+  readonly environment?: NodeJS.ProcessEnv;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly validate?: AntigravityInstallationOptions["validate"];
@@ -252,7 +253,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     Effect.provideService(FileSystem.FileSystem, trackedFs),
     Effect.provideService(HostProcessPlatform, platform),
     Effect.provideService(HostProcessArchitecture, "x64"),
-    Effect.provideService(HostProcessEnvironment, { PATH: options.path ?? "" }),
+    Effect.provideService(HostProcessEnvironment, {
+      PATH: options.path ?? "",
+      ...options.environment,
+    }),
     Effect.provideService(HostProcessHomeDirectory, baseDir),
     Effect.provideService(ModelManifest, {
       current: options.manifest ?? Effect.succeed(BUNDLED_MODEL_MANIFEST),
@@ -335,7 +339,110 @@ const expectPreviousRelease = Effect.fn("test.expectPreviousAntigravityRelease")
   expect((yield* installation.state).installedVersion).toBe(previousVersion);
 });
 
+const appImageEnvironment = (mount: string, path: string) => ({
+  APPDIR: mount,
+  APPIMAGE: "/home/user/Tabs.AppImage",
+  PATH: `${mount}:${path}`,
+  LANG: "en_US.UTF-8",
+  LD_LIBRARY_PATH: `${mount}/lib`,
+  LD_PRELOAD: `${mount}/loader.so`,
+  GITHUB_TOKEN: "private",
+  GOOGLE_API_KEY: "sensitive",
+  BASH_ENV: "/external-hook",
+  NODE_OPTIONS: "--import=hook",
+});
+
+const completedProcess = (output: string) =>
+  ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(987),
+    stdin: Sink.drain,
+    stdout: Stream.make(new TextEncoder().encode(output)),
+    stderr: Stream.empty,
+    all: Stream.empty,
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+
 it.layer(NodeServices.layer)("Antigravity installation", (it) => {
+  it.effect("probes agy outside the AppImage mount before and after an account override", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-agy-env-" });
+      const mount = path.join(baseDir, ".mount_tabs");
+      const system = path.join(baseDir, "system");
+      const account = path.join(baseDir, "account");
+      for (const directory of [mount, system, account]) {
+        yield* fs.makeDirectory(directory);
+        yield* fs.writeFileString(path.join(directory, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+      }
+      const calls: string[] = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected pipeline");
+          calls.push(command.args.join(" "));
+          expect(command.options.extendEnv).toBe(false);
+          expect(command.options.env).toEqual({
+            PATH: path.dirname(command.command),
+            LANG: "en_US.UTF-8",
+            AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+          });
+          return completedProcess("1.5.9\n");
+        }),
+      );
+      const { installation } = yield* makeHarness({
+        baseDir,
+        environment: appImageEnvironment(mount, system),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      expect((yield* installation.resolveCompatiblePath())?.executablePath).toBe(
+        path.join(system, "agy"),
+      );
+      const explicit = appImageEnvironment(mount, account);
+      expect((yield* installation.resolve(undefined, explicit)).executablePath).toBe(
+        path.join(account, "agy"),
+      );
+      expect((yield* installation.resolve("agy", explicit)).executablePath).toBe(
+        path.join(account, "agy"),
+      );
+      expect(calls).toEqual(["--version", "acp --help", "--version", "acp --help"]);
+    }),
+  );
+
+  it.effect("isolates all three Antigravity archive commands from AppImage and credentials", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected pipeline");
+          const flag = String(command.args[0]);
+          calls.push(flag);
+          expect(command.options.extendEnv).toBe(false);
+          expect(command.options.env).toEqual({ PATH: "/system/bin", LANG: "en_US.UTF-8" });
+          expect(command.options.stdin).toBe("ignore");
+          return completedProcess(
+            flag === "-tzf"
+              ? "antigravity\n"
+              : flag === "-tvzf"
+                ? "-rwxr-xr-x antigravity\n"
+                : cliContents,
+          );
+        }),
+      );
+      const archive = Buffer.from("fixture archive");
+      const { installation } = yield* makeHarness({
+        archive,
+        asset: cliReleaseAsset(archive, "linux"),
+        environment: appImageEnvironment("/tmp/.mount_tabs", "/system/bin"),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      yield* installation.start;
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
+      expect(calls).toEqual(["-tzf", "-tvzf", "-xOzf"]);
+    }),
+  );
   it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
     "prefers a verified agy, preserving launcher names and skipping incompatible earlier entries",
     () =>
@@ -885,6 +992,20 @@ esac
           }
           const profile = command.options.env?.GEMINI_HOME;
           if (!profile) return yield* Effect.die("Expected a disposable validation profile.");
+          expect(command.options.extendEnv).toBe(false);
+          expect(command.options.env?.PATH).toBe("/system/bin");
+          for (const key of [
+            "APPIMAGE",
+            "APPDIR",
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "GITHUB_TOKEN",
+            "GOOGLE_API_KEY",
+            "BASH_ENV",
+            "NODE_OPTIONS",
+          ]) {
+            expect(command.options.env).not.toHaveProperty(key);
+          }
           profiles.add(profile);
           const helper = command.args.includes("-e");
           const output = yield* Queue.unbounded<Uint8Array>();
@@ -963,6 +1084,7 @@ esac
       const { installation, stagingReleased } = yield* makeHarness({
         previous: true,
         useDefaultValidation: true,
+        environment: appImageEnvironment("/tmp/.mount_tabs", "/system/bin"),
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HostProcessExecutablePath, "/fixture/node"),

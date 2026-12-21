@@ -24,6 +24,17 @@ For **Muse Code**, Tabs recognizes the default shell launcher on the machine’s
 
 Native updaters choose their own download. Tabs checks the channel again before starting and verifies the version that actually runs afterward. If it can’t confirm the release, check the tool on the machine before retrying.
 
+For **Codex**, a standalone install follows the native Codex release channel and uses the home that owns the executable. Changing the account’s login directory doesn’t move the installation. **Grok** also uses its installation home for native updates. For **Pi**, use the original installer if you have a standalone build, a custom update hook or a pinned version.
+
+## Package managers
+
+Tabs follows the executable on the selected machine. It checks the installation folder and the package manager before offering an update. Accounts using the same installation share the result. If you have two copies, check which one your account runs before updating.
+
+- **Homebrew** checks the prefix and the installed formula or cask. Private taps and hosts with updates disabled use local metadata. A public tap can see a new release before the next local refresh.
+- **npm, pnpm, Bun and Vite+** can offer a different version from the public registry. Tabs asks the selected manager which release it can install. An offline or ambiguous answer can leave the update unavailable.
+- **mise** can update a supported tool that follows `latest`. A pinned version stays pinned. **MacPorts, WinGet and Chocolatey** installations stay under your control.
+- **OpenCode and Kilo** accounts that connect to an existing server leave upgrades to that server’s administrator. Install **Factory Droid** through Factory’s installer.
+
 ## Install a missing CLI
 
 Open **Settings → Providers** and choose **Install** next to a missing tool. For another machine, choose it in **Accounts and agents** first. Check the account and machine in the confirmation window. Expand **Installer command** to inspect or copy the command for that machine’s operating system.

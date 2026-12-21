@@ -51,12 +51,8 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { vendorProviderEnvironment } from "../ProviderInstanceEnvironment.ts";
-import {
-  enrichProviderSnapshotWithVersionAdvisory,
-  makePackageManagedProviderMaintenanceResolver,
-  normalizeCommandPath,
-  resolveProviderMaintenanceCapabilitiesEffect,
-} from "../providerMaintenance.ts";
+import { enrichProviderSnapshotWithVersionAdvisory } from "../providerMaintenance.modern.ts";
+import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
@@ -68,27 +64,6 @@ const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 const DRIVER_KIND = "claudeAgent" as ProviderDriverKind;
 const SNAPSHOT_REFRESH_INTERVAL = Duration.minutes(5);
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
-
-function isClaudeNativeCommandPath(commandPath: string): boolean {
-  const normalized = normalizeCommandPath(commandPath);
-  return (
-    normalized.endsWith("/.local/bin/claude") ||
-    normalized.endsWith("/.local/bin/claude.exe") ||
-    normalized.includes("/.local/share/claude/")
-  );
-}
-
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: "@anthropic-ai/claude-code",
-  homebrewFormula: "claude-code",
-  nativeUpdate: {
-    executable: "claude",
-    args: ["update"],
-    lockKey: "claude-native",
-    isCommandPath: isClaudeNativeCommandPath,
-  },
-});
 
 export type ClaudeDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -139,10 +114,13 @@ const LegacyClaudeDriver: ProviderDriver<ClaudeSettings, any> = {
         enabled,
         binaryPath: expandHomePath(config.binaryPath.trim()),
       } satisfies ClaudeSettings;
-      const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        binaryPath: effectiveConfig.binaryPath,
-        env: processEnv,
-      });
+      const advisorySettings = yield* makeVersionAdvisorySettings(effectiveConfig);
+      const resolveMaintenance = yield* makeClaudeMaintenanceResolution(
+        { binaryPath: effectiveConfig.binaryPath, env: processEnv },
+        advisorySettings.getSettings.pipe(
+          Effect.map((settings) => enabled && settings.enableProviderUpdateChecks),
+        ),
+      );
       const continuationGroupKey = yield* makeClaudeContinuationGroupKey(
         effectiveConfig,
         processEnv,
@@ -243,15 +221,24 @@ const LegacyClaudeDriver: ProviderDriver<ClaudeSettings, any> = {
       );
 
       const snapshot = yield* makeManagedServerProvider({
-        ...(yield* makeVersionAdvisorySettings(effectiveConfig)),
-        maintenanceCapabilities,
+        ...advisorySettings,
+        resolveMaintenance,
         initialSnapshot: (settings) =>
           makePendingClaudeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider,
         enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
-          enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
-            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+          resolveMaintenance({
+            checkLatest:
+              settings.enableProviderUpdateChecks &&
+              snapshot.enabled &&
+              snapshot.installed &&
+              Boolean(snapshot.version),
           }).pipe(
+            Effect.flatMap((capabilities) =>
+              enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities, {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              }),
+            ),
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
           ),

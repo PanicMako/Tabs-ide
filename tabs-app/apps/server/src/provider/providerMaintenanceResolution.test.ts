@@ -37,6 +37,9 @@ it("allows a post-update symlink rotation only within the original installation"
   for (const [provider, lockKey, path] of [
     ["claudeAgent", "claudeAgent-native", "/user/.local/share/claude/versions/2.1.0"],
     ["claudeAgent", "claudeAgent-native", "/mnt/xdg/claude/versions/2.1.0"],
+    ["grok", "grok", "/user/.grok/bin/grok-2.1.0"],
+    ["grok", "grok", "/user/.grok/downloads/grok-2.1.0-darwin-arm64"],
+    ["codex", "codex-native", "/mnt/codex/packages/standalone/releases/2.1.0/bin/codex"],
     ["codex", "homebrew", "/opt/homebrew/Caskroom/codex/2.1.0/bin/codex"],
   ] as const) {
     const initial = {

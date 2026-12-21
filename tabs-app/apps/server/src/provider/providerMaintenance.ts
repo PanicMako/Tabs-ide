@@ -32,6 +32,12 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (left: string, right: string) => number;
   readonly requireVerifiedLatestVersion?: true;
   readonly releaseChannel?: string;
+  /** Deferred so ownership checks never initiate release probes. */
+  readonly lookupLatestVersion?: (
+    fresh?: boolean,
+  ) => Effect.Effect<string | null, never, HttpClient.HttpClient>;
+  /** Informational only. Never run manual instructions on the user's behalf. */
+  readonly manualCommand?: string;
 }
 
 export interface ProviderMaintenanceManagedAction {
@@ -47,6 +53,9 @@ export interface ProviderMaintenanceManagedAction {
 export interface ProviderMaintenanceCommandAction {
   readonly command: string;
   readonly executable: string;
+  /** Absolute package manager selected while checking the offer. */
+  readonly resolvedExecutable?: string;
+  readonly managerTarget?: string;
   readonly args: ReadonlyArray<string>;
   readonly lockKey: string;
   readonly env?: Readonly<Record<string, string>>;
@@ -482,13 +491,16 @@ export function createProviderVersionAdvisory(input: {
     status: advisory.status,
     currentVersion: input.currentVersion,
     latestVersion,
-    updateCommand: capabilities.update?.command ?? null,
+    updateCommand: capabilities.update?.command ?? capabilities.manualCommand ?? null,
     ...installationAdvisory(capabilities),
     canUpdate:
       (!capabilities.requireVerifiedLatestVersion || advisory.status === "behind_latest") &&
       (capabilities.update !== null || capabilities.managedUpdate !== undefined),
     checkedAt: input.checkedAt ?? null,
-    message: advisory.message,
+    message:
+      advisory.status === "behind_latest" && !capabilities.update && !capabilities.managedUpdate
+        ? "Use the tool that installed this provider to update it on this machine."
+        : advisory.message,
   };
 }
 
@@ -608,6 +620,8 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
   options?: { readonly fresh?: boolean },
 ) {
+  if (maintenanceCapabilities.lookupLatestVersion)
+    return yield* maintenanceCapabilities.lookupLatestVersion(options?.fresh);
   if (maintenanceCapabilities.latestVersion !== undefined)
     return maintenanceCapabilities.latestVersion;
   if (maintenanceCapabilities.requireVerifiedLatestVersion) return null;
@@ -623,9 +637,15 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
     return cached.version;
   }
 
-  const version = yield* source.fetch;
+  // Bound the body read as well as the wait for headers.
+  const version = yield* source.fetch.pipe(
+    Effect.timeoutOrElse({
+      duration: LATEST_VERSION_TIMEOUT_MS,
+      orElse: () => Effect.succeed(null),
+    }),
+  );
   latestVersionCache.set(source.cacheKey, {
-    expiresAt: now + LATEST_VERSION_CACHE_TTL_MS,
+    expiresAt: now + (version ? LATEST_VERSION_CACHE_TTL_MS : 60_000),
     version,
   });
   return version;

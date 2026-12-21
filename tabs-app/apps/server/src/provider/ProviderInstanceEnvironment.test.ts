@@ -1,3 +1,4 @@
+// AppImage cases adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
 import { describe, expect, it } from "vitest";
 
 import { HostProcessPlatform, HostProcessHomeDirectory } from "@tabs/shared/hostProcess";
@@ -8,6 +9,72 @@ import {
 } from "./ProviderInstanceEnvironment";
 
 describe("mergeProviderInstanceEnvironment", () => {
+  it("keeps AppImage paths out of a child that extends the server's environment", () => {
+    const appDir = "/tmp/.mount_tabs";
+    const parent = {
+      APPIMAGE: "/home/user/Tabs.AppImage",
+      APPDIR: appDir,
+      ARGV0: "/home/user/Tabs.AppImage",
+      OWD: "/home/user",
+      PATH: `${appDir}/usr/bin:/usr/bin:${appDir}-other/bin:${appDir}/../user`,
+      LD_LIBRARY_PATH: `${appDir}/lib;/usr/lib:${appDir}/other`,
+      LD_PRELOAD: `${appDir}/lib/shim.so /opt/lib/user.so`,
+      LD_AUDIT: `${appDir}/lib/audit.so`,
+      XDG_DATA_DIRS: `/tmp//./.mount_tabs/share:/usr/share`,
+      GSETTINGS_SCHEMA_DIR: `${appDir}/share/schemas`,
+      CUSTOM: "keep-me",
+    };
+    const overlay = mergeProviderInstanceEnvironment(undefined, parent);
+    // Model the spawner's overlay followed by Node dropping undefined values.
+    const child = Object.fromEntries(
+      Object.entries({ ...parent, ...overlay }).filter(([, value]) => value !== undefined),
+    );
+    expect(child).toEqual({
+      PATH: `/usr/bin:${appDir}-other/bin:${appDir}/../user`,
+      LD_LIBRARY_PATH: "/usr/lib",
+      LD_PRELOAD: "/opt/lib/user.so",
+      XDG_DATA_DIRS: "/usr/share",
+      CUSTOM: "keep-me",
+    });
+    expect(parent.APPDIR).toBe(appDir);
+    expect(parent.PATH.startsWith(appDir)).toBe(true);
+  });
+
+  it("preserves explicit provider settings and unrelated host loader paths", () => {
+    const parent = {
+      APPDIR: "/tmp/mount",
+      LD_LIBRARY_PATH: "/tmp/mount/lib",
+      LD_PRELOAD: "/vendor/preload.so",
+      PATH: "/tmp/mount/bin:/bin",
+    };
+    const overlay = mergeProviderInstanceEnvironment(
+      [
+        { name: "LD_LIBRARY_PATH", value: "/user/lib", sensitive: false },
+        { name: "PATH", value: "", sensitive: false },
+      ],
+      parent,
+    );
+    expect(overlay.LD_LIBRARY_PATH).toBe("/user/lib");
+    expect(overlay.LD_PRELOAD).toBe("/vendor/preload.so");
+    expect(overlay.PATH).toBe("");
+    expect(overlay).toHaveProperty("APPDIR", undefined);
+  });
+
+  it("retains current-directory search entries and leaves non-AppImage hosts alone", () => {
+    const parent = { OWD: "ordinary", PATH: "/bin", LD_LIBRARY_PATH: "/lib" };
+    expect(mergeProviderInstanceEnvironment([], parent)).toBe(parent);
+    const overlay = mergeProviderInstanceEnvironment(undefined, {
+      APPDIR: "/bundle",
+      PATH: ":/bundle/bin",
+      LD_LIBRARY_PATH: "/bundle/lib",
+    });
+    expect(overlay.PATH).toBe(":");
+    expect(overlay).toHaveProperty("LD_LIBRARY_PATH", undefined);
+    expect(mergeProviderInstanceEnvironment(undefined, { APPDIR: "/", PATH: "/bin" }).PATH).toBe(
+      "/bin",
+    );
+  });
+
   it("overrides inherited environment values and preserves empty strings", () => {
     expect(
       mergeProviderInstanceEnvironment(

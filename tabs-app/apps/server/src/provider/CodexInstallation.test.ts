@@ -14,9 +14,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
+import { ChildProcessSpawner } from "effect/unstable/process";
 import * as NodeCrypto from "node:crypto";
 import * as CodexInstallation from "./CodexInstallation.ts";
 
@@ -101,6 +103,57 @@ const terminalState = (installation: CodexInstallation.CodexInstallation["Servic
     Stream.runHead,
     Effect.map(Option.getOrThrow),
   );
+
+it.effect("probes Codex outside the AppImage mount with an isolated installer environment", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-codex-env-" });
+    const appDir = `${baseDir}/.mount_tabs`;
+    yield* fs.makeDirectory(appDir);
+    yield* fs.writeFileString(`${appDir}/codex`, "#!/bin/sh\n", { mode: 0o755 });
+    const calls: string[] = [];
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected pipeline");
+        calls.push(command.args.join(" "));
+        expect(command.command).toBe(`${baseDir}/local/codex`);
+        expect(command.options.extendEnv).toBe(false);
+        expect(command.options.env).toEqual({ PATH: `${baseDir}/local`, LANG: "en_US.UTF-8" });
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(65),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    );
+    const h = yield* makeHarness({
+      baseDir,
+      local: { version: "0.156.1" },
+      environment: {
+        APPIMAGE: "/home/user/Tabs.AppImage",
+        APPDIR: appDir,
+        PATH: `${appDir}:${baseDir}/local`,
+        LANG: "en_US.UTF-8",
+        LD_LIBRARY_PATH: `${appDir}/lib`,
+        LD_PRELOAD: `${appDir}/loader.so`,
+        OPENAI_API_KEY: "private",
+        BASH_ENV: "/external-hook",
+        NODE_OPTIONS: "--import=hook",
+      },
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    expect((yield* h.installation.resolve()).source).toBe("local");
+    expect(calls).toEqual(["--version", "app-server --help"]);
+    expect(h.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each(["0.156.0", "0.156.1", "0.156.2", "0.157.0"])(
   "reuses installed Codex %s without downloading or taking ownership of it",
