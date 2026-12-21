@@ -33,6 +33,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUpdateState,
+  type ServerProviderVersionAdvisory,
 } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -66,6 +67,23 @@ import {
 import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 
 export type ProviderMaintenanceActionKind = "update";
+
+export function canCheckProviderVersion(provider: ServerProvider): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    !!provider.version &&
+    provider.availability !== "unavailable" &&
+    provider.updateState?.status !== "queued" &&
+    provider.updateState?.status !== "running"
+  );
+}
+
+interface VersionCheckResult {
+  readonly instance: ProviderInstance;
+  readonly checked: ServerProvider;
+  readonly advisory: ServerProviderVersionAdvisory;
+}
 
 export class ProviderRegistry extends Context.Service<
   ProviderRegistry,
@@ -122,6 +140,9 @@ export class ProviderRegistry extends Context.Service<
       provider: ProviderDriverKind,
       options?: { readonly fresh?: boolean },
     ) => Effect.Effect<ProviderMaintenanceCapabilities>;
+
+    /** Publish a release lookup without starting a health, catalog or usage probe. */
+    readonly publishVersionAdvisory?: (result: VersionCheckResult) => Effect.Effect<void>;
 
     /**
      * Apply volatile maintenance-action state to one configured instance.
@@ -517,6 +538,16 @@ export const layer = Layer.effect(
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       cachedProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
+    // A usage event republishes the driver's exact previous release object.
+    // Keep a manual result until the same driver supplies a new health or
+    // release check. A rebuilt instance starts with an independent entry.
+    const manualChecks = new WeakMap<
+      ProviderInstance,
+      {
+        readonly source: ServerProvider["versionAdvisory"];
+        readonly result: ServerProviderVersionAdvisory;
+      }
+    >();
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlySet<string>>
     >(new Map());
@@ -582,6 +613,7 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly source?: ProviderInstance;
       },
     ) {
       const manifest = yield* manifestService.current;
@@ -603,11 +635,21 @@ export const layer = Layer.effect(
           for (const provider of nextProvidersWithUpdateState) {
             const key = snapshotInstanceKey(provider);
             updatedKeys.add(key);
+            const previous = mergedProviders.get(key);
+            const manual = options?.source && manualChecks.get(options.source);
+            const next =
+              manual &&
+              previous?.versionAdvisory === manual.result &&
+              provider.versionAdvisory === manual.source &&
+              provider.checkedAt === previous.checkedAt &&
+              provider.version === previous.version &&
+              provider.enabled &&
+              provider.installed
+                ? { ...provider, versionAdvisory: manual.result }
+                : provider;
             mergedProviders.set(
               key,
-              options?.replace === true
-                ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+              options?.replace === true ? next : mergeProviderSnapshot(previous, next),
             );
           }
 
@@ -644,6 +686,7 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       options?: {
         readonly publish?: boolean;
+        readonly source?: ProviderInstance;
       },
     ) {
       const providers = yield* upsertProviders([provider], options);
@@ -846,7 +889,9 @@ export const layer = Layer.effect(
         for (const [, instance] of newlyAdded) {
           const source = buildSnapshotSource(instance);
           yield* Stream.runForEach(source.streamChanges, (provider) =>
-            correlateSnapshotWithSource(source, provider).pipe(Effect.flatMap(syncProvider)),
+            correlateSnapshotWithSource(source, provider).pipe(
+              Effect.flatMap((snapshot) => syncProvider(snapshot, { source: instance })),
+            ),
           ).pipe(Effect.forkScoped);
         }
         yield* Effect.yieldNow;
@@ -1012,6 +1057,46 @@ export const layer = Layer.effect(
         Effect.map(([, nextProviders]) => nextProviders),
       );
 
+    const publishVersionAdvisory = Effect.fn("ProviderRegistry.publishVersionAdvisory")(function* ({
+      instance,
+      checked,
+      advisory,
+    }: VersionCheckResult) {
+      const id = checked.instanceId;
+      const manifest = yield* manifestService.current;
+      if (
+        !instance.enabled ||
+        instance.driverKind !== checked.driver ||
+        (yield* instanceRegistry.getInstance(id)) !== instance ||
+        (yield* Ref.get(liveSubsRef)).get(id) !== instance
+      )
+        return;
+
+      // A lookup may outlive account reconciliation, a status probe or another
+      // release check. Preserve concurrent usage, label and workspace changes.
+      yield* updateProviders((providers) =>
+        providers.map((current) => {
+          if (
+            current.instanceId !== id ||
+            current.driver !== checked.driver ||
+            current.version !== checked.version ||
+            current.checkedAt !== checked.checkedAt ||
+            current.versionAdvisory !== checked.versionAdvisory ||
+            current.updateState !== checked.updateState ||
+            !canCheckProviderVersion(current)
+          )
+            return current;
+          const previous = manualChecks.get(instance);
+          const source =
+            previous && previous.result === current.versionAdvisory
+              ? previous.source
+              : current.versionAdvisory;
+          manualChecks.set(instance, { source, result: advisory });
+          return classifyCompatibility({ ...current, versionAdvisory: advisory }, manifest);
+        }),
+      );
+    });
+
     const refreshWorkspaceSnapshot = Effect.fn("refreshWorkspaceSnapshot")(function* (input: {
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
@@ -1103,6 +1188,7 @@ export const layer = Layer.effect(
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
       getProviderMaintenanceCapabilitiesForInstance,
+      publishVersionAdvisory,
       setProviderMaintenanceActionState,
       get streamChanges() {
         return Stream.fromPubSub(changesPubSub);

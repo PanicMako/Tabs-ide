@@ -25,6 +25,9 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
+import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import type { ProviderInstance } from "./ProviderDriver.ts";
+import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { ProviderMaintenanceLockDirectory } from "./providerMaintenanceCommandCoordinator.ts";
 import { installationTargetKey } from "./providerInstallationIdentity.ts";
 import { layerTest as settingsLayer, ServerSettingsService } from "../serverSettings.ts";
@@ -37,6 +40,7 @@ import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner";
 import { AntigravityInstallation } from "./AntigravityInstallation";
 import {
   clearLatestProviderVersionCacheForTests,
+  resolveLatestProviderVersion,
   makeProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "./providerMaintenance";
@@ -845,6 +849,353 @@ const advised = (version: string): ServerProvider => ({
   },
 });
 
+describe("manual release checks", () => {
+  const makeCheck = Effect.fnUntraced(function* (
+    providers: ReadonlyArray<ServerProvider>,
+    resolve: ProviderRegistryShape["getProviderMaintenanceCapabilitiesForInstance"],
+  ) {
+    const { registry, providersRef, updateStatesRef } = yield* makeRegistry(providers);
+    const owners = new Map(
+      providers.map((p) => [
+        p.instanceId,
+        { instanceId: p.instanceId, driverKind: p.driver, enabled: p.enabled } as ProviderInstance,
+      ]),
+    );
+    const denied = new Set<ProviderInstanceId>();
+    const unexpected: string[] = [];
+    const runner = yield* makeTestRunner({
+      ...registry,
+      refreshInstance: () => {
+        unexpected.push("health probe");
+        return registry.getProviders;
+      },
+      getProviderMaintenanceCapabilitiesForInstance: resolve,
+      publishVersionAdvisory: ({ checked, advisory }) =>
+        Ref.update(providersRef, (current) =>
+          current.map((p) =>
+            p.instanceId === checked.instanceId ? { ...p, versionAdvisory: advisory } : p,
+          ),
+        ),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderInstanceRegistry)({
+            getInstance: (id) => Effect.sync(() => owners.get(id)),
+            policyDenial: (id) => Effect.sync(() => (denied.has(id) ? "blocked" : undefined)),
+          }),
+          mockSpawnerLayer((command) => {
+            unexpected.push(command);
+            return {};
+          }),
+        ),
+      ),
+    );
+    return {
+      owners,
+      denied,
+      providersRef,
+      check: (id?: ProviderInstanceId) =>
+        runner.checkForUpdates(id).pipe(
+          Effect.tap(() =>
+            Effect.gen(function* () {
+              assert.deepEqual(unexpected, []);
+              assert.deepEqual(yield* Ref.get(updateStatesRef), []);
+            }),
+          ),
+          Effect.map((result) => result.providers),
+        ),
+    };
+  });
+
+  it.effect(
+    "bypasses a warm cache for the selected account and clears an unverified release",
+    () => {
+      const requests: string[] = [];
+      const responses = [
+        Response.json({ version: "0.162.0" }),
+        Response.json({ version: "0.163.0" }),
+        new Response(null, { status: 503 }),
+      ];
+      return Effect.gen(function* () {
+        assert.equal(yield* resolveLatestProviderVersion(owned), "0.162.0");
+        const account = advised("0.162.0");
+        const other = { ...account, instanceId: ProviderInstanceId.make("work") };
+        const resolved: Array<[ProviderInstanceId, boolean | undefined]> = [];
+        const { check } = yield* makeCheck([account, other], (id, _, options) => {
+          resolved.push([id, options?.fresh]);
+          return Effect.succeed(owned);
+        });
+        const [updated, untouched] = yield* check(CODEX_INSTANCE_ID);
+        assert.strictEqual(untouched, other);
+        assert.equal(updated?.versionAdvisory?.latestVersion, "0.163.0");
+        assert.equal(updated?.versionAdvisory?.installationId, installationTargetKey(owned));
+        assert.equal(updated?.versionAdvisory?.status, "behind_latest");
+        assert.equal(updated?.checkedAt, account.checkedAt);
+        assert.equal(yield* resolveLatestProviderVersion(owned), "0.163.0");
+        const [miss] = yield* check(CODEX_INSTANCE_ID);
+        assert.equal(miss?.versionAdvisory?.status, "unknown");
+        assert.isNull(miss?.versionAdvisory?.latestVersion);
+        assert.isTrue(resolved.every(([id, fresh]) => id === CODEX_INSTANCE_ID && fresh));
+        assert.lengthOf(requests, 3);
+        assert.isTrue(
+          requests.every((url) => url === "https://registry.npmjs.org/%40openai%2Fcodex/latest"),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            settingsLayer({ enableProviderUpdateChecks: true }),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  requests.push(request.url);
+                  return HttpClientResponse.fromWeb(request, responses.shift()!);
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "skips disabled checks, unavailable accounts, active installers and policy denials",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsService;
+        const allowed = advised("0.162.0");
+        const id = ProviderInstanceId.make;
+        const candidates: ServerProvider[] = [
+          allowed,
+          { ...allowed, instanceId: id("disabled"), enabled: false },
+          { ...allowed, instanceId: id("missing"), installed: false },
+          { ...allowed, instanceId: id("pending"), version: null },
+          { ...allowed, instanceId: id("unavailable"), availability: "unavailable" },
+          {
+            ...allowed,
+            instanceId: id("busy"),
+            updateState: {
+              status: "queued",
+              startedAt: null,
+              finishedAt: null,
+              message: null,
+              output: null,
+            },
+          },
+          { ...allowed, instanceId: id("retired") },
+          { ...allowed, instanceId: id("denied") },
+          { ...baseOpenCodeProvider, version: "1.0.0" },
+        ];
+        const resolved: ProviderInstanceId[] = [];
+        const { check, owners, denied } = yield* makeCheck(candidates, (instanceId) => {
+          resolved.push(instanceId);
+          return Effect.succeed({ ...owned, latestVersion: "0.161.0" });
+        }).pipe(
+          Effect.provideService(ManagedPolicy, {
+            ...(yield* ManagedPolicy),
+            summary: {
+              organization: "Example",
+              lockedSettings: [],
+              limits: { providers: { allowedDrivers: [CODEX_DRIVER] } },
+            },
+          }),
+        );
+        owners.delete(id("retired"));
+        denied.add(id("denied"));
+        yield* check();
+        assert.deepEqual(resolved, []);
+        yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+        const [result] = yield* check();
+        assert.deepEqual(resolved, [CODEX_INSTANCE_ID]);
+        assert.equal(result?.versionAdvisory?.status, "current");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            settingsLayer({ enableProviderUpdateChecks: false }),
+            latestVersionHttpClient("0.163.0"),
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "discards release results if the owner, account revision, policy or update preference changes",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsService;
+        for (const change of ["rebuild", "policy", "account", "busy", "disable"]) {
+          const account = advised("0.162.0");
+          let duringLookup: Effect.Effect<void> = Effect.void;
+          const fresh: Array<boolean | undefined> = [];
+          const { check, owners, denied, providersRef } = yield* makeCheck([account], () =>
+            Effect.succeed({
+              ...owned,
+              lookupLatestVersion: (force) => {
+                fresh.push(force);
+                return duringLookup.pipe(Effect.as("0.163.0"));
+              },
+            }),
+          );
+          duringLookup =
+            change === "rebuild"
+              ? Effect.sync(() => {
+                  owners.set(account.instanceId, { ...owners.get(account.instanceId)! });
+                })
+              : change === "policy"
+                ? Effect.sync(() => {
+                    denied.add(account.instanceId);
+                  })
+                : change === "account"
+                  ? settings
+                      .updateSettings({ providers: { codex: { binaryPath: "/changed/codex" } } })
+                      .pipe(Effect.orDie, Effect.asVoid)
+                  : change === "busy"
+                    ? Ref.set(providersRef, [
+                        {
+                          ...account,
+                          updateState: {
+                            status: "running",
+                            startedAt: null,
+                            finishedAt: null,
+                            message: null,
+                            output: null,
+                          },
+                        },
+                      ])
+                    : settings
+                        .updateSettings({ enableProviderUpdateChecks: false })
+                        .pipe(Effect.orDie, Effect.asVoid);
+          const [result] = yield* check();
+          assert.deepEqual(fresh, [true], change);
+          assert.strictEqual(result?.versionAdvisory, account.versionAdvisory, change);
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            settingsLayer({ enableProviderUpdateChecks: true }),
+            latestVersionHttpClient("0.163.0"),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("clears a timed-out offer without delaying publication for another account", () =>
+    Effect.gen(function* () {
+      const account = advised("0.162.0");
+      const other = { ...account, instanceId: ProviderInstanceId.make("other") };
+      const started = yield* Deferred.make<void>();
+      const { check, providersRef } = yield* makeCheck([account, other], (id) =>
+        Effect.succeed(
+          id === account.instanceId
+            ? {
+                ...owned,
+                lookupLatestVersion: () =>
+                  Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+              }
+            : { ...owned, latestVersion: "0.163.0" },
+        ),
+      );
+      const checking = yield* check().pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* Ref.get(providersRef))[1]?.versionAdvisory?.latestVersion, "0.163.0");
+      yield* TestClock.adjust("24 seconds");
+      const [result] = yield* Fiber.join(checking);
+      assert.equal(result?.versionAdvisory?.status, "unknown");
+      assert.isFalse(result?.versionAdvisory?.canUpdate);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          settingsLayer({ enableProviderUpdateChecks: true }),
+          latestVersionHttpClient("0.163.0"),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("does not attach an offer to a replacement executable", () =>
+    Effect.gen(function* () {
+      let moved = false;
+      const { check } = yield* makeCheck([advised("0.162.0")], () =>
+        Effect.sync(() => ({
+          ...owned,
+          ...(moved ? { commandPath: "/new/codex" } : {}),
+          lookupLatestVersion: () =>
+            Effect.sync(() => {
+              moved = true;
+              return "0.163.0";
+            }),
+        })),
+      );
+      const [result] = yield* check();
+      assert.isTrue(moved);
+      assert.equal(result?.versionAdvisory?.status, "unknown");
+      assert.isFalse(result?.versionAdvisory?.canUpdate);
+      assert.isUndefined(result?.versionAdvisory?.installationId);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          settingsLayer({ enableProviderUpdateChecks: true }),
+          latestVersionHttpClient("0.163.0"),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "waits for one managed release check across accounts and recognizes the Antigravity prefix",
+    () => {
+      let checks = 0;
+      return Effect.gen(function* () {
+        const account = {
+          ...baseProvider,
+          driver: ProviderDriverKind.make("antigravity"),
+          instanceId: ProviderInstanceId.make("antigravity"),
+          version: "agy_acp_server_1.2.3",
+        };
+        const { check } = yield* makeCheck(
+          [account, { ...account, instanceId: ProviderInstanceId.make("work") }],
+          () =>
+            Effect.sync(() => ({
+              provider: account.driver,
+              packageName: null,
+              commandPath: "/managed",
+              managedRuntime: true as const,
+              latestVersion: checks ? "1.2.4" : "1.2.3",
+              update: null,
+              managedUpdate: {
+                installedVersion: "1.2.3",
+                lockKey: "managed",
+                run: () => Effect.die("unexpected installer"),
+              },
+            })),
+        );
+        const result = yield* check();
+        assert.equal(checks, 1);
+        for (const p of result) {
+          assert.equal(p.versionAdvisory?.currentVersion, "1.2.3");
+          assert.equal(p.versionAdvisory?.latestVersion, "1.2.4");
+          assert.isTrue(p.versionAdvisory?.canUpdate);
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            settingsLayer({ enableProviderUpdateChecks: true }),
+            latestVersionHttpClient("0.163.0"),
+            Layer.mock(AntigravityInstallation)({
+              managedDirectory: "/managed",
+              checkForUpdate: Effect.sync(() => {
+                checks++;
+              }),
+            }),
+          ),
+        ),
+      );
+    },
+  );
+});
+
 it.effect(
   "waits a full day, pins one release for shared accounts and retries a failure just once",
   () => {
@@ -936,6 +1287,7 @@ it.effect("does not carry a waiting period through a pulled or incompatible rele
     const sweep = Auto.sweep(Effect.succeed(true), seen).pipe(
       Effect.provideService(ProviderRegistry, configured),
       Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, {
+        checkForUpdates: () => Effect.die("unexpected check"),
         updateProvider: () => Effect.die("unsafe update"),
         installProvider: () => Effect.die("unexpected install"),
       }),

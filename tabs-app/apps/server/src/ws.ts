@@ -3891,7 +3891,9 @@ const layerWsRpc = (
             observeRpcEffect(
               WS_METHODS.serverRefreshProviders,
               Effect.gen(function* () {
-                // Only explicit catalog refreshes bypass T3's caches. Workspace
+                if (input.checkForUpdates)
+                  return yield* providerMaintenanceRunner.checkForUpdates(input.instanceId);
+                // Only explicit catalog refreshes bypass the model caches. Workspace
                 // discovery and background status checks retain their timers.
                 if (input.refreshModels) {
                   yield* modelManifest.forceRefresh;

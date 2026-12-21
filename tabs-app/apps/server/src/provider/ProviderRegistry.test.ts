@@ -60,7 +60,10 @@ import { COMPACT_SLASH_COMMAND } from "./providerSnapshot.ts";
 import type { ProviderInstance, ProviderWorkspaceSnapshot } from "./ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "./providerMaintenance.ts";
+import {
+  createProviderVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
+} from "./providerMaintenance.ts";
 const decodeServerSettings = Schema.decodeSync(ServerSettings);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodedDefaultServerSettings = encodeServerSettings(DEFAULT_SERVER_SETTINGS);
@@ -1176,6 +1179,147 @@ it.layer(
           );
         }
       });
+
+      it.effect("publishes only the checked release and keeps newer usage and workspace data", () =>
+        Effect.gen(function* () {
+          const { instanceId, driver } = cachedProvider;
+          const advisory = (latestVersion: string) =>
+            createProviderVersionAdvisory({
+              driver,
+              currentVersion: cachedProvider.version,
+              latestVersion,
+              checkedAt: "2026-09-04T20:00:00.000Z",
+            });
+          const machine = { ...cachedProvider, versionAdvisory: advisory("0.154.0") };
+          const changes = yield* PubSub.unbounded<ServerProvider>();
+          let healthChecks = 0;
+          let manifestChecks = 0;
+          const instance: ProviderInstance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: {
+              driverKind: driver,
+              continuationKey: "codex:instance:codex-personal",
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              getSnapshot: Effect.succeed(machine),
+              refresh: Effect.sync(() => {
+                healthChecks++;
+                return machine;
+              }),
+              resolveMaintenance: () => Effect.die("unexpected ownership check"),
+              streamChanges: Stream.fromPubSub(changes),
+              applyUsageLimits: () => Effect.void,
+            },
+            snapshotForCwd: () =>
+              Effect.succeed({ ...machine, slashCommands: [{ name: "local" }] }),
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          };
+          let live: ProviderInstance | undefined = instance;
+          const instances = Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+            listInstances: Effect.succeed([instance]),
+            listUnavailable: Effect.succeed([]),
+            getInstance: () => Effect.sync(() => live),
+            streamChanges: Stream.empty,
+            subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+          });
+          const manifest = Layer.succeed(ModelManifest.ModelManifest, {
+            ...(yield* ModelManifest.ModelManifest),
+            refresh: Effect.sync(() => {
+              manifestChecks++;
+              return ModelManifest.BUNDLED_MODEL_MANIFEST;
+            }),
+          });
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const read = registry.getProviders.pipe(Effect.map((providers) => providers[0]!));
+            const publish = registry.publishVersionAdvisory!;
+            const checked = yield* read;
+            const nextEvent = registry.streamChanges.pipe(
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const usage = (usedPercent: number) =>
+              Effect.gen(function* () {
+                const received = yield* nextEvent;
+                yield* PubSub.publish(changes, {
+                  ...machine,
+                  usageLimits: {
+                    checkedAt: machine.checkedAt,
+                    windows: [{ id: "session", kind: "session", label: "Session", usedPercent }],
+                  },
+                });
+                yield* Fiber.join(received);
+                yield* TestClock.adjust(0);
+              });
+            yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/project" });
+            yield* usage(25);
+            const before = yield* read;
+            const refreshes = manifestChecks;
+            const result = advisory("0.163.0");
+            const received = yield* nextEvent;
+            yield* publish({ instance, checked, advisory: result });
+            yield* Fiber.join(received);
+            yield* TestClock.adjust(0);
+            assert.deepStrictEqual(
+              yield* read,
+              withBundledCompatibility({ ...before, versionAdvisory: result }),
+            );
+            assert.equal(healthChecks, 0);
+            assert.equal(manifestChecks, refreshes);
+            assert.equal((yield* read).workspaceSnapshots?.[0]?.cwd, "/project");
+
+            yield* usage(30);
+            const current = yield* read;
+            assert.equal(current.usageLimits?.windows[0]?.usedPercent, 30);
+            assert.strictEqual(current.versionAdvisory, result);
+            yield* publish({ instance, checked, advisory: advisory("0.155.0") });
+            assert.strictEqual((yield* read).versionAdvisory, result, "late result");
+
+            live = { ...instance };
+            yield* publish({ instance, checked: current, advisory: advisory("0.164.0") });
+            assert.strictEqual((yield* read).versionAdvisory, result, "rebuilt account");
+            live = instance;
+            yield* registry.setProviderMaintenanceActionState({
+              instanceId,
+              action: "update",
+              state: {
+                status: "running",
+                startedAt: null,
+                finishedAt: null,
+                message: null,
+                output: null,
+              },
+            });
+            yield* publish({ instance, checked: current, advisory: advisory("0.165.0") });
+            assert.strictEqual((yield* read).versionAdvisory, result, "busy account");
+            const fresh = {
+              ...machine,
+              versionAdvisory: advisory("0.166.0"),
+              checkedAt: refreshedProvider.checkedAt,
+            };
+            const persisted = yield* awaitPersistedProvider(registry, fresh.checkedAt);
+            yield* PubSub.publish(changes, fresh);
+            yield* Fiber.join(persisted);
+            assert.strictEqual((yield* read).versionAdvisory, fresh.versionAdvisory);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(instances),
+                Layer.provide(manifest),
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "tabs-release-lookup-" }),
+                ),
+                Layer.provide(NodeServices.layer),
+              ),
+            ),
+          );
+        }),
+      );
 
       it.effect("persists removals across failed refreshes and registry restarts", () =>
         Effect.gen(function* () {

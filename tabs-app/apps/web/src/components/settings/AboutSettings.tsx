@@ -1,6 +1,12 @@
 import { StarIcon } from "lucide-react";
-import { ProviderUpdateSettings } from "./ProviderUpdateSettings";
-import { useCallback, useEffect, useState } from "react";
+import { ProviderUpdateSettings, useProviderMaintenanceHosts } from "./ProviderUpdateSettings";
+import { bindProviderSetup } from "./providerSetupConnection";
+import {
+  checkProviderUpdates,
+  providerCheckBlocker,
+  type ProviderCheckStatus,
+} from "./providerUpdateCheck";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBuildInfo, DesktopCodeHostState, DesktopUpdateState } from "@tabs/contracts";
 import {
   type DesktopUpdateButtonAction,
@@ -146,6 +152,106 @@ function DesktopUpdateControl({
         {desktopUpdateButtonLabel(action)}
       </Button>
     </div>
+  );
+}
+
+function ProviderUpdateActions() {
+  const t = useT();
+  const { primary, visible } = useProviderMaintenanceHosts();
+  const hosts = primary ? [primary, ...visible] : visible;
+  const eligible = hosts.filter((host) => !providerCheckBlocker(host));
+  const canCheck = eligible.length > 0;
+  const inFlight = useRef(false);
+  const [checking, setChecking] = useState(false);
+  const [results, setResults] = useState<ReadonlyMap<string, ProviderCheckStatus>>(new Map());
+  // A machine that returns to this profile must be checked again. Discard its
+  // pending entry as well so a late response cannot restore an old result.
+  useEffect(() => {
+    if (!results.size) return;
+    const visibleIds = new Set<string>(eligible.map((host) => host.environment.environmentId));
+    if ([...results.keys()].some((id) => !visibleIds.has(id))) {
+      setResults((current) => new Map([...current].filter(([id]) => visibleIds.has(id))));
+    }
+  }, [eligible, results]);
+  const messages: Record<ProviderCheckStatus, string> = {
+    checking: t("Checking providers…"),
+    "read-only": t("Read-only access."),
+    disabled: t("Provider update checks are off."),
+    unsupported: t("Update the server to check providers on demand."),
+    disconnected: t("Connection changed. Reconnect and check again."),
+    failed: t("Couldn’t check providers. Try again."),
+    empty: t("No enabled providers installed."),
+    available: t("Provider updates available."),
+    unknown: t("Some versions couldn’t be verified."),
+    checked: t("No newer versions found."),
+  };
+
+  async function check() {
+    if (inFlight.current || !canCheck) return;
+    inFlight.current = true;
+    setChecking(true);
+    setResults(new Map(eligible.map((host) => [host.environment.environmentId, "checking"])));
+    try {
+      await Promise.all(
+        eligible.map(async (host) => {
+          const id = host.environment.environmentId;
+          const result = await checkProviderUpdates(host, bindProviderSetup);
+          setResults((current) => (current.has(id) ? new Map(current).set(id, result) : current));
+        }),
+      );
+    } finally {
+      inFlight.current = false;
+      setChecking(false);
+    }
+  }
+
+  return (
+    <SettingsRow
+      title={t("Update everything")}
+      description={t(
+        "Check providers on connected machines. Review updates before installing. Tabs restarts last.",
+      )}
+      status={
+        (!canCheck || results.size > 0) && (
+          <div role="status" aria-live="polite">
+            {hosts.length === 0 && t("Connect to a machine to check providers.")}
+            {hosts.map((host) => {
+              const { environmentId, label } = host.environment;
+              const status = providerCheckBlocker(host) ?? results.get(environmentId);
+              if (!status) return null;
+              return (
+                <div
+                  key={environmentId}
+                  className={status === "failed" ? "text-destructive" : undefined}
+                >
+                  <bdi>{host === primary ? t("This machine") : label}</bdi> · {messages[status]}
+                </div>
+              );
+            })}
+          </div>
+        )
+      }
+      control={
+        <>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canCheck || checking}
+            onClick={() => void check()}
+          >
+            {checking ? t("Checking providers…") : t("Check providers now")}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            className="cursor-pointer"
+            onClick={() => useUpdateEverythingStore.getState().setOpen(true)}
+          >
+            {t("Review updates")}
+          </Button>
+        </>
+      }
+    />
   );
 }
 
@@ -405,20 +511,7 @@ export function AboutSettings() {
 
         <ProviderUpdateSettings />
 
-        <SettingsRow
-          title="Update everything"
-          description="Bring Tabs and every provider up to date in one go. Tabs restarts last."
-          control={
-            <Button
-              size="xs"
-              variant="outline"
-              className="cursor-pointer"
-              onClick={() => useUpdateEverythingStore.getState().setOpen(true)}
-            >
-              Review updates
-            </Button>
-          }
-        />
+        <ProviderUpdateActions />
 
         {isElectron ? (
           <SettingsRow

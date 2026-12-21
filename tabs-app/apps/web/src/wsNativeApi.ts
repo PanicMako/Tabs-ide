@@ -1148,6 +1148,9 @@ export function createWsNativeApi(options?: {
         const payload = await transport.request<ServerProviderUpdatedPayload>(
           WS_METHODS.serverRefreshProviders,
           { ...input, workspaceSnapshotsOnDemand: true },
+          ...(input?.checkForUpdates
+            ? ([{ connectedOnly: true, timeoutMs: 90_000 }] as const)
+            : []),
         );
         workspaceProviders = mergeProviderWorkspaceSnapshots(workspaceProviders, payload);
         if (streamConfig) streamConfig = { ...streamConfig, providers: workspaceProviders };

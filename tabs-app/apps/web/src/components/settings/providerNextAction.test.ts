@@ -43,6 +43,12 @@ describe("provider next action", () => {
       { label: "Update", command: "update" },
     );
   });
+  it("allows a managed release to be reviewed without a shell command", () => {
+    expect(providerNextAction({ ...ready, updateAvailable: true })).toMatchObject({
+      label: "Update",
+      kind: "update",
+    });
+  });
   it("offers configuration when a provider has no CLI setup command", () => {
     expect(providerNextAction({ ...ready, needsInstall: true })).toMatchObject({ label: "Set up" });
     expect(providerNextAction({ ...ready, needsAuth: true })).toMatchObject({ label: "Connect" });

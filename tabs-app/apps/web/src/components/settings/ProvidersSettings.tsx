@@ -78,6 +78,7 @@ import {
 import { useServerConfig, setServerConfig } from "~/state/settings";
 import { useSettingsViewState } from "~/state/scopedStateStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useUpdateEverythingStore } from "../updateEverythingStore";
 import { cn } from "~/lib/utils";
 import { formatRelativeTime } from "~/timestampFormat";
 import { getPinnedModels, isPinnedModel, togglePinnedModel } from "~/modelPinning";
@@ -168,7 +169,7 @@ export const PROVIDER_SETTINGS: readonly InstallProviderSettings[] = [
     icon: GrokIcon,
     binaryPlaceholder: "Grok binary path",
     binaryDescription: "Path to the Grok CLI binary",
-    installCommand: "npm install -g @vibe-kit/grok-cli",
+    installCommand: "npm install -g @xai-official/grok",
   },
   {
     provider: "opencode",
@@ -453,6 +454,17 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const serverProviders =
     props.serverProviders ?? serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
   const { copyToClipboard } = useCopyToClipboard<{ providerName: string }>();
+  const reviewUpdate = (provider: ServerProvider | undefined) => {
+    if (
+      !serverConfig?.canManageProviders ||
+      !provider ||
+      (props.environmentId && props.environmentId !== serverConfig.environment.environmentId)
+    )
+      return;
+    useUpdateEverythingStore
+      .getState()
+      .reviewProvider(serverConfig.environment.environmentId, provider.instanceId);
+  };
 
   const [settingsViewState, updateSettingsViewState] = useSettingsViewState();
   const openProviderDetails = settingsViewState.openProviderDetails as Partial<
@@ -607,9 +619,10 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         statusStyle,
         summary,
         versionLabel: getProviderVersionLabel(liveProvider?.version),
-        updatePrompt: usesManagedCodex
-          ? null
-          : getProviderUpdatePrompt(liveProvider?.versionAdvisory),
+        updatePrompt:
+          serverConfig?.canManageProviders && serverConfig.settings.enableProviderUpdateChecks
+            ? getProviderUpdatePrompt(liveProvider?.versionAdvisory)
+            : null,
         needsInstall: Boolean(
           providerConfig.enabled &&
           liveProvider &&
@@ -640,6 +653,8 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
     policy,
     draftModelOrders,
     serverProviders,
+    serverConfig?.canManageProviders,
+    serverConfig?.settings.enableProviderUpdateChecks,
     settings.providerInstances,
     providerModelPreferences,
     settings.providers,
@@ -774,7 +789,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
               needsAuth: card.needsAuth,
               installCommand: card.installCommand,
               loginCommand: card.loginCommand,
-              updateCommand: card.updatePrompt?.command,
+              updateAvailable: !!card.updatePrompt,
               needsAttention:
                 card.liveProvider?.status === "error" ||
                 card.liveProvider?.status === "warning" ||
@@ -788,7 +803,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
               status:
                 card.provider === "antigravity" && antigravityInstalling
                   ? "Installing runtime…"
-                  : `${card.summary.headline}${card.providerConfig.enabled && card.updatePrompt?.command && action?.kind !== "update" ? " · Update available" : ""}`,
+                  : `${card.summary.headline}${card.providerConfig.enabled && card.updatePrompt && action?.kind !== "update" ? " · Update available" : ""}`,
               action: action
                 ? {
                     label:
@@ -802,7 +817,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                     onClick: () => {
                       setOpenProviderDetails(() => ({ [card.provider]: true }));
                       setProviderViews((views) => ({ ...views, [card.provider]: "connection" }));
-                      if (action.command && action.kind === "install") {
+                      if (action.kind === "update") {
+                        reviewUpdate(card.liveProvider);
+                      } else if (action.command && action.kind === "install") {
                         installProvider(
                           card.provider,
                           card.liveProvider,
@@ -948,10 +965,11 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                   aria-label={`${providerDisplayName} update available`}
                                   className="inline-flex size-4 shrink-0 items-center justify-center rounded-small text-amber-600 hover:text-amber-700 dark:text-amber-500 dark:hover:text-amber-400"
                                   onClick={() =>
-                                    providerCard.updatePrompt?.command &&
-                                    copyToClipboard(providerCard.updatePrompt.command, {
-                                      providerName: providerDisplayName,
-                                    })
+                                    providerCard.updatePrompt?.command
+                                      ? copyToClipboard(providerCard.updatePrompt.command, {
+                                          providerName: providerDisplayName,
+                                        })
+                                      : reviewUpdate(providerCard.liveProvider)
                                   }
                                 >
                                   <ArrowUpCircleIcon className="size-3.5" />
@@ -959,7 +977,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                               }
                             />
                             <TooltipPopup side="top">
-                              Update available: click to copy installer command
+                              {providerCard.updatePrompt.command
+                                ? "Copy installer command"
+                                : "Review this update"}
                             </TooltipPopup>
                           </Tooltip>
                         ) : null}
@@ -1045,23 +1065,16 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         </Button>
                       ) : null}
 
-                      {providerCard.updatePrompt?.command ? (
+                      {providerCard.updatePrompt ? (
                         <Button
                           size="sm"
                           variant="outline"
                           className="h-7 gap-1.5 px-2.5 text-xs cursor-pointer"
                           disabled={providerActionBusy}
-                          onClick={() =>
-                            startProviderAction({
-                              provider: providerCard.provider,
-                              providerName: providerDisplayName,
-                              command: providerCard.updatePrompt!.command!,
-                              kind: "update",
-                            })
-                          }
+                          onClick={() => reviewUpdate(providerCard.liveProvider)}
                         >
                           <ArrowUpCircleIcon className="size-3.5" />
-                          Update
+                          Review update
                         </Button>
                       ) : null}
 

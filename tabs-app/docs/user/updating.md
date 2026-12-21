@@ -4,13 +4,23 @@ Open **Settings → About**. If several machines are connected, use **Provider u
 
 **Check for provider updates** lets Tabs look for newer versions. **Automatically update providers** starts off. Turning off checks pauses automatic updates. You can still turn automatic updates off while paused. If the machine disconnects, reconnect or choose a different machine before changing a setting.
 
+## Check now and review
+
+Choose **Check providers now** in **Update everything** to look for releases on connected machines where you can manage providers and checks are enabled. You’ll see a result for each machine. A tool that can’t report a version may need a manual check. Checking doesn’t install anything, refresh model lists or read account limits.
+
+Choose **Review updates** to see the machine, current version and available version for each installation. Accounts that share a tool appear together. Clear the checkbox for anything you want to leave alone. **Review update** on a provider card opens just that installation.
+
+Tabs runs one installer at a time on each machine. Other machines can finish independently. If a connection drops, check the installed version before trying again. If you also selected a Tabs update, the desktop restarts last. A failed provider update postpones the restart.
+
+Dismissing a release notice leaves the update in **Review updates**. A newer version can notify you again.
+
 ## When Tabs can update a tool
 
 Tabs waits until a supported release has stayed current for a full day on a running server. A restart starts a new waiting period. Replaced or withdrawn versions lose their place. Eligible installations include supported package managers and the private Codex and Antigravity runtimes managed by Tabs. Tabs must be able to request the exact version. Custom paths with unknown ownership, native self-updaters and tools with no compatible update stay manual.
 
 An automatic update waits for agents on the machine, including queued runs, approvals and background tasks. Accounts sharing a tool share the wait and the result. If an update fails, Tabs can retry once a day later. Switching off automatic updates prevents future attempts. An installer that has already started can finish even if the client disconnects.
 
-Use **Review updates** to inspect available updates. Tabs checks the account, installation and release again before updating a reviewed tool. If anything changes while you wait, reopen the review. When a tool is in use, finish the turn or answer its pending request and try again.
+Tabs checks the account, installation and release again before updating a reviewed tool. If anything changes while you wait, reopen the review. When a tool is in use, finish the turn or answer its pending request and try again.
 
 For a managed runtime, Tabs downloads and verifies a separate copy before changing the active version. Older copies can still serve existing sessions. If a different CLI takes precedence on the machine, Tabs stops offering the managed update for that account.
 

@@ -1,5 +1,10 @@
 import "../index.css";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@tabs/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProviderInstanceId,
+  type ServerConfig,
+} from "@tabs/contracts";
 import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -9,16 +14,34 @@ import { makeTestServerProvider } from "../test/serverProviderFixture";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
 import { useUpdateEverythingStore } from "./updateEverythingStore";
 
-const { updateProvider } = vi.hoisted(() => ({ updateProvider: vi.fn() }));
-vi.mock("~/connection/environmentApiRegistry", () => ({
-  environmentApi: async () => ({ server: { updateProvider } }),
+const { updateProvider, otherUpdate, remotes } = vi.hoisted(() => ({
+  updateProvider: vi.fn(),
+  otherUpdate: vi.fn(),
+  remotes: [] as ServerConfig[],
+}));
+vi.mock("./settings/ProviderUpdateSettings", () => ({
+  useProviderMaintenanceHosts: () => ({
+    primary: appAtomRegistry.get(serverConfigAtom),
+    visible: remotes,
+  }),
+}));
+vi.mock("./settings/providerSetupConnection", () => ({
+  bindProviderSetup: (config: ServerConfig) => ({
+    id: config.environment.environmentId,
+    primary: config.environment.environmentId !== "remote",
+    current: () => true,
+    read: async () => config,
+    server: () => ({
+      updateProvider: config.environment.environmentId === "remote" ? otherUpdate : updateProvider,
+    }),
+  }),
 }));
 
-it("says everything is up to date when nothing needs updating", async () => {
+it("describes visible offers without claiming every disconnected host is current", async () => {
   useUpdateEverythingStore.setState({ open: true });
   const view = await render(<UpdateEverythingDialog />);
   try {
-    await expect.element(page.getByText("Everything is up to date")).toBeVisible();
+    await expect.element(page.getByText("No updates available")).toBeVisible();
     await page.getByRole("button", { name: "Not now" }).click();
     expect(useUpdateEverythingStore.getState().open).toBe(false);
   } finally {
@@ -30,7 +53,7 @@ it("says everything is up to date when nothing needs updating", async () => {
 it.each([360, 880])("keeps versions, errors, and actions separate at %spx", async (width) => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   const previous = appAtomRegistry.get(serverConfigAtom);
-  const error = `Update failed for ${"unbrokenPath".repeat(35)}logs`;
+  const error = "Could not confirm the update. Check the installed version before trying again.";
   const latestVersion = `2.0.0+${"build".repeat(20)}`;
   const advisory = {
     status: "behind_latest" as const,
@@ -48,13 +71,18 @@ it.each([360, 880])("keeps versions, errors, and actions separate at %spx", asyn
     issues: [],
     availableEditors: [],
     settings: DEFAULT_SERVER_SETTINGS,
+    canManageProviders: true,
+    providerAccountVersions: {
+      [ProviderInstanceId.make("codex")]: "rev",
+      [ProviderInstanceId.make("copilot")]: "other",
+    },
     environment: {
       environmentId: EnvironmentId.make("update-dialog-test"),
       label: "Update dialog test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "2.0.0",
       orchestrationProtocolVersion: 2,
-      capabilities: { repositoryIdentity: false },
+      capabilities: { repositoryIdentity: false, verifiedProviderUpdates: true },
     },
     auth: {
       policy: "loopback-browser",
@@ -76,11 +104,12 @@ it.each([360, 880])("keeps versions, errors, and actions separate at %spx", asyn
       }),
       makeTestServerProvider({
         displayName: "LongProviderName".repeat(8),
-        versionAdvisory: advisory,
+        version: "1.0.0",
+        versionAdvisory: { ...advisory, installationId: "owner" },
       }),
     ],
   });
-  updateProvider.mockReset().mockRejectedValue(new Error(error));
+  updateProvider.mockReset().mockRejectedValue(new Error("private output"));
   await page.viewport(width, 420);
   useUpdateEverythingStore.getState().setOpen(true);
   const view = await render(
@@ -97,6 +126,7 @@ it.each([360, 880])("keeps versions, errors, and actions separate at %spx", asyn
     expect(updateProvider).toHaveBeenCalledExactlyOnceWith({
       provider: "codex",
       instanceId: "codex",
+      expected: { installationId: "owner", accountVersion: "rev", latestVersion },
     });
     const row = message.element().closest("li")!;
     const [name, version, status] = [...row.children];
@@ -124,3 +154,98 @@ it.each([360, 880])("keeps versions, errors, and actions separate at %spx", asyn
     await page.viewport(viewport.width, viewport.height);
   }
 });
+
+const machine = (id: string, label: string, account: string, second = false) => {
+  const row = makeTestServerProvider({
+    instanceId: account,
+    driver: "codex",
+    displayName: "Engineering",
+    version: "1.0.1",
+    versionAdvisory: {
+      currentVersion: "1.0.1",
+      latestVersion: "1.0.3",
+      canUpdate: true,
+      installationId: "same-path",
+      checkedAt: null,
+      message: null,
+      updateCommand: null,
+      status: "behind_latest",
+    },
+  });
+  return {
+    environment: {
+      environmentId: EnvironmentId.make(id),
+      label,
+      capabilities: { verifiedProviderUpdates: true },
+    },
+    canManageProviders: true,
+    providerAccountVersions: { [row.instanceId]: id + "-revision", b: "second" },
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      row,
+      ...(second
+        ? [{ ...row, instanceId: ProviderInstanceId.make("b"), displayName: "Research" }]
+        : []),
+    ],
+  } as unknown as ServerConfig;
+};
+it.each(["all", "single", "selected"])(
+  "keeps duplicate account IDs on different hosts separate and shared installs together (%s)",
+  async (mode) => {
+    const previous = appAtomRegistry.get(serverConfigAtom);
+    const primary = machine("local", "Studio", "a", true);
+    const other = machine("remote", "Office", "a");
+    const confirmed = (host: ServerConfig) => ({
+      providers: [{ ...host.providers[0], version: "1.0.3", updateState: { status: "succeeded" } }],
+    });
+    appAtomRegistry.set(serverConfigAtom, primary);
+    remotes.push(other);
+    updateProvider.mockReset().mockResolvedValue(confirmed(primary));
+    otherUpdate.mockReset().mockResolvedValue(confirmed(other));
+    if (mode === "single")
+      useUpdateEverythingStore
+        .getState()
+        .reviewProvider(other.environment.environmentId, other.providers[0]!.instanceId);
+    else useUpdateEverythingStore.getState().setOpen(true);
+    const view = await render(
+      <AppAtomRegistryProvider>
+        <UpdateEverythingDialog />
+      </AppAtomRegistryProvider>,
+    );
+    try {
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog.getByText(/Office · Codex/)).toBeVisible();
+      if (mode === "single")
+        await expect.element(dialog.getByText(/Studio/)).not.toBeInTheDocument();
+      else
+        await expect
+          .element(dialog.getByText(/Studio · 2 accounts · Engineering, Research/))
+          .toBeVisible();
+      if (mode === "selected")
+        await dialog.getByRole("checkbox", { name: "Update Codex on Studio" }).click();
+      await dialog
+        .getByRole("button", { name: mode === "all" ? "Update 2" : "Update now" })
+        .click();
+      await expect
+        .element(
+          dialog.getByText(mode === "all" ? "2 updates completed." : "One update completed."),
+        )
+        .toBeVisible();
+      expect(updateProvider).toHaveBeenCalledTimes(mode === "all" ? 1 : 0);
+      expect(otherUpdate).toHaveBeenCalledExactlyOnceWith({
+        instanceId: "a",
+        provider: "codex",
+        expected: {
+          installationId: "same-path",
+          accountVersion: "remote-revision",
+          latestVersion: "1.0.3",
+        },
+      });
+    } finally {
+      await view.unmount();
+      useUpdateEverythingStore.getState().setOpen(false);
+      remotes.length = 0;
+      appAtomRegistry.set(serverConfigAtom, previous);
+    }
+  },
+);

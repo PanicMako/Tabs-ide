@@ -7,6 +7,7 @@ import {
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateInput,
   type ServerProviderUpdateState,
+  type ServerSettings,
 } from "@tabs/contracts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
@@ -20,6 +21,7 @@ import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -33,9 +35,10 @@ import { redactSupportBundleText } from "../diagnostics/SupportBundle.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { providerAccountVersions } from "./ProviderAccountEdit.ts";
 import { stableManagedVersion } from "./managedProviderMaintenance.ts";
-import { ProviderRegistry } from "./ProviderRegistry.ts";
+import { canCheckProviderVersion, ProviderRegistry } from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
+  createProviderVersionAdvisory,
   enrichProviderSnapshotWithVersionAdvisory,
   resolveLatestProviderVersion,
 } from "./providerMaintenance.ts";
@@ -51,6 +54,7 @@ import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import type { ProviderMaintenanceCapabilities } from "./providerMaintenance.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
 import { AntigravityInstallation } from "./AntigravityInstallation.ts";
+import { CodexInstallation } from "./CodexInstallation.ts";
 import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { disallowedDriverReason } from "../policy/managedProviders.ts";
 
@@ -122,6 +126,9 @@ export type ProviderMaintenanceTarget =
     };
 
 export interface ProviderMaintenanceRunnerShape {
+  readonly checkForUpdates: (
+    instanceId?: ProviderInstanceId,
+  ) => Effect.Effect<ServerProviderUpdatedPayload>;
   readonly updateProvider: (
     target: ProviderMaintenanceTarget,
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
@@ -334,6 +341,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const gate = yield* Effect.serviceOption(ProviderInstallationGate.ProviderInstallationGate);
   const { summary: policy } = yield* ManagedPolicy;
   const antigravityInstallation = yield* Effect.serviceOption(AntigravityInstallation);
+  const codexInstallation = yield* Effect.serviceOption(CodexInstallation);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
   const httpClient = yield* HttpClient.HttpClient;
@@ -435,6 +443,169 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         );
       }),
     );
+
+  // An explicit check bypasses the ordinary installer release cache. A full
+  // refresh would also start model discovery and potentially read quota.
+  const checkForUpdates: ProviderMaintenanceRunnerShape["checkForUpdates"] = Effect.fn(
+    "ProviderMaintenanceRunner.checkForUpdates",
+  )(function* (only) {
+    const providers = yield* providerRegistry.getProviders;
+    const publish = providerRegistry.publishVersionAdvisory;
+    if (!publish || Option.isNone(settings) || Option.isNone(instances)) return { providers };
+    const registry = instances.value;
+    const readSettings = settings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const initial = yield* readSettings;
+    if (!initial?.enableProviderUpdateChecks) return { providers };
+
+    // Several accounts can use one private runtime. Let its installer own
+    // upstream throttling and wait for the same check within this request.
+    const codex = yield* Effect.cached(
+      Option.isSome(codexInstallation) ? codexInstallation.value.checkForUpdate : Effect.void,
+    );
+    const antigravity = yield* Effect.cached(
+      Option.isSome(antigravityInstallation)
+        ? antigravityInstallation.value.checkForUpdate
+        : Effect.void,
+    );
+
+    const check = Effect.fn("ProviderMaintenanceRunner.checkInstance")(function* (
+      checked: ServerProvider,
+    ) {
+      const { instanceId, driver } = checked;
+      const instance = yield* registry.getInstance(instanceId);
+      if (!instance?.enabled || instance.driverKind !== driver) return;
+      const account = (value: ServerSettings) =>
+        value.providerInstances[instanceId] ??
+        value.providers[driver as keyof ServerSettings["providers"]];
+      const isCurrent = Effect.gen(function* () {
+        const current = yield* readSettings;
+        if (
+          !current?.enableProviderUpdateChecks ||
+          !Equal.equals(account(current), account(initial)) ||
+          (yield* registry.getInstance(instanceId)) !== instance ||
+          (registry.policyDenial && (yield* registry.policyDenial(instanceId)))
+        )
+          return false;
+        const snapshot = (yield* providerRegistry.getProviders).find(
+          (p) => p.instanceId === instanceId,
+        );
+        return (
+          !!snapshot &&
+          canCheckProviderVersion(snapshot) &&
+          snapshot.driver === driver &&
+          snapshot.version === checked.version &&
+          snapshot.versionAdvisory === checked.versionAdvisory
+        );
+      });
+      if (!(yield* isCurrent)) return;
+
+      const resolve = () =>
+        providerRegistry.getProviderMaintenanceCapabilitiesForInstance(instanceId, driver, {
+          fresh: true,
+        });
+      const prior = checked.versionAdvisory?.installationId;
+      const lookup = Effect.gen(function* () {
+        const original = yield* resolve();
+        if (original.provider !== driver || !(yield* isCurrent)) return;
+        const owner = installationTargetKey(original);
+        // A replacement executable needs a new health probe to prove its
+        // installed version. Never pair its release with the old binary.
+        if (prior && prior !== owner) return null;
+        let capabilities = original;
+        let latestVersion: string | null;
+        if (original.managedRuntime) {
+          if (driver !== "codex" && driver !== "antigravity") return null;
+          yield* driver === "codex" ? codex : antigravity;
+          if (!(yield* isCurrent)) return;
+          capabilities = yield* resolve();
+          latestVersion = capabilities.latestVersion ?? null;
+        } else {
+          if (
+            !original.lookupLatestVersion &&
+            original.latestVersion === undefined &&
+            !original.packageName &&
+            !original.update &&
+            !checked.versionAdvisory?.latestVersion
+          )
+            return;
+          latestVersion = yield* resolveLatestProviderVersion(original, { fresh: true }).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          );
+          // A deferred release lookup can outlive a symlink or package manager
+          // change. Native drivers that return a version inline already checked
+          // their channel.
+          if (
+            original.lookupLatestVersion ||
+            (original.latestVersion === undefined &&
+              !original.requireVerifiedLatestVersion &&
+              (original.packageName || original.update?.executable === "brew"))
+          ) {
+            if (!(yield* isCurrent)) return;
+            capabilities = yield* resolve();
+          }
+        }
+        if (
+          capabilities.provider !== driver ||
+          installationTargetKey(capabilities) !== owner ||
+          capabilities.commandPath !== original.commandPath ||
+          capabilities.packageName !== original.packageName ||
+          capabilities.releaseChannel !== original.releaseChannel ||
+          capabilities.requireVerifiedLatestVersion !== original.requireVerifiedLatestVersion
+        )
+          return null;
+        const currentVersion = capabilities.managedRuntime
+          ? stableManagedVersion(driver, checked.version)
+          : checked.version;
+        if (
+          !currentVersion ||
+          (capabilities.managedUpdate &&
+            capabilities.managedUpdate.installedVersion !== currentVersion)
+        )
+          return null;
+        return createProviderVersionAdvisory({
+          driver,
+          currentVersion,
+          latestVersion,
+          checkedAt: yield* nowIso,
+          maintenanceCapabilities: capabilities,
+        });
+      });
+      const result = yield* lookup.pipe(
+        Effect.timeoutOrElse({ duration: "25 seconds", orElse: () => Effect.succeed(null) }),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not check a provider release", { driver }).pipe(
+                Effect.as(null),
+              ),
+        ),
+      );
+      if (result === undefined || !(yield* isCurrent)) return;
+      // A timeout is not a successful recheck of a stale offer. Keep the old
+      // installation identity until a health probe observes its replacement.
+      const advisory = result ?? {
+        ...createProviderVersionAdvisory({
+          driver,
+          currentVersion: checked.version,
+          checkedAt: yield* nowIso,
+        }),
+        ...(prior ? { installationId: prior } : {}),
+      };
+      yield* publish({ instance, checked, advisory });
+    });
+
+    yield* Effect.forEach(
+      providers.filter(
+        (p) =>
+          (only === undefined || only === p.instanceId) &&
+          canCheckProviderVersion(p) &&
+          disallowedDriverReason(policy, p.driver) === undefined,
+      ),
+      check,
+      { concurrency: 4, discard: true },
+    );
+    return { providers: yield* providerRegistry.getProviders };
+  });
 
   const updateProvider: ProviderMaintenanceRunnerShape["updateProvider"] = Effect.fn(
     "ProviderMaintenanceRunner.updateProvider",
@@ -1073,6 +1244,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   });
 
   return ProviderMaintenanceRunner.of({
+    checkForUpdates,
     updateProvider,
     installProvider,
   });

@@ -2368,6 +2368,7 @@ export interface LocalApi {
     ) => Promise<ProviderRuntimeModeLimitsResult>;
     refreshProviders: (input?: {
       readonly instanceId?: ProviderInstanceId;
+      readonly checkForUpdates?: boolean;
       readonly cwd?: string;
     }) => Promise<ServerProviderUpdatedPayload>;
     updateProvider: (input: ServerProviderUpdateInput) => Promise<ServerProviderUpdatedPayload>;

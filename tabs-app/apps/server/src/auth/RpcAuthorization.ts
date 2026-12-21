@@ -535,6 +535,13 @@ const providerManagementMethods = new Set<string>([
 
 export function requiresProviderManagement(method: string, payload: unknown): boolean {
   if (providerManagementMethods.has(method)) return true;
+  if (method === WS_METHODS.serverRefreshProviders)
+    return (
+      !!payload &&
+      typeof payload === "object" &&
+      "checkForUpdates" in payload &&
+      payload.checkForUpdates === true
+    );
   if (method !== WS_METHODS.serverUpdateSettings || !payload || typeof payload !== "object")
     return false;
   if ("providerInstanceMutation" in payload && payload.providerInstanceMutation !== undefined)

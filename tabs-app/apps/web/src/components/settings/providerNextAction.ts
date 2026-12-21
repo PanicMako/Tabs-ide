@@ -5,6 +5,7 @@ export interface ProviderNextActionInput {
   installCommand?: string | null | undefined;
   loginCommand?: string | null | undefined;
   updateCommand?: string | null | undefined;
+  updateAvailable?: boolean;
   needsAttention: boolean;
 }
 
@@ -43,7 +44,7 @@ export function providerNextAction(input: ProviderNextActionInput) {
       command: input.loginCommand,
     };
   }
-  if (input.updateCommand) {
+  if (input.updateAvailable || input.updateCommand) {
     return { label: "Update", kind: "update" as const, command: input.updateCommand };
   }
   if (input.needsAttention) return { label: "Check", kind: "check" as const, command: null };

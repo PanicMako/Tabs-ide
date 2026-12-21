@@ -692,6 +692,16 @@ describe("wsNativeApi", () => {
     expect(requestMock).toHaveBeenCalledWith(WS_METHODS.assetsCreateUrl, input);
   });
 
+  it("pins an explicit release check to the active connection without forcing model discovery", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    requestMock.mockResolvedValue({ providers: [] });
+    await createWsNativeApi().server.refreshProviders({ checkForUpdates: true });
+    expect(requestMock).toHaveBeenCalledWith(
+      WS_METHODS.serverRefreshProviders,
+      { checkForUpdates: true, workspaceSnapshotsOnDemand: true },
+      { connectedOnly: true, timeoutMs: 90_000 },
+    );
+  });
   it("forwards workspace provider refresh inputs", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     requestMock.mockResolvedValue({ providers: [] });

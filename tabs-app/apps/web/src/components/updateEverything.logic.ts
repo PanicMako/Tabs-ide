@@ -1,90 +1,211 @@
-import type { DesktopUpdateState, ProviderDriverKind, ServerProvider } from "@tabs/contracts";
-import { collectProviderUpdateCandidates } from "../providerUpdateNotification";
+// Machine-scoped provider review adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+import {
+  PROVIDER_DISPLAY_NAMES,
+  type DesktopBridge,
+  type DesktopUpdateState,
+  type EnvironmentId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ServerConfig,
+  type ServerProvider,
+  type ServerProviderUpdateState,
+} from "@tabs/contracts";
 import { resolveDesktopUpdateButtonAction } from "./desktopUpdate.logic";
 
-export type UpdateItem =
-  | {
-      readonly kind: "provider";
-      readonly id: string;
-      readonly label: string;
-      readonly from: string | null;
-      readonly to: string;
-      readonly driver: ProviderDriverKind;
-      readonly canUpdate: boolean;
-    }
-  | {
-      readonly kind: "app";
-      readonly id: "app";
-      readonly label: string;
-      readonly from: string | null;
-      readonly to: string;
-      /** Downloaded updates only need the restart; available ones download first. */
-      readonly needsDownload: boolean;
-    };
-
+export interface ProviderUpdateItem {
+  readonly kind: "provider";
+  /** Stable for display and dismissal only. Never route a command with this key. */
+  readonly id: string;
+  readonly environmentId: EnvironmentId;
+  readonly machine: string;
+  readonly instanceId: ProviderInstanceId;
+  readonly instanceIds: readonly ProviderInstanceId[];
+  readonly accountCount: number;
+  readonly driver: ProviderDriverKind;
+  readonly label: string;
+  readonly accountNames: readonly string[];
+  readonly from: string | null;
+  readonly to: string;
+  readonly canUpdate: boolean;
+  readonly reason?: string;
+  readonly state?: ServerProviderUpdateState;
+  readonly installationId?: string;
+  readonly accountVersion?: string;
+}
+type AppUpdateItem = {
+  readonly kind: "app";
+  readonly id: "app";
+  readonly label: string;
+  readonly from: string | null;
+  readonly to: string;
+  readonly needsDownload: boolean;
+};
+export type UpdateItem = ProviderUpdateItem | AppUpdateItem;
 export type UpdateItemStatus = "pending" | "running" | "done" | "failed" | "skipped";
-
 export interface UpdateItemResult {
   readonly status: UpdateItemStatus;
   readonly message?: string;
 }
 
-/** Providers first and the app last, because installing the app update restarts Tabs. */
-export function buildUpdateEverythingItems(
-  desktop: DesktopUpdateState | null,
-  providers: ReadonlyArray<ServerProvider>,
-): ReadonlyArray<UpdateItem> {
-  const providerByInstance = new Map(
-    providers.map((provider) => [String(provider.instanceId), provider]),
-  );
-  const items: UpdateItem[] = [];
-  for (const candidate of collectProviderUpdateCandidates(providers)) {
-    const provider = providerByInstance.get(candidate.instanceId);
-    if (!provider) continue;
-    items.push({
-      kind: "provider",
-      id: candidate.instanceId,
-      label: candidate.displayName,
-      from: candidate.currentVersion,
-      to: candidate.latestVersion,
-      driver: provider.driver,
-      canUpdate: provider.versionAdvisory?.canUpdate === true,
-    });
-  }
-  if (desktop?.enabled) {
-    const action = resolveDesktopUpdateButtonAction(desktop);
-    const to = action === "install" ? desktop.downloadedVersion : desktop.availableVersion;
-    if (action !== "none" && to) {
-      items.push({
-        kind: "app",
-        id: "app",
-        label: "Tabs",
-        from: desktop.currentVersion,
+function nameOf(p: ServerProvider) {
+  return p.displayName?.trim() || PROVIDER_DISPLAY_NAMES[p.driver] || p.driver;
+}
+function isBusy(p: ServerProvider) {
+  return p.updateState?.status === "queued" || p.updateState?.status === "running";
+}
+
+/** Keep accounts in a single row only when the server proves they share the same installation. */
+export function buildProviderUpdateItems(
+  hosts: readonly ServerConfig[],
+): readonly ProviderUpdateItem[] {
+  const items: ProviderUpdateItem[] = [];
+  const seen = new Set<EnvironmentId>();
+  for (const host of hosts) {
+    const { environment, settings, canManageProviders, providerAccountVersions: versions } = host;
+    const { environmentId } = environment;
+    if (seen.has(environmentId) || !settings.enableProviderUpdateChecks || !canManageProviders)
+      continue;
+    seen.add(environmentId);
+    const allowed = host.managedPolicy?.limits?.providers?.allowedDrivers;
+    const groups = new Map<string, ServerProvider[]>();
+    for (const p of host.providers) {
+      if (!p.enabled || !p.installed || (allowed && !allowed.includes(p.driver))) continue;
+      const owner = p.versionAdvisory?.installationId;
+      const key = JSON.stringify([
+        environmentId,
+        p.driver,
+        owner ? "installation" : "account",
+        owner ?? p.instanceId,
+      ]);
+      const group = groups.get(key);
+      if (group) group.push(p);
+      else groups.set(key, [p]);
+    }
+    const rows: ProviderUpdateItem[] = [];
+    for (const [id, accounts] of groups) {
+      accounts.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+      const offered = accounts.find(
+        (p) => p.versionAdvisory?.status === "behind_latest" && p.versionAdvisory.latestVersion,
+      );
+      const advisory = offered?.versionAdvisory;
+      if (!offered || !advisory?.latestVersion) continue;
+      const { driver, instanceId } = offered;
+      const { installationId, currentVersion: from, latestVersion: to } = advisory;
+      const accountVersion = versions?.[instanceId];
+      const busy = accounts.find(isBusy);
+      const state = busy?.updateState ?? offered.updateState;
+      const incompatible = accounts.some(
+        (p) =>
+          p.compatibilityAdvisory?.latestVersionStatus === "broken" ||
+          p.compatibilityAdvisory?.latestVersionStatus === "unsupported",
+      );
+      const stale = accounts.some(
+        (p) =>
+          p.availability === "unavailable" ||
+          !p.version ||
+          p.versionAdvisory?.currentVersion !== from ||
+          p.versionAdvisory.latestVersion !== to ||
+          p.versionAdvisory.status !== "behind_latest",
+      );
+      const reason = busy
+        ? busy.updateState?.status === "running"
+          ? "Updating on this machine…"
+          : "Queued on this machine…"
+        : incompatible
+          ? "This release is incompatible with this version of Tabs."
+          : stale || !from || new Set(accounts.map((p) => p.instanceId)).size !== accounts.length
+            ? "Check for updates again to verify these accounts."
+            : !environment.capabilities.verifiedProviderUpdates
+              ? "Update this machine’s Tabs server to enable verified updates."
+              : !installationId ||
+                  !accountVersion ||
+                  accounts.some((p) => !p.versionAdvisory?.canUpdate || !versions?.[p.instanceId])
+                ? "Update manually"
+                : undefined;
+      rows.push({
+        kind: "provider",
+        id,
+        environmentId,
+        machine: environment.label,
+        instanceId,
+        driver,
+        instanceIds: accounts.map((p) => p.instanceId),
+        accountNames: accounts.map(nameOf),
+        accountCount: accounts.length,
+        label: accounts.length > 1 ? (PROVIDER_DISPLAY_NAMES[driver] ?? driver) : nameOf(offered),
+        from,
         to,
-        needsDownload: action === "download",
+        canUpdate: !reason,
+        ...(reason ? { reason } : {}),
+        ...(state ? { state } : {}),
+        ...(installationId ? { installationId } : {}),
+        ...(accountVersion ? { accountVersion } : {}),
       });
     }
+    items.push(...rows.sort((a, b) => a.instanceId.localeCompare(b.instanceId)));
   }
   return items;
 }
 
+function appOffer(desktop: DesktopUpdateState | null): AppUpdateItem | null {
+  if (!desktop?.enabled) return null;
+  const action = resolveDesktopUpdateButtonAction(desktop);
+  const to = action === "install" ? desktop.downloadedVersion : desktop.availableVersion;
+  if (action === "none" || !to) return null;
+  return {
+    kind: "app",
+    id: "app",
+    label: "Tabs",
+    from: desktop.currentVersion,
+    to,
+    needsDownload: action === "download",
+  };
+}
+export function buildUpdateEverythingItems(
+  desktop: DesktopUpdateState | null,
+  hosts: readonly ServerConfig[],
+): readonly UpdateItem[] {
+  const app = appOffer(desktop);
+  const providers = buildProviderUpdateItems(hosts);
+  return app ? [...providers, app] : providers;
+}
+
+export async function runReviewedAppUpdate(
+  item: AppUpdateItem,
+  bridge: Pick<DesktopBridge, "getUpdateState" | "downloadUpdate" | "installUpdate"> | undefined,
+) {
+  if (!bridge) throw new Error("App updates are only available in the desktop app.");
+  const current = appOffer(await bridge.getUpdateState());
+  if (!current || current.from !== item.from || current.to !== item.to)
+    throw new Error("The app update changed. Review updates again.");
+  if (current.needsDownload) {
+    if (!item.needsDownload)
+      throw new Error("The download is no longer available. Review updates again.");
+    const downloaded = await bridge.downloadUpdate();
+    if (
+      !downloaded.accepted ||
+      !downloaded.completed ||
+      downloaded.state.downloadedVersion !== item.to
+    ) {
+      throw new Error("Tabs could not confirm the download. Check for updates again.");
+    }
+  }
+  const ready = appOffer(await bridge.getUpdateState());
+  if (!ready || ready.needsDownload || ready.to !== item.to || ready.from !== item.from)
+    throw new Error("The app update changed. Review updates again.");
+  const installed = await bridge.installUpdate();
+  if (!installed.accepted || !installed.completed)
+    throw new Error("Tabs could not start the restart. Try again from About.");
+}
+
 export interface UpdateEverythingRunners {
-  readonly updateProvider: (item: Extract<UpdateItem, { kind: "provider" }>) => Promise<void>;
-  /** Downloads if needed, then installs and restarts. Resolves only if the restart did not happen. */
-  readonly updateApp: (item: Extract<UpdateItem, { kind: "app" }>) => Promise<void>;
+  readonly updateProvider: (item: ProviderUpdateItem) => Promise<void>;
+  readonly updateApp: (item: AppUpdateItem) => Promise<void>;
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : "The update did not finish.";
-}
-
-/**
- * Runs every update in order and reports each one's status as it goes. One failure never stops
- * the other providers, but it does hold back the app restart: restarting would hide the failure
- * and drop the running agents, so the app waits until the providers are sorted out.
- */
+/** Serialize shared package managers on each host. Other machines need not wait for its installers. */
 export async function runUpdateEverything(
-  items: ReadonlyArray<UpdateItem>,
+  items: readonly UpdateItem[],
   runners: UpdateEverythingRunners,
   onStatus: (id: string, result: UpdateItemResult) => void,
 ): Promise<ReadonlyMap<string, UpdateItemResult>> {
@@ -93,30 +214,49 @@ export async function runUpdateEverything(
     results.set(id, result);
     onStatus(id, result);
   };
-  const actionable = items.filter((item) => item.kind === "app" || item.canUpdate);
-  for (const item of actionable) set(item.id, { status: "pending" });
-  let providerFailed = false;
-  for (const item of actionable) {
-    if (item.kind === "app" && providerFailed) {
-      set(item.id, {
-        status: "skipped",
-        message: "Held back so a failed provider update is not hidden by the restart.",
-      });
+  const queues = new Map<EnvironmentId, ProviderUpdateItem[]>();
+  let app: AppUpdateItem | undefined;
+  for (const item of items) {
+    if (item.kind === "provider" && !item.canUpdate) continue;
+    if (results.has(item.id)) continue;
+    set(item.id, { status: "pending" });
+    if (item.kind === "app") {
+      app = item;
       continue;
     }
+    const queue = queues.get(item.environmentId);
+    if (queue) queue.push(item);
+    else queues.set(item.environmentId, [item]);
+  }
+  const perform = async (item: UpdateItem) => {
     set(item.id, { status: "running" });
     try {
       if (item.kind === "provider") await runners.updateProvider(item);
       else await runners.updateApp(item);
       set(item.id, { status: "done" });
     } catch (error) {
-      if (item.kind === "provider") providerFailed = true;
-      set(item.id, { status: "failed", message: messageOf(error) });
+      set(item.id, {
+        status: "failed",
+        message:
+          error instanceof Error && error.message ? error.message : "The update did not finish.",
+      });
     }
+  };
+  const pending = queues.values();
+  const worker = async () => {
+    for (const queue of pending) for (const item of queue) await perform(item);
+  };
+  await Promise.all(Array.from({ length: Math.min(4, queues.size) }, worker));
+  if (app) {
+    if ([...results.values()].some((r) => r.status === "failed"))
+      set(app.id, {
+        status: "skipped",
+        message: "Restart postponed. Review the failed provider update first.",
+      });
+    else await perform(app);
   }
   return results;
 }
-
-export function describeUpdateItem(item: UpdateItem): string {
-  return item.from ? `${item.from} → ${item.to}` : item.to;
+export function describeUpdateItem(item: UpdateItem) {
+  return item.from ? item.from + " → " + item.to : item.to;
 }

@@ -251,6 +251,16 @@ it.effect(
       expect(
         RpcAuthorization.requiresProviderManagement(WS_METHODS.serverRefreshProviders, {}),
       ).toBe(false);
+      expect(
+        RpcAuthorization.requiresProviderManagement(WS_METHODS.serverRefreshProviders, {
+          checkForUpdates: true,
+        }),
+      ).toBe(true);
+      expect(
+        RpcAuthorization.requiresProviderManagement(WS_METHODS.serverRefreshProviders, {
+          checkForUpdates: false,
+        }),
+      ).toBe(false);
     }).pipe(Effect.scoped),
 );
 
