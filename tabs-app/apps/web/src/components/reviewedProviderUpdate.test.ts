@@ -57,7 +57,7 @@ function host(providers: readonly ServerProvider[] = [before]) {
     environment: {
       environmentId: office,
       label: "Office",
-      capabilities: { verifiedProviderUpdates: true },
+      capabilities: { verifiedProviderUpdates: true, verifiedSharedProviderUpdates: true },
     },
     canManageProviders: true,
     providerAccountVersions: Object.fromEntries(providers.map((p) => [p.instanceId, "revision"])),
@@ -157,6 +157,70 @@ it("never redirects a disconnected, wrong-machine or manual review", async () =>
   await expect(f.run()).rejects.toThrow();
   expect(f.read).not.toHaveBeenCalled();
   expect(f.update).not.toHaveBeenCalled();
+});
+
+function sharedHost() {
+  return {
+    ...host([before, { ...before, instanceId: personal }]),
+    providerAccountVersions: { [account]: "work-revision", [personal]: "personal-revision" },
+  };
+}
+
+it("sends only the reviewed installation’s revisions even when provider order changes", async () => {
+  const config = sharedHost();
+  const f = fixture({
+    ...config,
+    providerAccountVersions: {
+      ...config.providerAccountVersions,
+      [ProviderInstanceId.make("other")]: "unrelated",
+    },
+  });
+  f.read.mockResolvedValue({ ...config, providers: [...config.providers].reverse() });
+  await f.run();
+  expect(f.update).toHaveBeenCalledExactlyOnceWith({
+    provider: codex,
+    instanceId: personal,
+    expected: {
+      installationId: offer.installationId,
+      latestVersion: offer.latestVersion,
+      accountVersion: "personal-revision",
+      accountVersions: { [account]: "work-revision", [personal]: "personal-revision" },
+    },
+  });
+});
+
+it("stops when a sibling account is replaced under the same ID after review", async () => {
+  const config = sharedHost();
+  const f = fixture(config);
+  expect(f.item.instanceId).toBe(personal);
+  f.read.mockResolvedValue({
+    ...config,
+    providerAccountVersions: { ...config.providerAccountVersions, [account]: "new" },
+  });
+  await expect(f.run()).rejects.toThrow(/Review updates again/u);
+  expect(f.update).not.toHaveBeenCalled();
+});
+
+it("requires shared review support until dispatch and keeps single-account updates available", async () => {
+  const config = sharedHost();
+  const f = fixture(config);
+  const environment = {
+    ...config.environment,
+    capabilities: { ...config.environment.capabilities, verifiedSharedProviderUpdates: false },
+  };
+  const old = { ...config, environment };
+  expect(buildProviderUpdateItems([old])[0]).toMatchObject({
+    canUpdate: false,
+    accountCount: 2,
+    reason: expect.stringContaining("Tabs server"),
+  });
+  f.read.mockResolvedValue(old);
+  await expect(f.run()).rejects.toThrow(/Review updates again/u);
+  expect(f.update).not.toHaveBeenCalled();
+
+  const single = fixture({ ...host(), environment });
+  await single.run();
+  expect(single.update.mock.calls[0]![0].expected).not.toHaveProperty("accountVersions");
 });
 
 const live = host();

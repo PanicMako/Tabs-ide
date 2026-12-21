@@ -178,6 +178,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   vendorCliInstall: Schema.optionalKey(Schema.Boolean),
   /** The server checks the reviewed installation, account revision and release before updating. */
   verifiedProviderUpdates: Schema.optionalKey(Schema.Boolean),
+  /** A shared update checks the entire reviewed set of accounts before installation. */
+  verifiedSharedProviderUpdates: Schema.optionalKey(Schema.Boolean),
   /** An explicit CLI release check need not rediscover models or refresh account quotas. */
   providerUpdateChecks: Schema.optionalKey(Schema.Boolean),
   /** Server persists model mappings and folds mapped usage into the target model. */

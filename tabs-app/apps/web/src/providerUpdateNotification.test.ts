@@ -44,7 +44,7 @@ function host(label = "Office", providers: readonly ServerProvider[] = [account(
     environment: {
       environmentId: EnvironmentId.make(label),
       label,
-      capabilities: { verifiedProviderUpdates: true },
+      capabilities: { verifiedProviderUpdates: true, verifiedSharedProviderUpdates: true },
     },
     canManageProviders: true,
     providers,

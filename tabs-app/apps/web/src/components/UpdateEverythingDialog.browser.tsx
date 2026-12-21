@@ -176,7 +176,7 @@ const machine = (id: string, label: string, account: string, second = false) => 
     environment: {
       environmentId: EnvironmentId.make(id),
       label,
-      capabilities: { verifiedProviderUpdates: true },
+      capabilities: { verifiedProviderUpdates: true, verifiedSharedProviderUpdates: true },
     },
     canManageProviders: true,
     providerAccountVersions: { [row.instanceId]: id + "-revision", b: "second" },
@@ -189,6 +189,47 @@ const machine = (id: string, label: string, account: string, second = false) => 
     ],
   } as unknown as ServerConfig;
 };
+
+it("keeps a shared review read-only on an older host even when opened from the second account", async () => {
+  const previous = appAtomRegistry.get(serverConfigAtom);
+  const host = machine("remote", "Office", "a", true);
+  remotes.push({
+    ...host,
+    environment: {
+      ...host.environment,
+      capabilities: { repositoryIdentity: false, verifiedProviderUpdates: true },
+    },
+  });
+  otherUpdate.mockReset();
+  appAtomRegistry.set(serverConfigAtom, machine("local", "Studio", "a"));
+  useUpdateEverythingStore
+    .getState()
+    .reviewProvider(host.environment.environmentId, host.providers[1]!.instanceId);
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <UpdateEverythingDialog />
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const dialog = page.getByRole("dialog", { name: "Review update" });
+    await expect
+      .element(dialog.getByText(/Office · 2 accounts · Engineering, Research/))
+      .toBeVisible();
+    await expect.element(dialog.getByText(/Update this machine’s Tabs server/)).toBeVisible();
+    await expect.element(dialog.getByText(/Studio/)).not.toBeInTheDocument();
+    await expect.element(dialog.getByRole("checkbox")).not.toBeInTheDocument();
+    await expect
+      .element(dialog.getByRole("button", { name: "Update now" }))
+      .not.toBeInTheDocument();
+    expect(otherUpdate).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    useUpdateEverythingStore.getState().setOpen(false);
+    remotes.length = 0;
+    appAtomRegistry.set(serverConfigAtom, previous);
+  }
+});
+
 it.each(["all", "single", "selected"])(
   "keeps duplicate account IDs on different hosts separate and shared installs together (%s)",
   async (mode) => {
@@ -232,6 +273,18 @@ it.each(["all", "single", "selected"])(
         )
         .toBeVisible();
       expect(updateProvider).toHaveBeenCalledTimes(mode === "all" ? 1 : 0);
+      if (mode === "all") {
+        expect(updateProvider).toHaveBeenCalledExactlyOnceWith({
+          instanceId: "a",
+          provider: "codex",
+          expected: {
+            installationId: "same-path",
+            accountVersion: "local-revision",
+            accountVersions: { a: "local-revision", b: "second" },
+            latestVersion: "1.0.3",
+          },
+        });
+      }
       expect(otherUpdate).toHaveBeenCalledExactlyOnceWith({
         instanceId: "a",
         provider: "codex",

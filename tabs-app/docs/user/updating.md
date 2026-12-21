@@ -10,6 +10,8 @@ Choose **Check providers now** in **Update everything** to look for releases on 
 
 Choose **Review updates** to see the machine, current version and available version for each installation. Accounts that share a tool appear together. Clear the checkbox for anything you want to leave alone. **Review update** on a provider card opens just that installation.
 
+If you add, replace or reconfigure an account in the group while an update is waiting, run the check again and review the new list. Each account must confirm the same release for automatic updates. If a connected server can only verify one account, update that server before using shared updates.
+
 Tabs runs one installer at a time on each machine. Other machines can finish independently. If a connection drops, check the installed version before trying again. If you also selected a Tabs update, the desktop restarts last. A failed provider update postpones the restart.
 
 Dismissing a release notice leaves the update in **Review updates**. A newer version can notify you again.

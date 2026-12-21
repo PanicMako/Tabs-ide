@@ -97,6 +97,13 @@ it("preserves checked provider updates and rejects incomplete review data", () =
   const expected = { accountVersion: "v1", installationId: "local", latestVersion: "1.2.0" };
   expect(decode(legacy)).toEqual(legacy);
   expect(decode({ ...legacy, expected, command: "other" })).toEqual({ ...legacy, expected });
+  const shared = { ...expected, accountVersions: { team: "v1", personal: "v2" } };
+  expect(decode({ ...legacy, expected: shared }).expected).toEqual(shared);
+  for (const personal of ["", "x".repeat(129), 47]) {
+    expect(() =>
+      decode({ ...legacy, expected: { ...expected, accountVersions: { team: "v1", personal } } }),
+    ).toThrow();
+  }
   expect(() => decode({ ...legacy, expected: { ...expected, accountVersion: "" } })).toThrow();
   expect(() => decode({ ...legacy, expected: { installationId: "local" } })).toThrow();
 });

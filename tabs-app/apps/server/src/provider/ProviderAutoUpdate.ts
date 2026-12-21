@@ -30,17 +30,41 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   const now = yield* Clock.currentTimeMillis;
   const releases = new Map<string, { account: ServerProvider; version: string }>();
   const blocked = new Set<string>();
-  for (const account of yield* registry.refresh()) {
-    if (!account.enabled || !account.installed || !account.version) continue;
+  const owners = new Map<string, string | null>();
+  const accounts = (yield* registry.refresh()).filter((p) => p.enabled && p.installed);
+  const drivers = new Set(
+    accounts
+      .filter(
+        (p) =>
+          p.version && p.versionAdvisory?.canUpdate && p.versionAdvisory.status === "behind_latest",
+      )
+      .map((p) => p.driver),
+  );
+  for (const account of accounts) {
+    if (!drivers.has(account.driver)) continue;
     const advisory = account.versionAdvisory;
-    if (!advisory?.canUpdate) continue;
     const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
       account.instanceId,
       account.driver,
     );
-    const id = installationTargetKey(capabilities);
-    if (!id || !capabilities.commandPath) continue;
-    const version = advisory.latestVersion?.replace(/^v/, "");
+    // Resolve siblings even when their version probe failed. Losing ownership
+    // or finding two installers for one executable invalidates the whole wait.
+    const id = capabilities.commandPath ? installationTargetKey(capabilities) : null;
+    if (advisory?.installationId && advisory.installationId !== id) {
+      blocked.add(advisory.installationId);
+      if (id) blocked.add(id);
+    }
+    if (capabilities.commandPath) {
+      const path = JSON.stringify([account.driver, capabilities.commandPath]);
+      const owner = owners.get(path);
+      if (owner === undefined) owners.set(path, id);
+      else if (owner !== id) {
+        if (owner) blocked.add(owner);
+        if (id) blocked.add(id);
+      }
+    }
+    if (!id || blocked.has(id)) continue;
+    const version = advisory?.latestVersion?.replace(/^v/, "");
     const previous = releases.get(id);
     const compatibility = account.compatibilityAdvisory?.latestVersionStatus;
     const managed =
@@ -52,10 +76,11 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     // No global "latest" installs. Only the precise verified release that completed
     // the waiting period is eligible, and all accounts sharing it must agree.
     if (
+      !account.version ||
+      !advisory?.canUpdate ||
       !version ||
       advisory.status !== "behind_latest" ||
       capabilities.provider !== account.driver ||
-      (!!advisory.installationId && advisory.installationId !== id) ||
       (!managed && !makeTargetedProviderUpdateAction(capabilities, version)) ||
       compatibility === "broken" ||
       compatibility === "unsupported" ||

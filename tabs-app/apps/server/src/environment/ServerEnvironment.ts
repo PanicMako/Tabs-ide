@@ -267,6 +267,7 @@ export const make = Effect.gen(function* () {
       autoUpdateProviders: true,
       vendorCliInstall: true,
       verifiedProviderUpdates: true,
+      verifiedSharedProviderUpdates: true,
       providerUpdateChecks: true,
       usageModelAliases: true,
       threadPinning: true,

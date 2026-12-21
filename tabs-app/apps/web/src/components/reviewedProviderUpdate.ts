@@ -34,7 +34,7 @@ function stillOffered(config: ServerConfig, item: ProviderUpdateItem) {
   const live = buildProviderUpdateItems([config]).find(
     (row) => row.instanceId === item.instanceId && row.driver === item.driver,
   );
-  // A newly linked account also changes the scope of a shared update.
+  // Linking an account or replacing one under the same ID invalidates a shared review.
   return (
     live?.canUpdate === true &&
     live.environmentId === item.environmentId &&
@@ -44,7 +44,10 @@ function stillOffered(config: ServerConfig, item: ProviderUpdateItem) {
     live.to === item.to &&
     live.accountCount === item.accountCount &&
     live.instanceIds.length === item.instanceIds.length &&
-    live.instanceIds.every((id) => item.instanceIds.includes(id))
+    live.instanceIds.every(
+      (id) =>
+        item.instanceIds.includes(id) && live.accountVersions?.[id] === item.accountVersions?.[id],
+    )
   );
 }
 
@@ -53,7 +56,7 @@ export async function runReviewedProviderUpdate(
   item: ProviderUpdateItem,
   binding: ProviderSetupBinding | null,
 ): Promise<void> {
-  const { installationId, accountVersion, instanceId, driver, to } = item;
+  const { installationId, accountVersion, accountVersions, instanceId, driver, to } = item;
   if (
     !item.canUpdate ||
     !installationId ||
@@ -95,7 +98,12 @@ export async function runReviewedProviderUpdate(
       server.updateProvider({
         provider: driver,
         instanceId,
-        expected: { installationId, accountVersion, latestVersion: to },
+        expected: {
+          installationId,
+          accountVersion,
+          ...(accountVersions ? { accountVersions } : {}),
+          latestVersion: to,
+        },
       }),
       lost,
     ]);

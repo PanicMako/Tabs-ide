@@ -31,6 +31,7 @@ export interface ProviderUpdateItem {
   readonly state?: ServerProviderUpdateState;
   readonly installationId?: string;
   readonly accountVersion?: string;
+  readonly accountVersions?: Readonly<Record<ProviderInstanceId, string>>;
 }
 type AppUpdateItem = {
   readonly kind: "app";
@@ -52,6 +53,20 @@ function nameOf(p: ServerProvider) {
 }
 function isBusy(p: ServerProvider) {
   return p.updateState?.status === "queued" || p.updateState?.status === "running";
+}
+
+/** Snapshot only the accounts sharing this installation, including the one used for dispatch. */
+function installationVersions(
+  accounts: readonly ServerProvider[],
+  versions: ServerConfig["providerAccountVersions"],
+) {
+  const reviewed: Record<ProviderInstanceId, string> = {};
+  for (const { instanceId } of accounts) {
+    const version = versions?.[instanceId];
+    if (typeof version !== "string" || !version) return;
+    reviewed[instanceId] = version;
+  }
+  return reviewed;
 }
 
 /** Keep accounts in a single row only when the server proves they share the same installation. */
@@ -91,7 +106,9 @@ export function buildProviderUpdateItems(
       if (!offered || !advisory?.latestVersion) continue;
       const { driver, instanceId } = offered;
       const { installationId, currentVersion: from, latestVersion: to } = advisory;
-      const accountVersion = versions?.[instanceId];
+      const accountVersions = installationVersions(accounts, versions);
+      const accountVersion = accountVersions?.[instanceId];
+      const shared = accounts.length > 1;
       const busy = accounts.find(isBusy);
       const state = busy?.updateState ?? offered.updateState;
       const incompatible = accounts.some(
@@ -115,11 +132,12 @@ export function buildProviderUpdateItems(
           ? "This release is incompatible with this version of Tabs."
           : stale || !from || new Set(accounts.map((p) => p.instanceId)).size !== accounts.length
             ? "Check for updates again to verify these accounts."
-            : !environment.capabilities.verifiedProviderUpdates
+            : !environment.capabilities.verifiedProviderUpdates ||
+                (shared && !environment.capabilities.verifiedSharedProviderUpdates)
               ? "Update this machine’s Tabs server to enable verified updates."
               : !installationId ||
                   !accountVersion ||
-                  accounts.some((p) => !p.versionAdvisory?.canUpdate || !versions?.[p.instanceId])
+                  accounts.some((p) => !p.versionAdvisory?.canUpdate)
                 ? "Update manually"
                 : undefined;
       rows.push({
@@ -132,7 +150,7 @@ export function buildProviderUpdateItems(
         instanceIds: accounts.map((p) => p.instanceId),
         accountNames: accounts.map(nameOf),
         accountCount: accounts.length,
-        label: accounts.length > 1 ? (PROVIDER_DISPLAY_NAMES[driver] ?? driver) : nameOf(offered),
+        label: shared ? (PROVIDER_DISPLAY_NAMES[driver] ?? driver) : nameOf(offered),
         from,
         to,
         canUpdate: !reason,
@@ -140,6 +158,7 @@ export function buildProviderUpdateItems(
         ...(state ? { state } : {}),
         ...(installationId ? { installationId } : {}),
         ...(accountVersion ? { accountVersion } : {}),
+        ...(shared && accountVersions ? { accountVersions } : {}),
       });
     }
     items.push(...rows.sort((a, b) => a.instanceId.localeCompare(b.instanceId)));

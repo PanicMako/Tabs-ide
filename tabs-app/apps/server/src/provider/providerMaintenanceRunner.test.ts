@@ -1275,6 +1275,122 @@ it.effect(
   },
 );
 
+it.effect("restarts the automatic wait when a shared account cannot verify the release", () =>
+  Effect.gen(function* () {
+    const account = advised("0.162.0");
+    const work = { ...account, instanceId: ProviderInstanceId.make("work") };
+    const advisory = { ...work.versionAdvisory!, installationId: installationTargetKey(owned)! };
+    const { registry, providersRef } = yield* makeRegistry([account, work]);
+    let owner: ProviderMaintenanceCapabilities = owned;
+    const seen: Auto.SeenReleases = new Map();
+    const attempts: string[] = [];
+    const sweep = Auto.sweep(Effect.succeed(true), seen).pipe(
+      Effect.provideService(ProviderRegistry, {
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (id) =>
+          Effect.succeed(id === work.instanceId ? owner : owned),
+      }),
+      Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, {
+        checkForUpdates: () => Effect.die("unexpected check"),
+        updateProvider: (target) => {
+          attempts.push(typeof target === "string" ? target : target.instanceId!);
+          return Effect.succeed({ providers: [] });
+        },
+        installProvider: () => Effect.die("unexpected install"),
+      }),
+    );
+    for (const [reason, sibling, capabilities] of [
+      ["missing version", { ...work, version: null }, owned],
+      [
+        "missing advisory",
+        { ...baseProvider, instanceId: work.instanceId, version: work.version },
+        owned,
+      ],
+      [
+        "unverified release",
+        {
+          ...work,
+          versionAdvisory: {
+            ...advisory,
+            status: "unknown",
+            latestVersion: null,
+            canUpdate: false,
+          },
+        },
+        owned,
+      ],
+      ["disallowed update", { ...work, versionAdvisory: { ...advisory, canUpdate: false } }, owned],
+      ["unknown installer", work, { ...owned, update: null }],
+      ["different installer for the same executable", work, { ...owned, releaseChannel: "other" }],
+      [
+        "lost owner",
+        { ...work, versionAdvisory: advisory },
+        { provider: CODEX_DRIVER, packageName: null, update: null },
+      ],
+    ] as const) {
+      owner = owned;
+      yield* Ref.set(providersRef, [account, work]);
+      yield* sweep;
+      assert.equal(seen.size, 1);
+      yield* TestClock.adjust("1 day");
+      owner = capabilities;
+      for (const accounts of [
+        [account, sibling],
+        [sibling, account],
+      ]) {
+        yield* Ref.set(providersRef, accounts);
+        yield* sweep;
+        assert.deepEqual(attempts, [], reason);
+        assert.equal(seen.size, 0, reason);
+      }
+    }
+    owner = owned;
+    yield* Ref.set(providersRef, [account, work]);
+    yield* sweep;
+    yield* TestClock.adjust("23 hours");
+    yield* sweep;
+    assert.deepEqual(attempts, []);
+    yield* TestClock.adjust("1 hour");
+    yield* sweep;
+    assert.lengthOf(attempts, 1);
+  }),
+);
+
+it.effect("keeps automatic waits separate and skips inactive accounts and unrelated drivers", () =>
+  Effect.gen(function* () {
+    const account = advised("0.162.0");
+    const other = { ...baseProvider, instanceId: ProviderInstanceId.make("other") };
+    const { registry } = yield* makeRegistry([
+      account,
+      other,
+      { ...other, instanceId: ProviderInstanceId.make("off"), enabled: false },
+      { ...other, instanceId: ProviderInstanceId.make("missing"), installed: false },
+      baseCursorProvider,
+    ]);
+    const seen: Auto.SeenReleases = new Map();
+    const resolved: string[] = [];
+    const sweep = Auto.sweep(Effect.succeed(true), seen).pipe(
+      Effect.provideService(ProviderRegistry, {
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (id) => {
+          resolved.push(id);
+          return Effect.succeed(
+            id === other.instanceId ? { ...owned, commandPath: "/other/codex" } : owned,
+          );
+        },
+      }),
+      Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, {
+        checkForUpdates: () => Effect.die("unexpected check"),
+        updateProvider: () => Effect.die("unexpected update"),
+        installProvider: () => Effect.die("unexpected install"),
+      }),
+    );
+    yield* sweep;
+    assert.deepEqual(resolved, [account.instanceId, other.instanceId]);
+    assert.deepEqual([...seen.keys()], [installationTargetKey(owned)]);
+  }),
+);
+
 it.effect("does not carry a waiting period through a pulled or incompatible release", () =>
   Effect.gen(function* () {
     const { registry, providersRef } = yield* makeRegistry(advised("0.162.0"));
@@ -1551,6 +1667,130 @@ describe("reviewed provider updates", () => {
     });
   }
 
+  const work = ProviderInstanceId.make("work");
+  const sharedSettings = () =>
+    settingsLayer({
+      enableProviderUpdateChecks: true,
+      providerInstances: { [work]: { driver: CODEX_DRIVER, displayName: "Work" } },
+    });
+  const sharedReview = Effect.gen(function* () {
+    const target = yield* review;
+    const settings = yield* ServerSettingsService;
+    const versions = providerAccountVersions(yield* settings.getSettings);
+    const accountVersions = {
+      [CODEX_INSTANCE_ID]: target.expected.accountVersion,
+      [work]: versions[work]!,
+    };
+    return { ...target, expected: { ...target.expected, accountVersions } };
+  });
+
+  it.effect("requires the exact set of reviewed revisions for a shared installation", () =>
+    Effect.gen(function* () {
+      const { registry, updateStatesRef } = yield* makeRegistry([
+        account,
+        { ...account, instanceId: work },
+      ]);
+      const runner = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+      });
+      const target = yield* sharedReview;
+      const { accountVersions, ...expected } = target.expected;
+      for (const offer of [
+        expected,
+        { ...expected, accountVersions: { ...accountVersions, [work]: "replaced" } },
+        { ...expected, accountVersions: { ...accountVersions, [CODEX_INSTANCE_ID]: "stale" } },
+        { ...expected, accountVersions: { ...accountVersions, extra: "unexpected" } },
+      ]) {
+        const error = yield* runner
+          .updateProvider({ ...target, expected: offer })
+          .pipe(Effect.flip);
+        assert.include(error.reason, "Review updates again");
+      }
+      assert.deepEqual(yield* Ref.get(updateStatesRef), []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          sharedSettings(),
+          latestVersionHttpClient(latest),
+          mockSpawnerLayer(() => ({})),
+        ),
+      ),
+    ),
+  );
+
+  for (const change of ["replaced", "added", "moved", "changed installer", "unrelated"] as const) {
+    it.effect(`rechecks shared accounts before launching when one is ${change}`, () => {
+      let spawned = false;
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettingsService;
+        const target = yield* sharedReview;
+        const { registry, providersRef } = yield* makeRegistry([
+          account,
+          { ...account, instanceId: work },
+        ]);
+        let changed = false;
+        const runner = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) => {
+            if (changed && id === work) {
+              if (change === "moved")
+                return Effect.succeed({ ...owned, commandPath: "/another/codex" });
+              if (change === "changed installer")
+                return Effect.succeed({ ...owned, update: { ...owned.update!, lockKey: "other" } });
+            }
+            return Effect.succeed(owned);
+          },
+          refreshInstance: (id) =>
+            Effect.gen(function* () {
+              if (!changed) {
+                changed = true;
+                if (change === "replaced") {
+                  yield* settings
+                    .updateProviderInstance({
+                      operation: "edit",
+                      instanceId: work,
+                      driver: CODEX_DRIVER,
+                      target: "instance",
+                      version: target.expected.accountVersions[work]!,
+                      changes: { displayName: "Replacement" },
+                    })
+                    .pipe(Effect.orDie);
+                } else if (change === "added") {
+                  yield* Ref.update(providersRef, (rows) => [
+                    ...rows,
+                    { ...account, instanceId: ProviderInstanceId.make("new") },
+                  ]);
+                } else if (change === "unrelated") {
+                  yield* settings
+                    .updateSettings({ providers: { claudeAgent: { binaryPath: "/other" } } })
+                    .pipe(Effect.orDie);
+                }
+              }
+              return yield* registry.refreshInstance(id);
+            }),
+        });
+        const result = yield* runner.updateProvider(target);
+        assert.equal(spawned, change === "unrelated");
+        assert.equal(
+          result.providers[0]?.updateState?.status,
+          change === "unrelated" ? "unchanged" : "failed",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            sharedSettings(),
+            latestVersionHttpClient(latest),
+            mockSpawnerLayer(() => {
+              spawned = true;
+              return {};
+            }),
+          ),
+        ),
+      );
+    });
+  }
+
   for (const scenario of [
     "manual",
     "automatic",
@@ -1558,6 +1798,7 @@ describe("reviewed provider updates", () => {
     "new root",
     "failure",
     "different activation",
+    "stale sibling",
   ] as const) {
     it.effect(
       `routes a managed update to the right installation without a shell (${scenario})`,
@@ -1611,7 +1852,7 @@ describe("reviewed provider updates", () => {
             refreshInstance: (id) =>
               Ref.updateAndGet(providersRef, (all) =>
                 all.map((p) =>
-                  active && p.instanceId === id
+                  active && p.instanceId === id && !(scenario === "stale sibling" && id === work)
                     ? { ...p, version: scenario === "different activation" ? "0.163.0" : latest }
                     : p,
                 ),
@@ -1630,7 +1871,7 @@ describe("reviewed provider updates", () => {
             yield* TestClock.adjust("24 hours");
             yield* sweep;
           } else {
-            const target = yield* review;
+            const target = yield* sharedReview;
             yield* runner.updateProvider({
               ...target,
               expected: { ...target.expected, installationId },
@@ -1646,7 +1887,9 @@ describe("reviewed provider updates", () => {
           const status =
             scenario === "new offer" || scenario === "failure"
               ? "failed"
-              : scenario === "new root" || scenario === "different activation"
+              : scenario === "new root" ||
+                  scenario === "different activation" ||
+                  scenario === "stale sibling"
                 ? "unchanged"
                 : "succeeded";
           assert.deepEqual(
@@ -1661,7 +1904,7 @@ describe("reviewed provider updates", () => {
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
-              settingsLayer({ enableProviderUpdateChecks: true }),
+              sharedSettings(),
               latestVersionHttpClient(latest),
               mockSpawnerLayer(() => {
                 spawned = true;

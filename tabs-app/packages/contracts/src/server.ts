@@ -1043,6 +1043,10 @@ export const ServerProviderUpdateInput = Schema.Struct({
     Schema.Struct({
       installationId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
       accountVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+      /** Every reviewed account, including the selected one, for a shared installation. */
+      accountVersions: Schema.optionalKey(
+        Schema.Record(ProviderInstanceId, TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+      ),
       latestVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
     }),
   ),

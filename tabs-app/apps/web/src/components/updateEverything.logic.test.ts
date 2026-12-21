@@ -39,7 +39,7 @@ const machine = (providers: readonly ServerProvider[], id = "primary") =>
     environment: {
       environmentId: EnvironmentId.make(id),
       label: "Laptop",
-      capabilities: { verifiedProviderUpdates: true },
+      capabilities: { verifiedProviderUpdates: true, verifiedSharedProviderUpdates: true },
     },
     settings: DEFAULT_SERVER_SETTINGS,
     canManageProviders: true,
@@ -167,6 +167,10 @@ it("merges only proven owners on one host, keeps names distinct and blocks incom
   expect(rows.map((row) => row.accountNames)).toEqual([["app", "work"], ["app"]]);
   expect(new Set(rows.map((r) => r.id)).size).toBe(2);
   expect(rows[0]!.id).not.toBe("app");
+  expect(rows[0]!.accountVersions).toEqual({ app: "revision", work: "revision" });
+  expect(rows[1]!.accountVersions).toBeUndefined();
+  const missing = { ...one, providerAccountVersions: { [a.instanceId]: "revision" } };
+  expect(buildProviderUpdateItems([missing])[0]).toMatchObject({ canUpdate: false });
   const incompatible = machine([
     a,
     {

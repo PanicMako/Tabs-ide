@@ -620,14 +620,23 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const automatic = typeof target === "string" ? undefined : target.automatic;
     const requested = typeof target === "string" ? undefined : target.targetVersion;
     const expected = typeof target === "string" ? undefined : target.expected;
+    // A single-account review from an older desktop is valid only while
+    // this installation still belongs to that account alone.
+    const reviewedVersions = expected
+      ? (expected.accountVersions ?? { [instanceId]: expected.accountVersion })
+      : undefined;
     const reviewIsCurrent = Effect.gen(function* () {
       if (!expected && !automatic && !initial.requireVerifiedLatestVersion) return true;
       if (Option.isNone(settings)) return !expected;
       const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (!current?.enableProviderUpdateChecks) return false;
+      if (!expected || !reviewedVersions) return true;
+      const versions: Readonly<Record<string, string>> = providerAccountVersions(current);
       return (
-        !!current &&
-        current.enableProviderUpdateChecks &&
-        (!expected || providerAccountVersions(current)[instanceId] === expected.accountVersion)
+        reviewedVersions[instanceId] === expected.accountVersion &&
+        Object.entries(reviewedVersions).every(
+          ([id, revision]) => Object.hasOwn(versions, id) && versions[id] === revision,
+        )
       );
     });
     const reviewMatches = (account: ServerProvider) => {
@@ -676,23 +685,79 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     }
     if (automatic && automatic.installationId !== targetKey) return { providers: snapshots };
     // Different subscriptions and auth homes may run the very same executable.
-    const sharing = yield* Effect.filter(
-      snapshots.filter((p) => p.driver === provider),
-      (candidate) =>
-        candidate.instanceId === instanceId
-          ? Effect.succeed(true)
-          : providerRegistry
-              .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, provider)
-              .pipe(
-                Effect.map(
-                  (other) =>
-                    installationTargetKey(other) === targetKey ||
-                    (!!initial.commandPath && initial.commandPath === other.commandPath),
-                ),
-              ),
-      { concurrency: 4 },
-    );
+    const sharingInstallation = (accounts: readonly ServerProvider[], fresh = false) =>
+      Effect.gen(function* () {
+        const candidates = yield* Effect.forEach(
+          accounts.filter((p) => p.driver === provider),
+          (account) =>
+            Effect.gen(function* () {
+              const other =
+                account.instanceId === instanceId
+                  ? initial
+                  : yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+                      account.instanceId,
+                      provider,
+                      { fresh },
+                    );
+              const sameOwner = installationTargetKey(other) === targetKey;
+              const samePath = !!initial.commandPath && initial.commandPath === other.commandPath;
+              return { account, sameOwner, samePath };
+            }),
+          { concurrency: 4 },
+        );
+        return {
+          sharing: candidates.filter((c) => c.sameOwner || c.samePath).map((c) => c.account),
+          conflict: candidates.some(
+            (c) => c.account.enabled && c.account.installed && c.samePath && !c.sameOwner,
+          ),
+        };
+      });
+    const { sharing, conflict } = yield* sharingInstallation(snapshots);
     const recipients = sharing.filter((p) => p.enabled);
+    const affected = recipients.filter((p) => p.installed);
+    const matchesGroup = (accounts: readonly ServerProvider[]) => {
+      const ids = new Set(accounts.map((p) => p.instanceId));
+      if (ids.size !== accounts.length || !ids.has(instanceId)) return false;
+      if (reviewedVersions && Object.keys(reviewedVersions).length !== ids.size) return false;
+      return accounts.every((p) => {
+        if (reviewedVersions && !Object.hasOwn(reviewedVersions, p.instanceId)) return false;
+        const compatibility = p.compatibilityAdvisory?.latestVersionStatus;
+        return (
+          p.availability !== "unavailable" &&
+          compatibility !== "broken" &&
+          compatibility !== "unsupported" &&
+          reviewMatches(p) &&
+          (!automatic ||
+            p.instanceId === instanceId ||
+            (p.version &&
+              p.versionAdvisory?.canUpdate &&
+              p.versionAdvisory.status === "behind_latest" &&
+              p.versionAdvisory.latestVersion?.replace(/^v/, "") === automatic.version &&
+              (!p.versionAdvisory.installationId ||
+                p.versionAdvisory.installationId === targetKey)))
+        );
+      });
+    };
+    if ((expected || automatic) && (conflict || !matchesGroup(affected))) {
+      if (automatic) return { providers: snapshots };
+      return yield* new ServerProviderUpdateError({
+        provider,
+        reason: "The accounts sharing this installation changed. Review updates again.",
+      });
+    }
+    // The lock may have waited behind another installation. Do not let a
+    // newly attached, moved or replaced account inherit an earlier review.
+    const groupIsCurrent = Effect.gen(function* () {
+      if (!expected && !automatic) return true;
+      const live = (yield* providerRegistry.getProviders).filter((p) => p.enabled && p.installed);
+      const { sharing: group, conflict } = yield* sharingInstallation(live, true);
+      return (
+        !conflict &&
+        group.length === affected.length &&
+        affected.every((p) => group.some((other) => other.instanceId === p.instanceId)) &&
+        matchesGroup(group)
+      );
+    });
     const stateFor = (candidate: ServerProvider, state: ServerProviderUpdateState | null) =>
       providerRegistry.setProviderMaintenanceActionState({
         instanceId: candidate.instanceId,
@@ -879,6 +944,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 )) !== latest
               : (fresh.requireVerifiedLatestVersion || current.latestVersion !== undefined) &&
                 current.latestVersion !== latest) ||
+            !(yield* groupIsCurrent) ||
             !(yield* reviewIsCurrent) ||
             (automatic && !(yield* automatic.canStart))
           )
@@ -922,7 +988,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           (p) => providerRegistry.refreshInstance(p.instanceId),
           { concurrency: 4, discard: true },
         );
-        const { verifiedProviders } = yield* verifyRefreshedProvider(
+        const { providers: refreshed, verifiedProviders } = yield* verifyRefreshedProvider(
           provider,
           verified,
           instanceId,
@@ -934,6 +1000,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           (checked.status === "error" &&
             !(checked.auth.status === "unauthenticated" && checked.version)) ||
           (pin && installedVersion(checked) !== pin) ||
+          ((expected || automatic) &&
+            affected.some((sibling) => {
+              if (sibling.instanceId === instanceId) return false;
+              const active = refreshed.find(
+                (p) => p.instanceId === sibling.instanceId && p.driver === provider,
+              );
+              return !active?.enabled || !active.installed || installedVersion(active) !== pin;
+            })) ||
           (verifiedRelease && !sameActivatedInstallation(fresh, verified)) ||
           !(yield* reviewIsCurrent) ||
           (account.version && !checked.version);
