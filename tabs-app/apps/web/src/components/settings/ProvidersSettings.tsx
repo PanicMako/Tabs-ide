@@ -1,5 +1,5 @@
 import { SettingsDivider, SettingsPageTitle } from "./SettingsLayout";
-import { type CustomModelSetting, ProviderInstanceId } from "@tabs/contracts";
+import { ProviderInstanceId } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
@@ -14,7 +14,7 @@ import { ProviderAccountsByMachine } from "./ProviderAccountsByMachine";
 import { ProviderAccountEditButton } from "./ProviderAccountEditor";
 import { editableAccount, editAccount } from "./providerAccountEdit";
 import { PinnedModelsPanel } from "./PinnedModelsPanel";
-import { useState, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -36,7 +36,6 @@ import {
   LogInIcon,
   LogOutIcon,
   PinIcon,
-  PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
@@ -87,12 +86,13 @@ import {
 } from "~/modelOrdering";
 import { getFavoriteModels, isFavoritesFirst } from "~/modelFavorites";
 import { getDefaultServerModel, getProviderModels } from "~/providerModels";
-import { MAX_CUSTOM_MODEL_LENGTH, resolveAppModelSelectionState } from "~/modelSelection";
 import {
-  applyCustomModelSettings,
-  normalizeCustomModelSlug,
-  readCustomModelEntries,
-} from "@tabs/shared/model";
+  canEditAccountModels,
+  matchesModelFilter,
+  offersFastMode,
+} from "./customModelEditor.logic";
+import { resolveAppModelSelectionState } from "~/modelSelection";
+import { applyCustomModelSettings } from "@tabs/shared/model";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   PROVIDER_DISPLAY_NAMES,
@@ -450,27 +450,6 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
     [updateSettingsViewState],
   );
 
-  const customModelInputByProvider = settingsViewState.customModelInputByProvider as Partial<
-    Record<ProviderSettingsKey, string>
-  >;
-  const setCustomModelInputByProvider = useCallback(
-    (
-      updater:
-        | Partial<Record<ProviderSettingsKey, string>>
-        | ((
-            prev: Partial<Record<ProviderSettingsKey, string>>,
-          ) => Partial<Record<ProviderSettingsKey, string>>),
-    ) => {
-      updateSettingsViewState((prev) => ({
-        customModelInputByProvider:
-          typeof updater === "function"
-            ? (updater(prev.customModelInputByProvider as any) as any)
-            : { ...prev.customModelInputByProvider, ...updater },
-      }));
-    },
-    [updateSettingsViewState],
-  );
-
   const draftModelOrders = settingsViewState.draftModelOrders as Partial<
     Record<ProviderSettingsKey, ReadonlyArray<string>>
   >;
@@ -492,11 +471,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
     [updateSettingsViewState],
   );
 
-  const [customModelErrorByProvider, setCustomModelErrorByProvider] = useState<
-    Record<string, string | null>
-  >({});
   const [modelFilters, setModelFilters] = useState<Record<string, string>>({});
-  const modelListRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const textGenerationModelSelection = resolveAppModelSelectionState(settings, serverProviders);
   const textGenInstanceId = textGenerationModelSelection.instanceId;
@@ -519,116 +494,6 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       });
     },
     [draftModelOrders, setDraftModelOrders, updateModelPreferences],
-  );
-
-  const addCustomModel = useCallback(
-    (provider: ProviderSettingsKey) => {
-      const customModelInput = customModelInputByProvider[provider];
-      const providerSettingsMap = settings.providers as Record<string, any>;
-      const defaultProvidersMap = DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
-      const customModels: readonly CustomModelSetting[] =
-        providerSettingsMap[provider]?.customModels ??
-        defaultProvidersMap[provider]?.customModels ??
-        [];
-      const normalized = normalizeCustomModelSlug(customModelInput);
-      if (!normalized) {
-        setCustomModelErrorByProvider((existing) => ({
-          ...existing,
-          [provider]: "Enter a model slug.",
-        }));
-        return;
-      }
-      if (
-        serverProviders
-          .find((candidate: ServerProvider) => candidate.instanceId === provider)
-          ?.models.some(
-            (option: ServerProviderModel) => !option.isCustom && option.slug === normalized,
-          )
-      ) {
-        setCustomModelErrorByProvider((existing) => ({
-          ...existing,
-          [provider]: "That model is already built in.",
-        }));
-        return;
-      }
-      if (normalized.length > MAX_CUSTOM_MODEL_LENGTH) {
-        setCustomModelErrorByProvider((existing) => ({
-          ...existing,
-          [provider]: `Model slugs must be ${MAX_CUSTOM_MODEL_LENGTH} characters or less.`,
-        }));
-        return;
-      }
-      if (readCustomModelEntries(customModels).some((entry) => entry.slug === normalized)) {
-        setCustomModelErrorByProvider((existing) => ({
-          ...existing,
-          [provider]: "That custom model is already saved.",
-        }));
-        return;
-      }
-
-      updateSettings({
-        providers: {
-          ...settings.providers,
-          [provider]: {
-            ...(providerSettingsMap[provider] ?? defaultProvidersMap[provider]),
-            customModels: [...customModels, normalized],
-          },
-        },
-      });
-      setCustomModelInputByProvider((existing) => ({
-        ...existing,
-        [provider]: "",
-      }));
-      setCustomModelErrorByProvider((existing) => ({
-        ...existing,
-        [provider]: null,
-      }));
-      const el = modelListRefs.current[provider];
-      if (el) {
-        const scrollToEnd = () => el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-        requestAnimationFrame(scrollToEnd);
-        const observer = new MutationObserver(() => {
-          scrollToEnd();
-          observer.disconnect();
-        });
-        observer.observe(el, { childList: true, subtree: true });
-        setTimeout(() => observer.disconnect(), 2000);
-      }
-    },
-    [
-      customModelInputByProvider,
-      serverProviders,
-      setCustomModelInputByProvider,
-      settings.providers,
-      updateSettings,
-    ],
-  );
-
-  const removeCustomModel = useCallback(
-    (provider: ProviderSettingsKey, slug: string) => {
-      const providerSettingsMap = settings.providers as Record<string, any>;
-      const defaultProvidersMap = DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
-      const customModels: readonly CustomModelSetting[] =
-        providerSettingsMap[provider]?.customModels ??
-        defaultProvidersMap[provider]?.customModels ??
-        [];
-      updateSettings({
-        providers: {
-          ...settings.providers,
-          [provider]: {
-            ...(providerSettingsMap[provider] ?? defaultProvidersMap[provider]),
-            customModels: customModels.filter(
-              (model) => (typeof model === "string" ? model : model.slug).trim() !== slug,
-            ),
-          },
-        },
-      });
-      setCustomModelErrorByProvider((existing) => ({
-        ...existing,
-        [provider]: null,
-      }));
-    },
-    [settings.providers, updateSettings],
   );
 
   const providerCards = useMemo(() => {
@@ -939,8 +804,12 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
           return selectedCards.map((providerCard) => {
             const isLastEnabledProvider =
               providerCard.providerConfig.enabled && enabledProvidersCount <= 1;
-            const customModelInput = customModelInputByProvider[providerCard.provider];
-            const customModelError = customModelErrorByProvider[providerCard.provider] ?? null;
+            const canEditModels = canEditAccountModels(
+              providerCard.provider,
+              providerCard.providerConfig,
+              providerCard.managedFields,
+              providerCard.liveProvider?.auth.subscriptionSharing,
+            );
             const providerDisplayName =
               PROVIDER_DISPLAY_NAMES[
                 providerCard.provider as keyof typeof PROVIDER_DISPLAY_NAMES
@@ -1616,12 +1485,10 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                             {(() => {
                               const filterValue = modelFilters[providerCard.provider] ?? "";
                               const isFiltering = filterValue.trim().length > 0;
-                              const normalizedFilter = filterValue.trim().toLowerCase();
+                              const normalizedFilter = filterValue.trim().normalize().toLowerCase();
                               const filteredModels = isFiltering
-                                ? providerCard.models.filter(
-                                    (m: ServerProviderModel) =>
-                                      m.name.toLowerCase().includes(normalizedFilter) ||
-                                      m.slug.toLowerCase().includes(normalizedFilter),
+                                ? providerCard.models.filter((m: ServerProviderModel) =>
+                                    matchesModelFilter(m, normalizedFilter),
                                   )
                                 : providerCard.models;
 
@@ -1816,12 +1683,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                   </div>
 
                                   {/* Sortable Model List */}
-                                  <div
-                                    ref={(el) => {
-                                      modelListRefs.current[providerCard.provider] = el;
-                                    }}
-                                    className="divide-y divide-border/30 p-1"
-                                  >
+                                  <div className="divide-y divide-border/30 p-1">
                                     {filteredModels.length === 0 ? (
                                       <div className="py-4 px-3 text-center text-xs text-muted-foreground">
                                         {isFiltering
@@ -1871,7 +1733,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                         {filteredModels.map((model: ServerProviderModel) => {
                                           const caps = model.capabilities;
                                           const capLabels: string[] = [];
-                                          if (caps?.supportsFastMode) capLabels.push("Fast");
+                                          if (offersFastMode(caps)) capLabels.push("Fast");
                                           if (caps?.supportsThinkingToggle)
                                             capLabels.push("Thinking");
                                           if (
@@ -1912,6 +1774,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                       </button>
                                                     ) : null}
                                                     <span
+                                                      dir="auto"
                                                       className={cn(
                                                         "min-w-0 truncate text-xs font-medium",
                                                         isHidden
@@ -1991,19 +1854,17 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                                         >
                                                           custom
                                                         </Badge>
-                                                        <button
-                                                          type="button"
-                                                          className="size-5 flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
-                                                          aria-label={`Remove ${model.slug}`}
-                                                          onClick={() =>
-                                                            removeCustomModel(
-                                                              providerCard.provider,
-                                                              model.slug,
-                                                            )
-                                                          }
-                                                        >
-                                                          <XIcon className="size-3" />
-                                                        </button>
+                                                        {canEditModels && (
+                                                          <ProviderAccountEditButton
+                                                            compact
+                                                            config={serverConfig}
+                                                            id={providerCard.provider}
+                                                            driver={providerCard.provider}
+                                                            name={providerDisplayName}
+                                                            onConfig={setServerConfig}
+                                                            models={{ slug: model.slug }}
+                                                          />
+                                                        )}
                                                       </div>
                                                     ) : (
                                                       <Tooltip>
@@ -2052,48 +1913,27 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                               );
                             })()}
 
-                            {/* Copilot model identifiers are authoritative and account-scoped. */}
-                            {providerCard.provider !== "copilot" ? (
-                              <div className="p-2.5 bg-muted/20 border-t border-border/40">
-                                <div className="flex items-center gap-2">
-                                  <Input
-                                    value={customModelInput ?? ""}
-                                    onChange={(event) =>
-                                      setCustomModelInputByProvider((existing) => ({
-                                        ...existing,
-                                        [providerCard.provider]: event.target.value,
-                                      }))
-                                    }
-                                    placeholder={
-                                      providerCard.provider === "antigravity"
-                                        ? "Model ID from your Google account"
-                                        : "gpt-6.7-codex-ultra-preview"
-                                    }
-                                    className="h-8 text-xs font-mono bg-background"
-                                    onKeyDown={(event) => {
-                                      if (event.key === "Enter") {
-                                        event.preventDefault();
-                                        addCustomModel(providerCard.provider);
-                                      }
-                                    }}
-                                  />
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-8 gap-1 text-xs shrink-0 cursor-pointer"
-                                    onClick={() => addCustomModel(providerCard.provider)}
-                                  >
-                                    <PlusIcon className="size-3.5" />
-                                    Add
-                                  </Button>
-                                </div>
-                                {customModelError ? (
-                                  <div className="mt-1.5 text-[11px] font-medium text-destructive">
-                                    {customModelError}
-                                  </div>
-                                ) : null}
+                            {canEditModels && (
+                              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/40 bg-muted/20 p-2.5">
+                                <ProviderAccountEditButton
+                                  config={serverConfig}
+                                  id={providerCard.provider}
+                                  driver={providerCard.provider}
+                                  name={providerDisplayName}
+                                  onConfig={setServerConfig}
+                                  models="list"
+                                  compact
+                                />
+                                <ProviderAccountEditButton
+                                  config={serverConfig}
+                                  id={providerCard.provider}
+                                  driver={providerCard.provider}
+                                  name={providerDisplayName}
+                                  onConfig={setServerConfig}
+                                  models="new"
+                                />
                               </div>
-                            ) : null}
+                            )}
 
                             {/* Save Order Footer Bar */}
                             {providerCard.hasPendingOrderChanges ? (

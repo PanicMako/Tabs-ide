@@ -159,14 +159,12 @@ describe("scopedStateStore", () => {
       store.updateSettingsState({
         activeSection: "providers",
         openProviderDetails: { codex: true },
-        customModelInputByProvider: { codex: "o3-mini" },
         draftModelOrders: { codex: ["gpt-5", "o3-mini"] },
       });
 
       const state = useScopedStateStore.getState().settingsState;
       expect(state.activeSection).toBe("providers");
       expect(state.openProviderDetails.codex).toBe(true);
-      expect(state.customModelInputByProvider.codex).toBe("o3-mini");
       expect(state.draftModelOrders.codex).toEqual(["gpt-5", "o3-mini"]);
     });
   });

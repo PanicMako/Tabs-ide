@@ -35,6 +35,35 @@ const config = (driver: string, settings: unknown = {}, version = "current") =>
   ({
     environment: { environmentId: EnvironmentId.make("office"), label: "Office" },
     canManageProviders: true,
+    providers: [
+      {
+        instanceId: "work",
+        driver,
+        auth: {},
+        models: [
+          {
+            slug: "studio/main",
+            name: "Main",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                { id: "thinking", type: "boolean", label: "Thinking", currentValue: true },
+                {
+                  id: "level",
+                  type: "select",
+                  label: "Level",
+                  currentValue: "one",
+                  options: [
+                    { id: "one", label: "One" },
+                    { id: "two", label: "Two" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
     providerAccountVersions: { work: version },
     managedPolicy: {
       organization: "Studio",
@@ -234,6 +263,182 @@ it("keeps an unpublished variable in its row across refreshes and ignores a clea
     mocks.read.mockResolvedValue(next);
     await button("Save changes").click();
     await expect.element(page.getByRole("alert")).toHaveTextContent("changed elsewhere");
+    expect(mocks.mutateProviderInstance).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+const modelsTab = () => page.getByRole("tab", { name: "Models", exact: true }).click();
+
+it("copies options on the chosen machine, preserves a draft across tabs and submits one checked edit", async () => {
+  const view = await open("claudeAgent", { customModels: ["early"] });
+  try {
+    await modelsTab();
+    await button("Add model").click();
+    await field("Model ID").fill(" studio/main ");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("built in");
+    await expect.element(field("Model ID")).toHaveAttribute("aria-invalid", "true");
+    expect(field("Model ID").element().getAttribute("aria-describedby")).toBe(
+      page.getByRole("alert").element().id,
+    );
+    await field("Model ID").fill("early");
+    await expect.element(button("Save changes")).toBeDisabled();
+    await field("Model ID").fill(" studio/other ");
+    await field("Model display name").fill("  Other  ");
+    await select("Copy options from a built-in model", "Main");
+    const toggle = page.getByRole("switch", { name: "Option 1 on by default" });
+    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+    await toggle.click();
+    await button("Option 2 choice 2 default").click();
+    await expect
+      .element(button("Option 2 choice 1 default"))
+      .toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("tab", { name: "Connection" }).click();
+    await modelsTab();
+    await expect.element(field("Model ID")).toHaveValue(" studio/other ");
+    await expect
+      .element(button("Option 2 choice 2 default"))
+      .toHaveAttribute("aria-pressed", "true");
+    await button("Save changes").click();
+    await expect.poll(() => mocks.publish.mock.calls.length).toBe(1);
+    expect(mocks.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
+      operation: "edit",
+      instanceId: "work",
+      driver: "claudeAgent",
+      version: "current",
+      target: "instance",
+      changes: {
+        config: {
+          customModels: [
+            "early",
+            {
+              slug: "studio/other",
+              name: "Other",
+              capabilities: expect.objectContaining({
+                optionDescriptors: [
+                  { id: "thinking", type: "boolean", label: "Thinking", currentValue: false },
+                  {
+                    id: "level",
+                    type: "select",
+                    label: "Level",
+                    currentValue: "two",
+                    options: [
+                      { id: "one", label: "One" },
+                      { id: "two", label: "Two", isDefault: true },
+                    ],
+                  },
+                ],
+              }),
+            },
+          ],
+        },
+      },
+    });
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("filters by ID, resets a built-in name and can undo the removal before saving", async () => {
+  const view = await open("codex", {
+    customModels: [{ slug: "studio/main", name: "Workhorse" }, "lab"],
+  });
+  try {
+    await modelsTab();
+    await field("Filter account models").fill("STUDIO/");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field("Model ID")).toHaveAttribute("readonly");
+    await expect.element(field("Model display name")).toHaveValue("Workhorse");
+    expect(button("Custom option").query()).toBeNull();
+    await button("Reset name").click();
+    await button("Undo").click();
+    await expect.element(button("Save changes")).toBeDisabled();
+    await button("Reset name").click();
+    await button("Save changes").click();
+    await expect.poll(() => mocks.publish.mock.calls.length).toBe(1);
+    expect(mocks.mutateProviderInstance.mock.calls[0]?.[0].changes).toEqual({
+      config: { customModels: ["lab"] },
+    });
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("validates new options, handles Escape inside the list and holds an edit on conflict", async () => {
+  const view = await open("codex", { customModels: ["mini"] });
+  try {
+    await modelsTab();
+    await field("Filter account models").fill("none");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field("Filter account models")).toHaveValue("");
+    await button("Edit model mini").click();
+    await button("Custom option").click();
+    await expect.element(button("Save changes")).toBeDisabled();
+    await field("Option 1 ID").fill("sample");
+    await field("Option 1 label").fill("Sample");
+    await button("Add choice to option 1").click();
+    await field("Option 1 choice 1 value").fill("x");
+    await expect.element(button("Save changes")).toBeEnabled();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(button("Edit model mini")).toBeVisible();
+    await button("Edit model mini").click();
+    await button("Reasoning").click();
+    await field("Model display name").fill("Small");
+    mocks.read.mockResolvedValueOnce(config("codex", {}, "elsewhere"));
+    await button("Save changes").click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("changed elsewhere");
+    await expect.element(field("Model display name")).toHaveValue("Small");
+    expect(mocks.mutateProviderInstance).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("does not offer model editing for the managed ChatGPT catalog", async () => {
+  const view = await open("codex", { setupMode: "managed" });
+  try {
+    expect(page.getByRole("tab", { name: "Models" }).query()).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("keeps RTL labels, retries a failed save with Enter, and only writes the edited account", async () => {
+  const view = await open("codex", { customModels: [{ slug: "model", name: "Étoile" }] });
+  try {
+    await modelsTab();
+    await field("Filter account models").fill("E\u0301TOILE");
+    await button("Edit model model").click();
+    await field("Model display name").fill("نجم");
+    await expect.element(field("Model display name")).toHaveAttribute("dir", "auto");
+    await button("Speed").click();
+    await expect.element(field("Option 1 label")).toHaveAttribute("dir", "auto");
+    await expect.element(field("Option 1 choice 1 label")).toHaveAttribute("dir", "auto");
+    await field("Option 1 label").fill("سرعة");
+    mocks.mutateProviderInstance.mockRejectedValueOnce(new Error("not sent"));
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Could not confirm");
+    await expect.element(field("Model display name")).toHaveValue("نجم");
+    await button("Save changes").click();
+    await expect.poll(() => mocks.publish.mock.calls.length).toBe(1);
+    expect(mocks.mutateProviderInstance.mock.calls[1]).toEqual(
+      mocks.mutateProviderInstance.mock.calls[0],
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("does not submit unrelated account edits from model inputs", async () => {
+  const view = await open("codex");
+  try {
+    await field("Account name").fill("Pending");
+    await modelsTab();
+    await button("Add model").click();
+    await field("Model ID").fill("studio/new");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(button("Save changes")).toBeEnabled();
     expect(mocks.mutateProviderInstance).not.toHaveBeenCalled();
   } finally {
     await view.unmount();

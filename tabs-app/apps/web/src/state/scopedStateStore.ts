@@ -344,7 +344,6 @@ export interface SettingsViewState {
   searchQuery: string;
   activeProviderFilter: string | null;
   openProviderDetails: Record<string, boolean>;
-  customModelInputByProvider: Record<string, string>;
   draftModelOrders: Record<string, ReadonlyArray<string>>;
   animationTab: "startup" | "close";
   projectWorkspaceMasterDetail: Record<
@@ -364,7 +363,6 @@ export function createDefaultSettingsState(): SettingsViewState {
     searchQuery: "",
     activeProviderFilter: null,
     openProviderDetails: {},
-    customModelInputByProvider: {},
     draftModelOrders: {},
     animationTab: "startup",
     projectWorkspaceMasterDetail: {},

@@ -82,6 +82,25 @@ changes the label in the picker and keeps the model ID, effort choices
 and other capabilities. A project default takes precedence over the machine’s
 default for a new thread.
 
+Open **Settings → Providers → Accounts and agents**. Choose the machine,
+select **Edit** beside the account and open **Models**. Filter by name or ID.
+The provider directory also has **Manage models** for its built-in account.
+
+- Choose a built-in model to change its display name. **Reset name** restores
+  the provider’s label.
+- Choose **Add model** and enter the exact ID. An optional display name
+  makes a long ID easier to recognize. To change a saved ID, add the new
+  one and remove the old one.
+- Use **Copy from…** to fill in missing options from a built-in model.
+  The list leaves out choices that require special provider handling.
+  You can also add a preset, a toggle, or a list of values. Select the
+  checkmark for a default choice. Only add options your agent supports.
+
+Use **Save changes** to apply the edit to this account. Enter saves a
+standalone model edit. Escape discards the current model edit and returns
+to the list. If someone changes the account on another device, reopen it
+to review their changes before editing again.
+
 If you manage settings as JSON, use the account’s `config.customModels`
 list. A plain string adds an ID. An object gives the ID a display name.
 For example, this list renames a built-in and adds a model from a router.

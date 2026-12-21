@@ -26,6 +26,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Give a built-in model a name per account, find every saved model in larger catalogs, and keep names and options when an ACP agent refreshes. The composer now reads the selected machine’s custom models.
 - ACP agents can use saved model IDs even when their lists omit them. If the agent cannot switch, Tabs stops before sending your prompt and explains how to choose another model.
 - Claude accounts discover router models by name, honor custom thinking defaults and use the model ID their backend accepts. Checkout overrides stay local to that checkout.
+- Edit model names and options on a specific machine and account. Copy supported choices from a built-in model, set defaults, and undo removals before saving.
 
 ## [v2.16.0] - 2026-12-19
 

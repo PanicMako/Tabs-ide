@@ -12,7 +12,7 @@ import {
   Trash2Icon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -28,6 +28,13 @@ import { Switch } from "../ui/switch";
 import { SimpleSelect } from "../ui/simple-select";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { toastManager } from "../ui/toast";
+import { AccountModels } from "./AccountModels";
+import {
+  accountModelCatalog,
+  canEditAccountModels,
+  modelChange,
+  startModelEdit,
+} from "./customModelEditor.logic";
 import { ProviderAccentPicker } from "./ProviderAccentPicker";
 import {
   ProviderEnvironmentFields,
@@ -47,6 +54,7 @@ import { environmentFromRows, rowsFromEnvironment } from "./providerEnvironment.
 import { managedProviderFields } from "./providerSettings.shared";
 import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
 
+type ModelShortcut = "list" | "new" | { slug: string };
 type Draft = { owner: ProviderSetupBinding; snapshot: ServerConfig; account: EditableAccount };
 
 export function ProviderAccountEditButton({
@@ -56,6 +64,7 @@ export function ProviderAccountEditButton({
   name,
   onConfig,
   compact = false,
+  models,
 }: {
   config: ServerConfig | null;
   id: string;
@@ -63,6 +72,7 @@ export function ProviderAccountEditButton({
   name: string;
   onConfig: (config: ServerConfig) => void;
   compact?: boolean;
+  models?: ModelShortcut;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pending, setPending] = useState(false);
@@ -76,6 +86,7 @@ export function ProviderAccountEditButton({
       generation.current++;
     };
   }, [machine, id, driver, config?.canManageProviders, explicit]);
+  const modelLabel = models === "list" ? "Manage models" : models === "new" ? "Add model" : "Edit";
   const open = async () => {
     const owner = config && bindProviderSetup(config);
     const attempt = ++generation.current;
@@ -105,15 +116,27 @@ export function ProviderAccountEditButton({
         variant={compact ? "ghost" : "outline"}
         type="button"
         disabled={pending || !config?.canManageProviders}
-        aria-label={"Edit " + name}
+        aria-label={
+          models
+            ? typeof models === "object"
+              ? "Edit model " + models.slug
+              : modelLabel + " for " + name
+            : "Edit " + name
+        }
         onClick={() => void open()}
       >
-        {!compact && <SlidersHorizontalIcon className="mr-1.5 size-3.5" aria-hidden />}
-        {pending ? "Opening…" : compact ? "Edit" : "Edit settings"}
+        {!compact &&
+          (models === "new" ? (
+            <PlusIcon className="mr-1.5 size-3.5" aria-hidden />
+          ) : (
+            <SlidersHorizontalIcon className="mr-1.5 size-3.5" aria-hidden />
+          ))}
+        {pending ? "Opening…" : models ? modelLabel : compact ? "Edit" : "Edit settings"}
       </Button>
       {draft && config?.canManageProviders && draft.owner.id === machine && (
         <ProviderAccountEditor
           {...draft}
+          models={models}
           name={name}
           onClose={() => setDraft(null)}
           onConfig={onConfig}
@@ -228,7 +251,9 @@ export function ProviderAccountEditor({
   name,
   onConfig,
   onClose,
+  models,
 }: Draft & {
+  models?: ModelShortcut | undefined;
   name: string;
   onConfig: (next: ServerConfig) => void;
   onClose: () => void;
@@ -242,7 +267,23 @@ export function ProviderAccountEditor({
   const [patch, setPatch] = useState<Record<string, unknown>>({});
   const [initialRows] = useState(() => rowsFromEnvironment(instance.environment ?? []));
   const [rows, setRows] = useState(initialRows);
-  const [section, setSection] = useState("connection");
+  const locked = managedProviderFields(snapshot.managedPolicy, driver);
+  const live = snapshot.providers?.find((provider) => provider.instanceId === instanceId);
+  const canEditModels = canEditAccountModels(
+    driver,
+    account.config,
+    locked,
+    live?.auth.subscriptionSharing,
+  );
+  const [catalog] = useState(() =>
+    accountModelCatalog(live?.models ?? [], account.config.customModels),
+  );
+  const [modelEdit, setModelEdit] = useState(() =>
+    !canEditModels || !models || models === "list"
+      ? null
+      : startModelEdit(catalog, models === "new" ? "" : models.slug),
+  );
+  const [section, setSection] = useState(models && canEditModels ? "models" : "connection");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -256,7 +297,6 @@ export function ProviderAccountEditor({
       unsubscribe?.();
     };
   }, [owner]);
-  const locked = managedProviderFields(snapshot.managedPolicy, driver);
   const allManaged = locked.includes("environment");
   const managed = (key: string) =>
     allManaged ||
@@ -280,6 +320,12 @@ export function ProviderAccountEditor({
       return next;
     });
   };
+  const modelErrorId = useId();
+  const modelPatch = modelChange(catalog, modelEdit);
+  const configPatch =
+    modelPatch.customModels && !Equal.equals(account.config.customModels, modelPatch.customModels)
+      ? { ...patch, customModels: modelPatch.customModels }
+      : patch;
   const changes: ProviderAccountPatch = {
     ...(!named && !owner.primary && enabled !== instance.enabled ? { enabled } : {}),
     ...(named && displayName.trim() !== (instance.displayName ?? "")
@@ -289,7 +335,7 @@ export function ProviderAccountEditor({
     ...(named && rows !== initialRows && !Equal.equals(environment, instance.environment ?? [])
       ? { environment: environment.filter((row) => !managed(row.name)) }
       : {}),
-    ...(Object.keys(patch).length ? { config: patch } : {}),
+    ...(Object.keys(configPatch).length ? { config: configPatch } : {}),
   };
   const invalid = accountConfigError(snapshot, account, patch);
   const replacementMissing = fields.some(
@@ -305,6 +351,7 @@ export function ProviderAccountEditor({
     !disconnected &&
     !conflict &&
     !invalid &&
+    !modelPatch.error &&
     !replacementMissing &&
     !rowErrors.some(Boolean) &&
     Object.keys(changes).length > 0;
@@ -348,16 +395,23 @@ export function ProviderAccountEditor({
           <DialogDescription className="truncate">
             {machine} · {instanceId}
           </DialogDescription>
-          {named && (
+          {(named || canEditModels) && (
             <Tabs value={section} onValueChange={setSection} className="pt-2">
               <TabsList className="h-8">
                 <TabsTrigger className="text-xs" value="connection">
                   Connection
                 </TabsTrigger>
-                <TabsTrigger className="text-xs" value="variables">
-                  Variables{rows.length ? " · " + rows.length : ""}
-                  {rowErrors.some(Boolean) ? " !" : ""}
-                </TabsTrigger>
+                {named && (
+                  <TabsTrigger className="text-xs" value="variables">
+                    Variables{rows.length ? " · " + rows.length : ""}
+                    {rowErrors.some(Boolean) ? " !" : ""}
+                  </TabsTrigger>
+                )}
+                {canEditModels && (
+                  <TabsTrigger className="text-xs" value="models">
+                    Models{modelPatch.error && section !== "models" ? " !" : ""}
+                  </TabsTrigger>
+                )}
               </TabsList>
             </Tabs>
           )}
@@ -368,6 +422,13 @@ export function ProviderAccountEditor({
             className="grid min-w-0 gap-4"
             onKeyDown={(event) => {
               if (
+                (section !== "models" ||
+                  (modelEdit &&
+                    Object.keys(changes).length === 1 &&
+                    !Object.keys(patch).length &&
+                    modelPatch.customModels)) &&
+                !event.defaultPrevented &&
+                !event.repeat &&
                 event.key === "Enter" &&
                 !event.nativeEvent.isComposing &&
                 event.target instanceof HTMLInputElement
@@ -377,7 +438,25 @@ export function ProviderAccountEditor({
               }
             }}
           >
-            {section === "variables" ? (
+            {section === "models" ? (
+              <AccountModels
+                driver={driver}
+                catalog={catalog}
+                edit={modelEdit}
+                idError={
+                  modelPatch.invalidId &&
+                  modelEdit?.draft !== modelEdit?.initial &&
+                  !conflict &&
+                  !disconnected
+                    ? modelErrorId
+                    : undefined
+                }
+                onEdit={(edit) => {
+                  if (!conflict) setError("");
+                  setModelEdit(edit);
+                }}
+              />
+            ) : section === "variables" ? (
               <ProviderEnvironmentFields
                 rows={rows}
                 errors={rowErrors}
@@ -541,6 +620,14 @@ export function ProviderAccountEditor({
           </fieldset>
         </DialogPanel>
         <DialogFooter variant="bare">
+          {modelPatch.error &&
+            (modelEdit?.draft !== modelEdit?.initial || section !== "models") &&
+            !conflict &&
+            !disconnected && (
+              <p id={modelErrorId} role="alert" className="mr-auto w-full text-xs text-destructive">
+                {section === "models" ? modelPatch.error : "Finish or discard your edit in Models."}
+              </p>
+            )}
           {(disconnected || invalid || error || replacementMissing) && (
             <p role="alert" className="mr-auto w-full text-xs text-foreground">
               {disconnected
