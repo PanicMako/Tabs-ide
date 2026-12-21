@@ -45,6 +45,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Fiber from "effect/Fiber";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 
@@ -63,7 +66,10 @@ import * as OpenCodeRuntime from "./opencodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "./ProviderEventLoggers.ts";
-import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import {
+  makeProviderInstanceRegistry,
+  ProviderInstanceRegistry,
+} from "./ProviderInstanceRegistry.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 
 const layerTestHttpClient = Layer.succeed(
@@ -236,6 +242,93 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
   const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
     Layer.provideMerge(layerBase),
+  );
+
+  it.live("keeps the session and publishes account labels across reads, refreshes and probes", () =>
+    Effect.gen(function* () {
+      const id = ProviderInstanceId.make("account-a");
+      let closes = 0;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            const instance = yield* CodexDriver.create(input);
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                closes++;
+              }),
+            );
+            // Simulate a driver which always emits its initial, immutable snapshot.
+            const initial = yield* instance.snapshot.getSnapshot;
+            return {
+              ...instance,
+              snapshotForCwd: () => Effect.succeed(initial),
+              snapshot: {
+                ...instance.snapshot,
+                refresh: Effect.succeed(initial),
+                streamChanges: Stream.make(initial),
+              },
+            };
+          }),
+      };
+      const entry = {
+        driver: driver.driverKind,
+        enabled: false,
+        displayName: "Office",
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [id]: entry },
+      });
+      const instance = yield* registry.getInstance(id);
+      if (!instance?.snapshotForCwd) throw new Error("Missing test account");
+      const services = yield* Layer.build(
+        ProviderRegistry.layer.pipe(
+          Layer.provide(Layer.succeed(ProviderInstanceRegistry, registry)),
+        ),
+      );
+      const aggregate = yield* ProviderRegistry.ProviderRegistry.pipe(Effect.provide(services));
+      const changes = yield* registry.subscribeChanges;
+      const published = yield* aggregate.streamChanges.pipe(
+        Stream.filter((providers) => providers[0]?.displayName === "Studio"),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const renamed = { ...entry, displayName: "Studio" };
+      yield* mutator.reconcile({ [id]: renamed });
+      expect(closes).toBe(0);
+      expect(yield* registry.getInstance(id)).toBe(instance);
+      yield* PubSub.take(changes);
+      expect((yield* Fiber.join(published))._tag).toBe("Some");
+      expect(instance.displayName).toBe("Studio");
+      const accentColor = "#2f9e6e";
+      yield* mutator.reconcile({ [id]: { ...renamed, accentColor } });
+      expect(closes).toBe(0);
+      yield* PubSub.take(changes);
+      const labels = { displayName: "Studio", accentColor };
+      expect(yield* instance.snapshot.getSnapshot).toMatchObject(labels);
+      expect(yield* instance.snapshot.refresh).toMatchObject(labels);
+      expect(yield* instance.snapshotForCwd("/project")).toMatchObject(labels);
+      expect(yield* Stream.runCollect(instance.snapshot.streamChanges)).toMatchObject([labels]);
+      expect((yield* aggregate.refreshInstance(id))[0]).toMatchObject(labels);
+      const { displayName: _old, ...unnamed } = entry;
+      yield* mutator.reconcile({ [id]: unnamed });
+      const snapshot = yield* instance.snapshot.getSnapshot;
+      expect(snapshot.displayName).toBe("Codex");
+      expect(snapshot).not.toHaveProperty("accentColor");
+      yield* mutator.reconcile({ [id]: entry });
+      expect((yield* instance.snapshot.getSnapshot).displayName).toBe("Office");
+      expect(closes).toBe(0);
+      yield* mutator.reconcile({
+        [id]: {
+          ...entry,
+          environment: [{ name: "REGION", value: "test", sensitive: false }],
+        },
+      });
+      expect(closes).toBe(1);
+      expect(yield* registry.getInstance(id)).not.toBe(instance);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.live("keeps saved and newly reconciled denied drivers out of runtime", () =>

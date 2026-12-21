@@ -3,7 +3,7 @@
  *
  * Owns a `Map<ProviderInstanceId, ProviderInstance>` produced by running
  * registered driver factories against `ServerSettings.providerInstances`.
- * The registry watches settings; when an instance's config changes (or
+ * The registry watches settings; when an instance's runtime config changes (or
  * the entry disappears), the registry tears down the affected instance's
  * scope and rebuilds — that's the entire hot-reload story.
  *
@@ -152,6 +152,7 @@ interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
+  readonly updateLabels: (next: ProviderInstanceConfig) => void;
 }
 
 /**
@@ -166,15 +167,82 @@ interface RegistryState {
   readonly lastConfigMap: Ref.Ref<ProviderInstanceConfigMap>;
 }
 
-/**
- * Structural equality on `ProviderInstanceConfig` envelopes. Used by
- * `reconcile` to skip rebuilds when settings arrive unchanged. Config
- * payloads are opaque `unknown` at the envelope layer; `Equal.equals`
- * falls back to structural equality for plain records, which matches how
- * the schema decode output is constructed.
- */
-const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
-  Equal.equals(a, b);
+// Only visual fields can change in place. Unknown fields, credentials and
+// environment changes must still rebuild the instance.
+function runtimeConfig({
+  displayName: _name,
+  accentColor: _color,
+  ...config
+}: ProviderInstanceConfig) {
+  return config;
+}
+
+export function withAccountLabels<T extends ServerProvider>(
+  snapshot: T,
+  displayName: string | undefined,
+  accentColor: string | undefined,
+): T {
+  if (snapshot.displayName === displayName && snapshot.accentColor === accentColor) return snapshot;
+  const next: { -readonly [K in keyof T]: T[K] } = { ...snapshot };
+  if (displayName) next.displayName = displayName;
+  else delete next.displayName;
+  if (accentColor) next.accentColor = accentColor;
+  else delete next.accentColor;
+  return next;
+}
+
+// A driver can cache the original labels. Read the latest ones when each
+// result arrives, including for probes started before a rename.
+function attachAccountLabels(
+  driver: ProviderInstance,
+  initial: ProviderInstanceConfig,
+  defaultName: string | undefined,
+): Pick<LiveEntry, "instance" | "updateLabels"> {
+  const { displayName: initialName, accentColor: initialColor } = initial;
+  let displayName = initialName;
+  let accentColor = initialColor;
+  const apply = <T extends ServerProvider>(snapshot: T): T => {
+    if (displayName === initialName && accentColor === initialColor) return snapshot;
+    const name = displayName ?? (initialName ? defaultName : snapshot.displayName);
+    return withAccountLabels(snapshot, name, accentColor);
+  };
+  const { snapshot, snapshotForCwd } = driver;
+  return {
+    instance: {
+      ...driver,
+      get displayName() {
+        return displayName;
+      },
+      get accentColor() {
+        return accentColor;
+      },
+      snapshot: {
+        ...snapshot,
+        getSnapshot: Effect.map(
+          Effect.suspend(() => snapshot.getSnapshot),
+          apply,
+        ),
+        refresh: Effect.map(
+          Effect.suspend(() => snapshot.refresh),
+          apply,
+        ),
+        streamChanges: Stream.map(
+          Stream.suspend(() => snapshot.streamChanges),
+          apply,
+        ),
+      },
+      ...(snapshotForCwd
+        ? {
+            snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(apply)),
+          }
+        : {}),
+    },
+    updateLabels(next) {
+      displayName = next.displayName;
+      accentColor = next.accentColor;
+    },
+  };
+}
 
 /**
  * Resolve an entry's enabled state. An explicit false on either the
@@ -318,7 +386,11 @@ const buildEntry = <R>(input: {
     return {
       kind: "live" as const,
       live: {
-        instance: createResult.success,
+        ...attachAccountLabels(
+          createResult.success,
+          entry,
+          entry.driver === "acpRegistry" ? undefined : driver.metadata.displayName,
+        ),
         scope: childScope,
         entry,
       },
@@ -363,7 +435,8 @@ const makeReconcile = <R>(input: {
         const nextEntry = configMap[instanceId];
         if (
           nextEntry !== undefined &&
-          (!entryEqual(live.entry, nextEntry) || options?.rebuild?.(nextEntry) === true)
+          (!Equal.equals(runtimeConfig(live.entry), runtimeConfig(nextEntry)) ||
+            options?.rebuild?.(nextEntry) === true)
         ) {
           replacedIds.add(instanceId);
         }
@@ -380,6 +453,7 @@ const makeReconcile = <R>(input: {
       const builtEntries = new Map<ProviderInstanceId, LiveEntry>();
       const builtUnavailable = new Map<ProviderInstanceId, ServerProvider>();
       let orderChanged = false;
+      let labelsChanged = false;
       const previousOrder = [...previousEntries.keys()];
       const nextOrder: Array<ProviderInstanceId> = [];
 
@@ -389,8 +463,16 @@ const makeReconcile = <R>(input: {
 
         const existing = previousEntries.get(instanceId);
         if (existing !== undefined && !replacedIds.has(instanceId)) {
-          // No-op update: keep the existing live entry and scope.
-          builtEntries.set(instanceId, existing);
+          if (
+            existing.entry.displayName !== entry.displayName ||
+            existing.entry.accentColor !== entry.accentColor
+          ) {
+            existing.updateLabels(entry);
+            builtEntries.set(instanceId, { ...existing, entry });
+            labelsChanged = true;
+          } else {
+            builtEntries.set(instanceId, existing);
+          }
           continue;
         }
 
@@ -437,6 +519,7 @@ const makeReconcile = <R>(input: {
       }
 
       const entriesChanged =
+        labelsChanged ||
         orderChanged ||
         removedIds.length > 0 ||
         replacedIds.size > 0 ||

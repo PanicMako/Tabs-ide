@@ -64,8 +64,9 @@ section. The provider directory above it still shows this machine.
 - For a local built-in, open **Connection → Edit settings** in the directory.
   For a remote built-in, choose it under **Built-in account** and select **Edit**.
 - For an extra account, select **Edit** on its row. Change the name or color
-  without changing the ID used by existing threads. Check the machine and
-  ID shown at the top of the dialog.
+  while a reply is in progress. These two changes keep the session running.
+  Changing the executable, credentials or variables can restart it. Check
+  the machine and ID shown at the top of the dialog.
 - Set the executable and launch options the driver supports. For a local
   ACP command, give each argument its own row. Spaces stay within that argument.
 - On **Variables**, choose **Private**, **Plain text** or a configured vault.

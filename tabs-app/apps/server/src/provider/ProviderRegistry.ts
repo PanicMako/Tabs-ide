@@ -627,7 +627,8 @@ export const layer = Layer.effect(
           });
         }
         if (options?.publish !== false) {
-          yield* PubSub.publish(changesPubSub, providers);
+          // Persistence may have yielded to a later probe or a rename.
+          yield* PubSub.publish(changesPubSub, yield* Ref.get(providersRef));
         }
       }
 
@@ -873,15 +874,32 @@ export const layer = Layer.effect(
         }
         yield* Ref.set(liveSubsRef, nextSubs);
 
+        // A rename leaves subscriptions running. Read just the presentation
+        // from their snapshots, preserving newer usage, workspace and probe data.
+        const labels = new Map<ProviderInstanceId, ServerProvider>();
+        for (const [id, instance] of carriedOver) {
+          const snapshot = yield* instance.snapshot.getSnapshot;
+          labels.set(id, snapshot);
+        }
+
         // Drop aggregator state for instances that have disappeared —
         // otherwise the UI would keep rendering ghosts.
         const [previousProviders, providers] = yield* Ref.modify(
           providersRef,
           (previousProviders) => {
             const providers = orderProviderSnapshots(
-              previousProviders.filter((provider) =>
-                knownInstanceIds.has(snapshotInstanceKey(provider)),
-              ),
+              previousProviders
+                .filter((provider) => knownInstanceIds.has(snapshotInstanceKey(provider)))
+                .map((provider) => {
+                  const next = labels.get(provider.instanceId);
+                  return next
+                    ? ProviderInstanceRegistry.withAccountLabels(
+                        provider,
+                        next.displayName,
+                        next.accentColor,
+                      )
+                    : provider;
+                }),
             );
             return [[previousProviders, providers] as const, providers];
           },

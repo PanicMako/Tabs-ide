@@ -22,6 +22,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Connect OpenRouter for dictation from Voice settings. Finish in a browser on this desktop or paste a one-time code for a connected machine. Approve the audio destination and model separately.
 - Keep provider keys separate for each account and machine. Save, replace or remove a coding key in Connection. Changing the destination now clears a retained credential.
 - Edit provider accounts on a selected machine, choose Antigravity sign-in methods, and keep vault references and private variables attached to their original account. Tabs checks for conflicting saves.
+- Renaming a provider account or changing its color now updates the picker without interrupting the account’s running sessions.
 
 ## [v2.16.0] - 2026-12-19
 
