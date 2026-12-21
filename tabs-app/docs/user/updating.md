@@ -14,6 +14,16 @@ Use **Review updates** to inspect available updates. Tabs checks the account, in
 
 For a managed runtime, Tabs downloads and verifies a separate copy before changing the active version. Older copies can still serve existing sessions. If a different CLI takes precedence on the machine, Tabs stops offering the managed update for that account.
 
+## Native update channels
+
+For **Claude Code**, Tabs checks the stable or latest channel configured for the server’s native installation. An administrator’s settings take precedence. A package manager can supply a different version. Tabs leaves custom launchers and unrecognized wrappers alone.
+
+For **fx**, Tabs checks standalone installations that the server user owns and can write to, and Homebrew’s `fx-agent` formula. Updates require Linux or macOS 15 or later on x64 or Arm64. Manage development builds and other package managers on the host.
+
+For **Muse Code**, Tabs recognizes the default shell launcher on the machine’s search path. It checks the stable or canary channel and compares release revisions as well as the base version. A normal status check never asks the launcher to update. On Windows or with a custom launcher, update Muse on the host.
+
+Native updaters choose their own download. Tabs checks the channel again before starting and verifies the version that actually runs afterward. If it can’t confirm the release, check the tool on the machine before retrying.
+
 ## Install a missing CLI
 
 Open **Settings → Providers** and choose **Install** next to a missing tool. For another machine, choose it in **Accounts and agents** first. Check the account and machine in the confirmation window. Expand **Installer command** to inspect or copy the command for that machine’s operating system.

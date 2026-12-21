@@ -79,7 +79,7 @@ const snapshot = (
   listed?: ReadonlyArray<string>,
 ): ServerProviderDraft => ({
   ...buildServerProvider({
-    // Gives the snapshot its version advisory; fx runs no enrichment pass.
+    // The driver enriches this initial advisory after verifying the installation.
     driver: FX_DRIVER_KIND,
     presentation: FX_PRESENTATION,
     enabled: settings.enabled,

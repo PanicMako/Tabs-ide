@@ -298,6 +298,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
           provider: driver("packageTool"),
           packageName: "@example/package-tool",
           update: {
+            env: { PATH: vitePlusBinDir },
             command: "vp i -g @example/package-tool",
 
             executable: "vp",
@@ -369,6 +370,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
           provider: driver("scopedPackageTool"),
           packageName: "@example/scoped-package-tool",
           update: {
+            env: { PATH: pnpmHomeDir },
             command: "pnpm add -g @example/scoped-package-tool@latest",
 
             executable: "pnpm",
@@ -429,6 +431,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
           provider: driver("nativePackageTool"),
           packageName: "@example/native-package-tool",
           update: {
+            env: { PATH: nativeBinDir },
             command: `${realpathSync(nativePackageToolPath)} update`,
 
             executable: realpathSync(nativePackageToolPath),
@@ -465,6 +468,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
           provider: driver("scopedPackageTool"),
           packageName: "@example/scoped-package-tool",
           update: {
+            env: { PATH: nativeBinDir },
             command: `${realpathSync(scopedPackageToolPath)} upgrade`,
 
             executable: realpathSync(scopedPackageToolPath),

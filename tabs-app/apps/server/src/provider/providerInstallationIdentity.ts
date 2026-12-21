@@ -23,8 +23,26 @@ export function installationTargetKey(
     update.lockKey,
     update.executable,
     update.args,
+    // A bare package manager is selected by the version of PATH used for
+    // execution. Bind that lookup to the same review as the package owner.
+    ...(update.executable.includes("/") || update.executable.includes("\\")
+      ? []
+      : [update.env?.PATH, update.env?.PATHEXT]),
     update.env?.CODEX_HOME,
     update.env?.GROK_HOME,
+    update.env?.CLAUDE_CONFIG_DIR,
+    update.env?.MUSE_CHANNEL,
+    capabilities.releaseChannel,
+    update.env?.HOME,
+    update.env?.USERPROFILE,
+    update.env?.XDG_DATA_HOME,
+    update.env?.XDG_CONFIG_HOME,
+    update.env?.XDG_CACHE_HOME,
+    update.env?.HOMEBREW_PREFIX,
+    update.env?.HOMEBREW_NO_AUTO_UPDATE,
+    update.env?.BUN_INSTALL,
+    update.env?.PNPM_HOME,
+    update.env?.VOLTA_HOME,
   ];
   return createHash("sha256").update(JSON.stringify(target)).digest("hex");
 }
@@ -43,7 +61,10 @@ export function installerEnvironment(
   const env: Record<string, string> = {};
   for (const source of sources) {
     for (const [key, value] of Object.entries(source ?? {})) {
-      if (value !== undefined && allow.test(key)) env[key] = value;
+      if (value === undefined || !allow.test(key)) continue;
+      // Windows launch environments can spell the same variable as Path or PATH.
+      if (key.toUpperCase() === "PATH") env.PATH = value;
+      else env[key] = value;
     }
   }
   return env;
@@ -68,7 +89,7 @@ export function sameActivatedInstallation(
     before.update.lockKey === "homebrew"
       ? /^(.*\/(?:Cellar|Caskroom)\/[^/]+\/)\d[^/]*(\/.*)$/
       : before.provider === "claudeAgent" && before.update.lockKey === "claudeAgent-native"
-        ? /^(.*\/\.local\/share\/claude\/versions\/)\d+\.\d+\.\d+(\.exe)?$/
+        ? /^(.*\/claude\/versions\/)\d+\.\d+\.\d+(\.exe)?$/
         : null;
   const oldPath = pattern?.exec(path);
   const newPath = pattern?.exec(next);
@@ -79,4 +100,59 @@ export function sameActivatedInstallation(
     oldPath[2] === newPath[2] &&
     key === installationTargetKey({ ...after, commandPath: before.commandPath! })
   );
+}
+
+/** Keep the tool lookup and install on the same PATH. Only carry installer
+ * locations from the account environment. Other keys must be driver-owned. */
+export function withInstallerPath(
+  capabilities: ProviderMaintenanceCapabilities,
+  source: NodeJS.ProcessEnv | undefined,
+): ProviderMaintenanceCapabilities {
+  const { update } = capabilities;
+  if (!update || !source) return capabilities;
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (!value) continue;
+    const key = name.toUpperCase();
+    if (key === "PATH" || key === "PATHEXT") env[key] = value;
+    if (
+      (key === "BUN_INSTALL" && update.lockKey === "bun-global") ||
+      (key === "VOLTA_HOME" && update.lockKey === "volta") ||
+      (key === "PNPM_HOME" && update.lockKey === "pnpm-global") ||
+      (["HOME", "USERPROFILE", "XDG_DATA_HOME"].includes(key) &&
+        (capabilities.provider === "muse" ||
+          capabilities.provider === "fx" ||
+          ["bun-global", "pnpm-global", "volta", "vite-plus-global", "yarn-global"].includes(
+            update.lockKey,
+          )))
+    )
+      env[key] = value;
+  }
+  return Object.keys(env).length
+    ? { ...capabilities, update: { ...update, env: { ...env, ...update.env } } }
+    : capabilities;
+}
+
+/** Only the selected native updater receives the launch flags chosen by its driver. */
+export function providerUpdateEnvironment(
+  host: NodeJS.ProcessEnv,
+  update: NodeJS.ProcessEnv | undefined,
+  lockKey: string | undefined,
+) {
+  const env = installerEnvironment(host, update);
+  if (lockKey === "homebrew" && update?.HOMEBREW_NO_AUTO_UPDATE === "1") {
+    env.HOMEBREW_NO_AUTO_UPDATE = "1";
+  }
+  if (lockKey === "claudeAgent-native" && update?.CLAUDE_CONFIG_DIR) {
+    env.CLAUDE_CONFIG_DIR = update.CLAUDE_CONFIG_DIR;
+  }
+  if (lockKey?.startsWith("muse:") && update) {
+    if (update.MUSE_CHANNEL === "muse-stable" || update.MUSE_CHANNEL === "muse-canary") {
+      env.MUSE_CHANNEL = update.MUSE_CHANNEL;
+    }
+    if (update.MUSE_SYNC_UPDATE === "1") env.MUSE_SYNC_UPDATE = "1";
+    if (update.MUSE_NO_AUTO_UPDATE === "0") env.MUSE_NO_AUTO_UPDATE = "0";
+    if (update.MUSE_UPDATE_INTERVAL_SECONDS === "0") env.MUSE_UPDATE_INTERVAL_SECONDS = "0";
+  }
+  return env;
 }

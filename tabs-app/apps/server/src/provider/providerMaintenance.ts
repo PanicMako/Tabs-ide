@@ -5,7 +5,7 @@ import {
 } from "@tabs/contracts";
 import { compareSemverVersions } from "@tabs/shared/semver";
 import { resolveCommandPath } from "@tabs/shared/shell";
-import { installationAdvisory } from "./providerInstallationIdentity.ts";
+import { installationAdvisory, withInstallerPath } from "./providerInstallationIdentity.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,6 +28,10 @@ export interface ProviderMaintenanceCapabilities {
   /** Tabs controls the stable runtime directory, including after its last available update. */
   readonly managedRuntime?: true;
   readonly managedUpdate?: ProviderMaintenanceManagedAction;
+  /** Native launchers can use a separate revision syntax and their own channel. */
+  readonly compareVersions?: (left: string, right: string) => number;
+  readonly requireVerifiedLatestVersion?: true;
+  readonly releaseChannel?: string;
 }
 
 export interface ProviderMaintenanceManagedAction {
@@ -435,10 +439,11 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   });
   return launcher.startsWith("#!") && /\bmise\s+(?:x|exec)\b/.test(launcher)
     ? { ...capabilities, update: null }
-    : { ...capabilities, commandPath: realCommandPath };
+    : withInstallerPath({ ...capabilities, commandPath: realCommandPath }, options?.env);
 });
 
 function deriveVersionAdvisory(input: {
+  readonly compareVersions: (left: string, right: string) => number;
   readonly currentVersion: string | null;
   readonly latestVersion: string | null;
 }): Pick<ServerProviderVersionAdvisory, "status" | "message"> {
@@ -448,7 +453,7 @@ function deriveVersionAdvisory(input: {
   if (!input.latestVersion) {
     return { status: "unknown", message: null };
   }
-  if (compareSemverVersions(input.currentVersion, input.latestVersion) < 0) {
+  if (input.compareVersions(input.currentVersion, input.latestVersion) < 0) {
     return {
       status: "behind_latest",
       message: PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
@@ -468,6 +473,7 @@ export function createProviderVersionAdvisory(input: {
     input.maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(input.driver);
   const latestVersion = input.latestVersion ?? null;
   const advisory = deriveVersionAdvisory({
+    compareVersions: capabilities.compareVersions ?? compareSemverVersions,
     currentVersion: input.currentVersion,
     latestVersion,
   });
@@ -478,7 +484,9 @@ export function createProviderVersionAdvisory(input: {
     latestVersion,
     updateCommand: capabilities.update?.command ?? null,
     ...installationAdvisory(capabilities),
-    canUpdate: capabilities.update !== null || capabilities.managedUpdate !== undefined,
+    canUpdate:
+      (!capabilities.requireVerifiedLatestVersion || advisory.status === "behind_latest") &&
+      (capabilities.update !== null || capabilities.managedUpdate !== undefined),
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
   };
@@ -602,6 +610,7 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
 ) {
   if (maintenanceCapabilities.latestVersion !== undefined)
     return maintenanceCapabilities.latestVersion;
+  if (maintenanceCapabilities.requireVerifiedLatestVersion) return null;
   const source = resolveLatestVersionSource(maintenanceCapabilities);
   if (!source) {
     return null;

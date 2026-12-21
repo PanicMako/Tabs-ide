@@ -1,3 +1,4 @@
+// Native maintenance adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. (MIT).
 /**
  * MuseDriver — `ProviderDriver` for Muse Code, composing the Muse Session
  * Protocol adapter (`provider/muse/adapter.ts`) and its status probe.
@@ -12,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { HttpClient } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -24,6 +26,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import { ProviderEventLoggers } from "../Layers/ProviderEventLoggers.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
 import { makeMuseAdapterV2 } from "../muse/adapter.ts";
+import { latestMuseVersion, manualMuseMaintenance, museMaintenance } from "../muse/maintenance.ts";
 import { makeMuseEnvironment } from "../muse/sdk.ts";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "../muse/status.ts";
 import {
@@ -33,25 +36,22 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "../providerMaintenance.ts";
 import {
-  haveProviderSnapshotSettingsChanged,
-  makeProviderSnapshotSettingsSource,
-  type ProviderSnapshotSettings,
-} from "../providerUpdateSettings.ts";
+  enrichProviderSnapshotWithVersionAdvisory,
+  makeCachedProviderMaintenanceResolution,
+  resolveProviderMaintenanceCapabilitiesEffect,
+} from "../providerMaintenance.modern.ts";
+import { makeReleaseLookup } from "../providerReleaseLookup.ts";
+import { makeVersionAdvisorySettings } from "../providerUpdateSettings.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
-// Muse updates through its own installer; Tabs offers no one-click update.
-const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
-  provider: DRIVER_KIND,
-  packageName: null,
-});
 
 export type MuseDriverEnv =
   | BackgroundPolicy.BackgroundPolicy
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
+  | HttpClient.HttpClient
   | IdAllocator.IdAllocatorV2
   | Path.Path
   | ProviderEventLoggers
@@ -85,13 +85,14 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { cwd } = yield* ServerConfig.ServerConfig;
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
       const hostEnvironment = yield* HostProcessEnvironment;
       // Drop an inherited META_API_KEY so Muse uses its login; an instance value still wins.
       const processEnvironment = {
-        ...makeMuseEnvironment(hostEnvironment),
-        ...mergeProviderInstanceEnvironment(environment),
+        ...mergeProviderInstanceEnvironment(environment, makeMuseEnvironment(hostEnvironment)),
+        MUSE_NO_AUTO_UPDATE: "1",
+        MUSE_SYNC_UPDATE: "0",
       };
       const binaryPath = yield* expandHomePath(config.binaryPath).pipe(
         Effect.provideService(Path.Path, path),
@@ -108,12 +109,41 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
         continuationGroupKey: continuationIdentity.continuationKey,
       });
 
-      const snapshotSettings = makeProviderSnapshotSettingsSource(effectiveConfig, serverSettings);
-      const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<MuseSettings>>({
-        resolveMaintenance: () => Effect.succeed(MAINTENANCE),
-        getSettings: snapshotSettings.getSettings,
-        streamSettings: snapshotSettings.streamSettings,
-        haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+      const snapshotSettings = yield* makeVersionAdvisorySettings(effectiveConfig);
+      const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
+        resolveProviderMaintenanceCapabilitiesEffect(museMaintenance, {
+          binaryPath,
+          env: processEnvironment,
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+      );
+      const readRelease = yield* makeReleaseLookup(
+        latestMuseVersion(processEnvironment).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        ),
+      );
+      // Session gates only need local installation identity. A status check uses the
+      // cached channel, and an explicit update must re-read both launcher and release.
+      const maintenance = Effect.fn("MuseDriver.maintenance")(function* (
+        lookup: "identity" | "check" | "fresh",
+      ) {
+        if (!enabled) return manualMuseMaintenance;
+        const fresh = lookup === "fresh";
+        const resolved = yield* resolveInstallation({ fresh });
+        if (!resolved.update) return resolved;
+        const manual = { ...resolved, update: null, latestVersion: null };
+        if (!(yield* snapshotSettings.getSettings).enableProviderUpdateChecks) return manual;
+        if (lookup === "identity") return resolved;
+        const latestVersion = yield* readRelease(fresh);
+        if (!(yield* snapshotSettings.getSettings).enableProviderUpdateChecks) return manual;
+        return { ...resolved, latestVersion };
+      });
+      const snapshot = yield* makeManagedServerProvider({
+        ...snapshotSettings,
+        resolveMaintenance: (options) => maintenance(options?.fresh ? "fresh" : "identity"),
         initialSnapshot: (settings) =>
           makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
         checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
@@ -122,6 +152,24 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         ),
+        enrichSnapshot: ({ settings, snapshot: current, publishSnapshot }) =>
+          Effect.gen(function* () {
+            const capabilities =
+              settings.enableProviderUpdateChecks &&
+              current.enabled &&
+              current.installed &&
+              current.version
+                ? yield* maintenance("check")
+                : manualMuseMaintenance;
+            const enriched = yield* enrichProviderSnapshotWithVersionAdvisory(
+              current,
+              capabilities,
+              {
+                enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+              },
+            ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+            yield* publishSnapshot(enriched);
+          }),
       }).pipe(
         Effect.mapError(
           (cause) =>

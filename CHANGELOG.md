@@ -32,6 +32,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Choose automatic provider updates per machine in Settings → About. Tabs waits a day, checks for active work across local servers, and installs the exact supported package release once for accounts sharing it.
 - Install the Claude Code, Codex or Antigravity CLI on the selected machine from provider settings. Review the official command, follow progress, cancel or retry, and keep custom executable paths intact.
 - Review managed Codex and Antigravity releases alongside installed CLIs. Tabs verifies the selected account, installation and active version and keeps update checks off when you disable them.
+- Check the native Claude Code, fx and Muse Code release channels on each machine, keep custom launchers manual and verify the active version after an update.
 
 ## [v2.16.0] - 2026-12-19
 

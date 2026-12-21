@@ -29,6 +29,7 @@ import { installationTargetKey } from "./providerInstallationIdentity.ts";
 import { layerTest as settingsLayer, ServerSettingsService } from "../serverSettings.ts";
 import { providerAccountVersions } from "./ProviderAccountEdit.ts";
 import * as Auto from "./ProviderAutoUpdate.ts";
+import { compareMuseVersions } from "./muse/maintenance.ts";
 import * as Gate from "./ProviderInstallationGate.ts";
 type ProviderRegistryShape = ProviderRegistry["Service"];
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner";
@@ -1355,3 +1356,135 @@ it.effect.each([
     ),
   ),
 );
+
+describe("native provider updates", () => {
+  for (const scenario of [
+    "missing release",
+    "changed channel",
+    "new release after refresh",
+    "already active",
+    "automatic",
+    "other revision",
+    "verified",
+  ] as const) {
+    it.effect(
+      `only runs and reports success for the selected launcher and revision (${scenario})`,
+      () => {
+        const driver = ProviderDriverKind.make("muse");
+        const instanceId = ProviderInstanceId.make("muse");
+        const latestVersion = "1.0.0-R10.2";
+        const initial: ProviderMaintenanceCapabilities = {
+          ...makeProviderMaintenanceCapabilities({
+            provider: driver,
+            packageName: "must-not-fall-back",
+            updateExecutable: "/test/muse",
+            updateArgs: ["--version"],
+            updateLockKey: "muse:/test/muse",
+            updateEnv: {
+              MUSE_CHANNEL: "muse-stable",
+              MUSE_SYNC_UPDATE: "1",
+              MUSE_NO_AUTO_UPDATE: "0",
+              MUSE_UPDATE_INTERVAL_SECONDS: "0",
+              PATH: "/test/bin",
+              META_API_KEY: "private",
+              CLAUDE_CONFIG_DIR: "/private",
+            },
+          }),
+          commandPath: "/test/muse",
+          compareVersions: compareMuseVersions,
+          releaseChannel: "muse-stable",
+          requireVerifiedLatestVersion: true,
+        };
+        let refreshed = false;
+        let spawned = false;
+        let registryCalls = 0;
+        return Effect.gen(function* () {
+          const { registry, providersRef } = yield* makeRegistry({
+            ...baseProvider,
+            driver,
+            instanceId,
+            version: scenario === "already active" ? latestVersion : "1.0.0-R9",
+          });
+          const runner = yield* makeTestRunner({
+            ...registry,
+            getProviderMaintenanceCapabilitiesForInstance: (_id, _driver, options) => {
+              if (!options?.fresh || scenario === "missing release") return Effect.succeed(initial);
+              return Effect.succeed({
+                ...initial,
+                releaseChannel:
+                  scenario === "changed channel" ? "muse-canary" : initial.releaseChannel!,
+                latestVersion:
+                  scenario === "new release after refresh" && refreshed
+                    ? "1.0.0-R11"
+                    : latestVersion,
+              });
+            },
+            refreshInstance: () =>
+              Ref.updateAndGet(providersRef, (all) => {
+                refreshed = true;
+                return spawned
+                  ? all.map((p) => ({
+                      ...p,
+                      version: scenario === "other revision" ? "1.0.0-R10.1" : latestVersion,
+                    }))
+                  : all;
+              }),
+          });
+          const result = yield* runner.updateProvider({
+            provider: driver,
+            instanceId,
+            ...(scenario === "automatic"
+              ? {
+                  automatic: {
+                    installationId: installationTargetKey(initial)!,
+                    version: latestVersion,
+                    canStart: Effect.succeed(true),
+                  },
+                }
+              : {}),
+          });
+          const state = result.providers[0]!.updateState;
+          assert.equal(registryCalls, 0, "must not ask the package registry for native releases");
+          assert.equal(spawned, scenario === "other revision" || scenario === "verified");
+          assert.equal(
+            state?.status,
+            scenario === "automatic"
+              ? undefined
+              : scenario === "verified"
+                ? "succeeded"
+                : scenario === "other revision"
+                  ? "unchanged"
+                  : "failed",
+          );
+          if (scenario === "missing release")
+            assert.include(state?.message ?? "", "release channel");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => {
+                  registryCalls += 1;
+                  return Effect.die("unexpected fallback");
+                }),
+              ),
+              mockSpawnerLayer((executable, args, env) => {
+                assert.equal(executable, "/test/muse");
+                assert.deepEqual(args, ["--version"]);
+                assert.equal(env?.MUSE_CHANNEL, "muse-stable");
+                assert.equal(env?.MUSE_SYNC_UPDATE, "1");
+                assert.equal(env?.MUSE_NO_AUTO_UPDATE, "0");
+                assert.equal(env?.MUSE_UPDATE_INTERVAL_SECONDS, "0");
+                assert.equal(env?.PATH, "/test/bin");
+                assert.isUndefined(env?.CLAUDE_CONFIG_DIR);
+                assert.isUndefined(env?.META_API_KEY);
+                spawned = true;
+                return {};
+              }),
+            ),
+          ),
+        );
+      },
+    );
+  }
+});

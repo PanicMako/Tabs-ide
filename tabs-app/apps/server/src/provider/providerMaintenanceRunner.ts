@@ -40,7 +40,7 @@ import {
 } from "./providerMaintenance.ts";
 import { makeTargetedProviderUpdateAction } from "./providerMaintenance.modern.ts";
 import {
-  installerEnvironment,
+  providerUpdateEnvironment,
   installationTargetKey,
   sameActivatedInstallation,
 } from "./providerInstallationIdentity.ts";
@@ -158,10 +158,15 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
     readonly command: string;
     readonly args: ReadonlyArray<string>;
     readonly env?: Readonly<Record<string, string>>;
+    readonly lockKey?: string;
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
-        const env = installerEnvironment(yield* HostProcessEnvironment, input.env);
+        const env = providerUpdateEnvironment(
+          yield* HostProcessEnvironment,
+          input.env,
+          input.lockKey,
+        );
         const resolved = yield* resolveSpawnCommand(input.command, input.args, {
           env,
           extendEnv: false,
@@ -314,12 +319,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     command: string,
     args: ReadonlyArray<string>,
     env?: Readonly<Record<string, string>>,
+    lockKey?: string,
   ) =>
     runProviderMaintenanceCommandWithSpawner({
       spawner,
       command,
       args,
       ...(env ? { env } : {}),
+      ...(lockKey ? { lockKey } : {}),
     });
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
     makeLockError: (_, reason) =>
@@ -554,6 +561,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         if (
           (fresh.update?.lockKey ?? fresh.managedUpdate?.lockKey) !== lockKey ||
           installationTargetKey(fresh) !== targetKey ||
+          fresh.requireVerifiedLatestVersion !== initial.requireVerifiedLatestVersion ||
           fresh.managedUpdate?.installedVersion !== initial.managedUpdate?.installedVersion ||
           (fresh.managedRuntime && fresh.latestVersion !== initial.latestVersion)
         )
@@ -575,6 +583,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         const policy = Option.isSome(manifest)
           ? (yield* manifest.value.current).compatibility
           : undefined;
+        if (!requested && fresh.requireVerifiedLatestVersion && !latest) {
+          return yield* automatic
+            ? restore
+            : finish(
+                "failed",
+                "Could not verify the provider’s release channel. Check for updates and try again.",
+              );
+        }
         if (expected && latest !== expected.latestVersion) return yield* changed();
         const candidate = requested ?? latest;
         const recommendation =
@@ -607,10 +623,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               );
         }
         const managed = fresh.managedUpdate;
+        const verifiedRelease =
+          expected || automatic || managed || fresh.requireVerifiedLatestVersion;
+        const compare = fresh.compareVersions ?? compareSemverVersions;
         const pin =
           requested ??
           automatic?.version ??
-          (expected || managed ? latest?.replace(/^v/, "") : undefined);
+          (verifiedRelease ? latest?.replace(/^v/, "") : undefined);
         const pinnedCommand = pin ? makeTargetedProviderUpdateAction(fresh, pin) : null;
         const update = pinnedCommand ?? (automatic || requested ? null : fresh.update);
         if (!managed && !update) return yield* changed();
@@ -618,7 +637,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           fresh.managedRuntime
             ? stableManagedVersion(provider, p.version)
             : p.version?.replace(/^v/, "");
-        if (automatic || expected || managed) {
+        if (verifiedRelease) {
           // A second server can activate a different release while this one waits for its lock.
           if (
             !pin ||
@@ -635,7 +654,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             !observed.installed ||
             !installed ||
             (managed && installed !== managed.installedVersion) ||
-            compareSemverVersions(installed, pin) >= 0 ||
+            compare(installed, pin) >= 0 ||
             !reviewMatches(observed) ||
             observed.compatibilityAdvisory?.latestVersionStatus === "broken" ||
             observed.compatibilityAdvisory?.latestVersionStatus === "unsupported"
@@ -649,6 +668,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           if (
             installationTargetKey(current) !== targetKey ||
             current.managedUpdate?.installedVersion !== managed?.installedVersion ||
+            current.requireVerifiedLatestVersion !== fresh.requireVerifiedLatestVersion ||
+            (fresh.requireVerifiedLatestVersion && current.latestVersion !== latest) ||
             (current.latestVersion !== undefined && current.latestVersion !== latest) ||
             !(yield* reviewIsCurrent) ||
             (automatic && !(yield* automatic.canStart))
@@ -669,7 +690,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         if (managed && pin) {
           yield* managed.run(pin, progress);
         } else if (update) {
-          const result = yield* runMaintenanceCommand(update.executable, update.args, update.env);
+          const result = yield* runMaintenanceCommand(
+            update.executable,
+            update.args,
+            update.env,
+            update.lockKey,
+          );
           output = commandOutput(result);
           if (result.exitCode !== 0 || result.timedOut)
             return yield* finish("failed", failureMessage(result), output);
@@ -700,14 +726,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
           (checked.status === "error" &&
             !(checked.auth.status === "unauthenticated" && checked.version)) ||
           (pin && installedVersion(checked) !== pin) ||
-          ((expected || automatic || managed) && !sameActivatedInstallation(fresh, verified)) ||
+          (verifiedRelease && !sameActivatedInstallation(fresh, verified)) ||
           !(yield* reviewIsCurrent) ||
           (account.version && !checked.version);
         const stillOutdated =
           !pin &&
           checked &&
           (isOutdatedProvider(checked) ||
-            (checked.version && latest && compareSemverVersions(checked.version, latest) < 0));
+            (checked.version && latest && compare(checked.version, latest) < 0));
         return yield* finish(
           couldNotVerify || stillOutdated ? "unchanged" : "succeeded",
           couldNotVerify

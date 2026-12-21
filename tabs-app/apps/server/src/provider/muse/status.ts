@@ -8,27 +8,26 @@ import * as Result from "effect/Result";
 import * as ChildProcess from "effect/unstable/process/ChildProcess";
 
 import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
+import { parseMuseVersion } from "./maintenance.ts";
 import { discoverMuseModels, museModelCapabilities } from "./modelCatalog.ts";
 import {
   buildServerProvider,
   COMPACT_SLASH_COMMAND,
   DEFAULT_TIMEOUT_MS,
   isCommandMissingCause,
-  parseGenericCliVersion,
   providerModelsFromSettings,
   spawnAndCollect,
   type ProviderProbeResult,
 } from "../providerSnapshot.ts";
 
-/** Muse prints release builds as `1.2.3-R4`; fall back to a plain semver. */
-export function parseMuseVersion(output: string): string | null {
-  return output.match(/\b\d+\.\d+\.\d+-R\d+(?:\.\d+)?\b/)?.[0] ?? parseGenericCliVersion(output);
-}
+export { parseMuseVersion };
 
 // Keep version managers such as mise from reaching the network during a probe.
 const providerProbeEnvironment = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
   ...environment,
   MISE_OFFLINE: "1",
+  MUSE_NO_AUTO_UPDATE: "1",
+  MUSE_SYNC_UPDATE: "0",
 });
 
 const parseCliVersionResult = (
@@ -93,6 +92,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       settings.binaryPath,
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env: museEnvironment,
+        extendEnv: false,
         shell: spawnCommand.shell,
         ...(cwd ? { cwd } : {}),
       }),
