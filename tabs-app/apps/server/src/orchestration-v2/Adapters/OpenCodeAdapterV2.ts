@@ -76,6 +76,7 @@ import { makeProviderFailure, makeProviderRetryTurnItem } from "../ProviderFailu
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
 import { providerMessageTextWithAttachmentPaths } from "../AttachmentPrompt.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
+import { offerPendingRuntimeRequest } from "./pendingRuntimeRequest.ts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
@@ -2067,9 +2068,8 @@ export function makeOpenCodeAdapterV2(
             resolvedAt: null,
           };
           state.runtimeRequests.set(String(requestId), runtimeRequest);
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver: OPENCODE_PROVIDER,
+          yield* updateProviderSession("waiting", null);
+          yield* offerPendingRuntimeRequest(events, OPENCODE_PROVIDER, {
             node: {
               id: nodeId,
               threadId: turn.threadId,
@@ -2087,19 +2087,9 @@ export function makeOpenCodeAdapterV2(
               startedAt: now,
               completedAt: null,
             },
-          });
-          yield* emitProviderEvent({
-            type: "runtime_request.updated",
-            driver: OPENCODE_PROVIDER,
-            threadId: turn.threadId,
-            runtimeRequest,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver: OPENCODE_PROVIDER,
             turnItem: runtimeRequestTurnItem(pending, "waiting", null, now),
+            request: runtimeRequest,
           });
-          yield* updateProviderSession("waiting", null);
         });
 
         const resolveRuntimeRequest = Effect.fnUntraced(function* (

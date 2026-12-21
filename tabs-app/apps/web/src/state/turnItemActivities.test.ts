@@ -76,6 +76,25 @@ describe("withoutDisabledMcpSignIns", () => {
   });
 });
 
+it("keeps a waiting question out of the closed log until its request arrives", () => {
+  const question = {
+    id: "item-ask",
+    type: "user_input_request",
+    requestId: "question-1",
+    status: "waiting",
+    startedAt: command.startedAt,
+    updatedAt: command.updatedAt,
+    questions: [],
+  };
+  expect(activitiesFromTurnItems([question], new Set())).toEqual([]);
+  expect(activitiesFromTurnItems([question], new Set(["question-1"]))).toMatchObject([
+    { kind: "user-input.requested" },
+  ]);
+  expect(activitiesFromTurnItems([{ ...question, status: "cancelled" }], new Set())).toMatchObject([
+    { kind: "user-input.resolved" },
+  ]);
+});
+
 describe("live approvals", () => {
   const req = {
     id: RuntimeRequestId.make("req-1"),

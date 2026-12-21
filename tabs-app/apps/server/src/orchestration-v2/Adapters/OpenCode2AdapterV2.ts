@@ -98,6 +98,7 @@ import {
   subagentThreadTitle,
 } from "../SubagentProjection.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
+import { offerPendingRuntimeRequest } from "./pendingRuntimeRequest.ts";
 import { turnScopedSelectionTransition } from "../ProviderSelectionTransition.ts";
 import { sameSubagentStart } from "../SubagentStopIdentity.ts";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "./OpenCodeAdapterV2.ts";
@@ -2346,15 +2347,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         answering: false,
         native,
       });
-      yield* emit({ type: "node.updated", driver, node });
-      yield* emit({
-        type: "runtime_request.updated",
-        driver,
-        threadId: turn.input.threadId,
-        runtimeRequest: request,
-      });
-      yield* emit({ type: "turn_item.updated", driver, turnItem: item });
       yield* setSessionStatus("waiting", null);
+      yield* offerPendingRuntimeRequest(events, driver, { node, turnItem: item, request });
     });
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {

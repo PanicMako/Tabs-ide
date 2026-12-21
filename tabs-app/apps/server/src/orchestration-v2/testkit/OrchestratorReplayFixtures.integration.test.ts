@@ -68,6 +68,33 @@ function transcriptEntriesThroughLabel(
   };
 }
 
+// A client can respond on the very first pending event. At that boundary the
+// response handler must already be able to find and settle both waiting records.
+function assertRequestsReadyToAnswer(events: ReadonlyArray<OrchestrationV2DomainEvent>) {
+  const nodes = new Map<string, string>();
+  const items = new Map<string, string>();
+  for (const event of events) {
+    if (
+      event.type === "node.updated" &&
+      event.payload.runtimeRequestId &&
+      event.payload.status === "waiting"
+    ) {
+      nodes.set(event.payload.runtimeRequestId, event.payload.id);
+    } else if (
+      event.type === "turn-item.updated" &&
+      (event.payload.type === "approval_request" || event.payload.type === "user_input_request") &&
+      event.payload.status === "waiting" &&
+      event.payload.nodeId
+    ) {
+      items.set(event.payload.requestId, event.payload.nodeId);
+    } else if (event.type === "runtime-request.updated" && event.payload.status === "pending") {
+      const { id, nodeId } = event.payload;
+      assert.equal(nodes.get(id), nodeId, `missing waiting node before request ${id}`);
+      assert.equal(items.get(id), nodeId, `missing waiting item before request ${id}`);
+    }
+  }
+}
+
 function isStreamingAssistantEvent(event: OrchestrationV2DomainEvent): boolean {
   switch (event.type) {
     case "node.updated":
@@ -127,6 +154,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
     input.harness,
     input.driver.runContinuationWorker === true ? { runContinuationWorker: true } : {},
   ).pipe(provideDeterministicTestRuntime);
+  assertRequestsReadyToAnswer(result.domainEvents);
   input.driver.assertOutput(result, transcript);
   assertProviderNativeSubagentRootTurns(result);
   const expectedAbsentWorkspacePaths = input.driver.expectedAbsentWorkspacePaths;

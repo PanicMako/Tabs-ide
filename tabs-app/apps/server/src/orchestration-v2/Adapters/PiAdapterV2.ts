@@ -72,6 +72,7 @@ import {
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
+import { offerPendingRuntimeRequest } from "./pendingRuntimeRequest.ts";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
@@ -1360,14 +1361,11 @@ export function makePiAdapterV2(
           node,
           turnItem,
         });
-        yield* emit({
-          type: "runtime_request.updated",
-          driver: PI_PROVIDER,
-          threadId,
-          runtimeRequest,
+        yield* offerPendingRuntimeRequest(events, PI_PROVIDER, {
+          node,
+          turnItem,
+          request: runtimeRequest,
         });
-        yield* emit({ type: "node.updated", driver: PI_PROVIDER, node });
-        yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
       });
 
       const emitExtensionError = Effect.fnUntraced(function* (event: PiRpcRecord) {

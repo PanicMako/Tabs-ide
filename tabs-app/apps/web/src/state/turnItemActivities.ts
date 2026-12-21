@@ -394,6 +394,9 @@ export function activityFromTurnItem(
           payload: { requestId, questions: item.questions },
         });
       }
+      // The waiting item arrives just before the matching pending request.
+      // Do not announce a closed question during that interval.
+      if (item.status === "waiting") return null;
       const answer =
         item.questionAnswer && typeof item.questionAnswer === "object"
           ? (item.questionAnswer as ItemRecord)

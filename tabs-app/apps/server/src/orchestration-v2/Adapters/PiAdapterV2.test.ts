@@ -1623,13 +1623,22 @@ describe("PiAdapterV2", () => {
         title: "Run project extensions?",
         message: "This project has .pi/extensions.",
       });
-      const pending = yield* takeEvent(
-        (event) =>
-          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
-      );
-      const requestId =
-        pending.type === "runtime_request.updated" ? pending.runtimeRequest.id : undefined;
-      yield* runtime.respondToRuntimeRequest({ requestId: requestId!, decision: "accept" });
+      const waiting: string[] = [];
+      const pending = yield* takeEvent((event) => {
+        if (event.type === "node.updated" && event.node.runtimeRequestId) {
+          waiting.push(event.node.runtimeRequestId);
+        }
+        if (event.type === "turn_item.updated" && event.turnItem.type === "approval_request") {
+          waiting.push(event.turnItem.requestId);
+        }
+        return (
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+        );
+      });
+      if (pending.type !== "runtime_request.updated") return assert.fail("Missing Pi approval");
+      const requestId = pending.runtimeRequest.id;
+      assert.deepEqual(waiting, [requestId, requestId]);
+      yield* runtime.respondToRuntimeRequest({ requestId, decision: "accept" });
       const uiResponse = yield* fake.takeRequest("extension_ui_response");
       assert.equal(uiResponse["id"], "ui-trust");
       assert.equal(uiResponse["confirmed"], true);

@@ -3071,6 +3071,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.lengthOf(requests, 1);
         assert.equal(requests[0]?.status, "pending");
         assert.deepEqual(requests[0]?.responseCapability, { type: "message" });
+        assert.deepEqual(
+          harness.events
+            .filter(
+              (event) =>
+                event.type === "runtime_request.updated" ||
+                (event.type === "turn_item.updated" &&
+                  event.turnItem.type === "user_input_request"),
+            )
+            .map((event) => event.type),
+          ["turn_item.updated", "runtime_request.updated"],
+        );
         const questionItem = harness.events.find(
           (event) =>
             event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",

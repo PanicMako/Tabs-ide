@@ -123,6 +123,7 @@ import {
   subagentThreadTitle,
 } from "../SubagentProjection.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
+import { offerPendingRuntimeRequest } from "./pendingRuntimeRequest.ts";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 
@@ -5250,21 +5251,10 @@ export function makeAcpAdapterV2(
             });
             return updated;
           });
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver,
+          yield* offerPendingRuntimeRequest(events, driver, {
             node,
-          });
-          yield* emitProviderEvent({
-            type: "runtime_request.updated",
-            driver,
-            threadId: context.input.threadId,
-            runtimeRequest,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver,
             turnItem,
+            request: runtimeRequest,
           });
           return {
             context,
@@ -5375,21 +5365,10 @@ export function makeAcpAdapterV2(
             });
             return updated;
           });
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver,
+          yield* offerPendingRuntimeRequest(events, driver, {
             node,
-          });
-          yield* emitProviderEvent({
-            type: "runtime_request.updated",
-            driver,
-            threadId: context.input.threadId,
-            runtimeRequest,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver,
             turnItem,
+            request: runtimeRequest,
           });
           return {
             answers,

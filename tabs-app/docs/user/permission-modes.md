@@ -22,3 +22,5 @@ When you [send to several models](./composer.md), each worktree checks the accou
 ## Reviewing a request
 
 When a tool needs your decision, the composer shows the request and its available choices. Review the command and its arguments before approving. **Allow for session** can authorize future uses of the tool in the current session. It cannot change the thread's permission mode. If the provider offers only a mode change, Tabs applies the approval to the current action alone. **Decline** refuses that action, while **Cancel turn** asks the agent to stop.
+
+If a Codex subagent asks for approval, answer in the parent conversation. The request can come from several levels down. Check the command before deciding. **Approve once** applies to that request alone. The parent conversation shows the result when the agent finishes.

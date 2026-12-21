@@ -41,6 +41,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Shared provider updates now check every account again before installing. If an account changes while an update waits, review the installation again. Automatic updates pause when accounts disagree about a release.
 - Find **Share basic usage analytics** in **Settings → General → Privacy**. The server now honors opt-outs immediately, drops pending markers and rotates the installation ID. Organizations can disable delivery for everyone on the server.
 - Added regression coverage for the history allowance when switching between Pi models with different context windows.
+- Quick answers to approvals and agent questions now clear the waiting item, including requests from nested agents. A new question no longer flashes as closed.
 
 ## [v2.16.0] - 2026-12-19
 
