@@ -1,219 +1,199 @@
-/**
- * AnalyticsServiceLive - Basic pseudonymous PostHog telemetry layer.
- *
- * Persists a random installation-scoped anonymous id to state dir, buffers
- * events in memory, and flushes batches to PostHog over Effect HttpClient.
- *
- * @module AnalyticsServiceLive
- */
-
+/** Daily adoption markers for installations that allow Tabs usage analytics. */
+import { HostProcessArchitecture, HostProcessPlatform } from "@tabs/shared/hostProcess";
+import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
-import { basicUsageEvent, dailyUsageEventUuid } from "../UsageEvents.ts";
-import { ServerSettingsService } from "../../serverSettings.ts";
-import { TABS_ANALYTICS_PROJECT } from "../ProjectConfig.ts";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http";
-
-import { ServerConfig } from "../../config.ts";
-import { AnalyticsService, type AnalyticsServiceShape } from "../Services/AnalyticsService.ts";
-import { clearTelemetryIdentifier, getTelemetryIdentifier } from "../Identify.ts";
 import { version } from "../../../package.json" with { type: "json" };
+import { ServerConfig } from "../../config.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import {
+  clearLegacyTelemetryIdentifier,
+  clearTelemetryIdentifier,
+  getTelemetryIdentifier,
+} from "../Identify.ts";
+import { AnalyticsService, type AnalyticsServiceShape } from "../Services/AnalyticsService.ts";
+import { telemetryDestination } from "../TelemetryConfig.ts";
+import { basicUsageEvent, dailyUsageEventUuid } from "../UsageEvents.ts";
 
 interface BufferedAnalyticsEvent {
   readonly event: string;
   readonly uuid: string;
-  readonly identifier: string;
   readonly capturedAt: string;
 }
 
 const TELEMETRY_RETRY_BASE_MS = 5_000;
 const TELEMETRY_RETRY_MAX_MS = 5 * 60_000;
+const REJECTED_BATCH_STATUSES = new Set([400, 401, 413]);
+const MAX_BATCH_ATTEMPTS = 5;
 
 export function telemetryRetryDelayMs(consecutiveFailures: number): number {
   const exponent = Math.max(0, Math.min(16, Math.floor(consecutiveFailures) - 1));
   return Math.min(TELEMETRY_RETRY_MAX_MS, TELEMETRY_RETRY_BASE_MS * 2 ** exponent);
 }
 
-const TelemetryEnvConfig = Config.all({
-  posthogKey: Config.string("TABS_POSTHOG_KEY").pipe(
-    Config.withDefault(TABS_ANALYTICS_PROJECT.key),
-  ),
-  posthogHost: Config.string("TABS_POSTHOG_HOST").pipe(
-    Config.withDefault(TABS_ANALYTICS_PROJECT.host),
-  ),
-  enabled: Config.boolean("TABS_TELEMETRY_ENABLED").pipe(Config.withDefault(true)),
-  flushBatchSize: Config.number("TABS_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
-  maxBufferedEvents: Config.number("TABS_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
-    Config.withDefault(1_000),
-  ),
-});
+const disabled: AnalyticsServiceShape = { record: () => Effect.void, flush: Effect.void };
+const bufferSize = (name: string, fallback: number) =>
+  Config.number(name).pipe(
+    Effect.map((n) => (Number.isSafeInteger(n) && n > 0 ? Math.min(n, 1_000) : fallback)),
+    Effect.orElseSucceed(() => fallback),
+  );
 
-const makeAnalyticsService = Effect.gen(function* () {
-  const telemetryConfig = yield* TelemetryEnvConfig;
-  const httpClient = yield* HttpClient.HttpClient;
-  const serverConfig = yield* ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
-  // An unconfigured project or the environment kill switch must be a complete no-op.
-  if (!telemetryConfig.enabled || !telemetryConfig.posthogKey.trim()) {
+export const makeAnalyticsService = Effect.gen(function* () {
+  const settings = yield* ServerSettingsService;
+  const destination = yield* telemetryDestination;
+  yield* clearLegacyTelemetryIdentifier.pipe(Effect.ignore);
+  if (!destination || !settings.observeCommits) {
     yield* clearTelemetryIdentifier.pipe(Effect.ignore);
-    return { record: () => Effect.void, flush: Effect.void } satisfies AnalyticsServiceShape;
+    return disabled;
   }
-  const settingsService = yield* ServerSettingsService;
-  const identifierRef = yield* Ref.make<string | null>(null);
-  const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
-  const recordedDaysRef = yield* Ref.make<Readonly<Record<string, string>>>({});
-  const stateLock = yield* Semaphore.make(1);
+  const http = yield* HttpClient.HttpClient;
+  const config = yield* ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcessPlatform;
+  const arch = yield* HostProcessArchitecture;
+  const batchSize = yield* bufferSize("TABS_TELEMETRY_FLUSH_BATCH_SIZE", 20);
+  const capacity = yield* bufferSize("TABS_TELEMETRY_MAX_BUFFERED_EVENTS", 1_000);
+  const clientType = config.mode === "desktop" ? "desktop-app" : "cli-web-client";
+  const identityLock = yield* Semaphore.make(1);
   const deliveryLock = yield* Semaphore.make(1);
-  const synchronizeConsent = Effect.gen(function* () {
-    const enabled = yield* settingsService.getSettings.pipe(
-      Effect.map((settings) => Boolean((settings as Record<string, unknown>).enableUsageAnalytics)),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!enabled) {
-      yield* Ref.set(bufferRef, []);
-      yield* Ref.set(recordedDaysRef, {});
-      yield* Ref.set(identifierRef, null);
-      yield* clearTelemetryIdentifier.pipe(Effect.ignore);
-      return null;
+  const recordedDays = new Map<string, string>();
+  const buffer: BufferedAnalyticsEvent[] = [];
+  let identifier: string | null = null;
+  let enabled = false;
+  let generation = 0;
+  let clearPending = false;
+  let attempts = 0;
+  let retryAt = 0;
+  let retry: BufferedAnalyticsEvent[] = [];
+
+  // The observer runs under the settings write lock. Invalidate synchronously,
+  // even if a second edit restores consent before the next scheduled flush.
+  const observing = yield* settings
+    .observeCommits((next) => {
+      enabled = next.enableUsageAnalytics === true;
+      if (enabled) return;
+      generation++;
+      identifier = null;
+      clearPending = true;
+      recordedDays.clear();
+      buffer.length = 0;
+      retry = [];
+      attempts = retryAt = 0;
+    })
+    .pipe(Effect.result);
+  if (Result.isFailure(observing)) {
+    yield* clearTelemetryIdentifier.pipe(Effect.ignore);
+    return disabled;
+  }
+
+  const currentIdentifier = Effect.gen(function* () {
+    const before = generation;
+    if (clearPending) {
+      const removed = yield* Effect.result(clearTelemetryIdentifier);
+      if (Result.isFailure(removed) || before !== generation) return null;
+      clearPending = false;
     }
-    const existing = yield* Ref.get(identifierRef);
-    if (existing) return existing;
-    const identifier = yield* getTelemetryIdentifier;
-    yield* Ref.set(identifierRef, identifier);
+    if (!enabled) return null;
+    if (!identifier) {
+      const id = yield* getTelemetryIdentifier;
+      if (before !== generation) return null;
+      identifier = id;
+    }
     return identifier;
   }).pipe(
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provideService(ServerConfig, serverConfig),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(ServerConfig, config),
+    identityLock.withPermit,
   );
-  yield* stateLock.withPermits(1)(synchronizeConsent);
-  const consecutiveFailuresRef = yield* Ref.make(0);
-  const retryAfterRef = yield* Ref.make(0);
-  const clientType = serverConfig.mode === "desktop" ? "desktop-app" : "cli-web-client";
+  yield* currentIdentifier;
 
-  const enqueueBufferedEvent = (event: string, identifier: string) =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const day = DateTime.formatIso(now).slice(0, 10);
-      const recorded = yield* Ref.get(recordedDaysRef);
-      if (recorded[event] === day) return;
-      yield* Ref.set(recordedDaysRef, { ...recorded, [event]: day });
-      yield* Ref.update(bufferRef, (current) =>
-        [
-          ...current,
-          {
-            event,
-            identifier,
-            uuid: dailyUsageEventUuid(identifier, event, day),
-            // Day-level timestamps avoid collecting precise launch or prompt times.
-            capturedAt: `${day}T00:00:00.000Z`,
-          },
-        ].slice(-Math.max(1, telemetryConfig.maxBufferedEvents)),
-      );
+  const record: AnalyticsServiceShape["record"] = (name) => {
+    const event = basicUsageEvent(name);
+    if (!event) return Effect.void;
+    return Effect.gen(function* () {
+      const day = DateTime.formatIso(yield* DateTime.now).slice(0, 10);
+      if (!enabled || recordedDays.get(event) === day) return;
+      const id = yield* currentIdentifier;
+      if (!id || id !== identifier || recordedDays.get(event) === day) return;
+      recordedDays.set(event, day);
+      buffer.push({
+        event,
+        uuid: dailyUsageEventUuid(id, event, day),
+        capturedAt: `${day}T00:00:00.000Z`,
+      });
+      if (buffer.length > capacity) buffer.splice(0, buffer.length - capacity);
     });
+  };
 
-  const sendBatch = (events: ReadonlyArray<BufferedAnalyticsEvent>) =>
-    Effect.gen(function* () {
-      const identifier = yield* stateLock.withPermits(1)(synchronizeConsent);
-      const currentEvents = events.filter((event) => event.identifier === identifier);
-      if (!identifier || currentEvents.length === 0) return;
-
-      const payload = {
-        api_key: telemetryConfig.posthogKey,
-        batch: currentEvents.map((event) => ({
-          event: event.event,
-          uuid: event.uuid,
-          distinct_id: identifier,
+  const sendBatch = (events: readonly BufferedAnalyticsEvent[], id: string) =>
+    HttpClientRequest.post(`${destination.host}/batch/`).pipe(
+      HttpClientRequest.bodyJson({
+        api_key: destination.key,
+        batch: events.map((marker) => ({
+          event: marker.event,
+          uuid: marker.uuid,
+          distinct_id: id,
           properties: {
             $geoip_disable: true,
             $process_person_profile: false,
-            platform: process.platform,
-            arch: process.arch,
+            platform,
+            arch,
             tabsVersion: version,
             clientType,
           },
-          timestamp: event.capturedAt,
+          timestamp: marker.capturedAt,
         })),
-      };
-
-      yield* HttpClientRequest.post(`${telemetryConfig.posthogHost}/batch/`).pipe(
-        HttpClientRequest.bodyJson(payload),
-        Effect.flatMap(httpClient.execute),
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.timeout("5 seconds"),
-      );
-    });
-
-  const flush: AnalyticsServiceShape["flush"] = Effect.gen(function* () {
-    if (!(yield* stateLock.withPermits(1)(synchronizeConsent))) return;
-    if (Date.now() < (yield* Ref.get(retryAfterRef))) return;
-    while (true) {
-      const batch = yield* Ref.modify(bufferRef, (current) => {
-        if (current.length === 0) {
-          return [[] as ReadonlyArray<BufferedAnalyticsEvent>, current] as const;
-        }
-        const nextBatch = current.slice(0, Math.max(1, telemetryConfig.flushBatchSize));
-        const remaining = current.slice(nextBatch.length);
-        return [nextBatch, remaining] as const;
-      });
-
-      if (batch.length === 0) {
-        return;
-      }
-
-      yield* sendBatch(batch).pipe(
-        Effect.tap(() =>
-          Effect.all([Ref.set(consecutiveFailuresRef, 0), Ref.set(retryAfterRef, 0)]).pipe(
-            Effect.asVoid,
-          ),
-        ),
-        Effect.catch((error) =>
-          Ref.update(bufferRef, (current) =>
-            [...batch, ...current].slice(-Math.max(1, telemetryConfig.maxBufferedEvents)),
-          ).pipe(Effect.flatMap(() => Effect.fail(error))),
-        ),
-      );
-    }
-  }).pipe(
-    Effect.catch(() =>
-      Effect.gen(function* () {
-        const failures = yield* Ref.updateAndGet(consecutiveFailuresRef, (value) => value + 1);
-        const retryInMs = telemetryRetryDelayMs(failures);
-        yield* Ref.set(retryAfterRef, Date.now() + retryInMs);
-        yield* Effect.logWarning("Telemetry flush failed; backing off", {
-          failureCount: failures,
-          retryInMs,
-        });
       }),
-    ),
-    deliveryLock.withPermits(1),
-  );
-
-  const record: AnalyticsServiceShape["record"] = (event) =>
-    stateLock.withPermits(1)(
-      Effect.gen(function* () {
-        const usageEvent = basicUsageEvent(event);
-        if (!usageEvent) return;
-        const identifier = yield* synchronizeConsent;
-        if (!identifier) return;
-        yield* enqueueBufferedEvent(usageEvent, identifier);
-      }),
+      Effect.flatMap((request) =>
+        identifier === id && enabled
+          ? http
+              .execute(request)
+              .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.asVoid)
+          : Effect.void,
+      ),
+      Effect.timeout("5 seconds"),
     );
 
-  yield* Effect.forever(Effect.sleep(1000).pipe(Effect.flatMap(() => flush)), {
-    disableYield: true,
-  }).pipe(Effect.forkScoped);
+  const flush = Effect.gen(function* () {
+    const id = yield* currentIdentifier;
+    if (!id || (yield* Clock.currentTimeMillis) < retryAt) return;
+    while (enabled && id === identifier) {
+      const batch = retry.length ? retry : buffer.splice(0, batchSize);
+      if (batch.length === 0) return;
+      const sent = yield* Effect.result(sendBatch(batch, id));
+      // A late failure must not put opted-out markers back in the queue.
+      if (identifier !== id) return;
+      retry = [];
+      if (Result.isSuccess(sent)) {
+        attempts = retryAt = 0;
+        continue;
+      }
+      const error = sent.failure;
+      const rejected =
+        error._tag === "HttpClientError" &&
+        error.reason._tag === "StatusCodeError" &&
+        REJECTED_BATCH_STATUSES.has(error.reason.response.status);
+      const now = yield* Clock.currentTimeMillis;
+      if (identifier !== id) return;
+      attempts++;
+      retryAt = now + telemetryRetryDelayMs(attempts);
+      if (rejected || attempts >= MAX_BATCH_ATTEMPTS) attempts = 0;
+      else retry = batch;
+      return;
+    }
+  }).pipe(deliveryLock.withPermit);
 
-  yield* Effect.addFinalizer(() => flush);
-
-  return {
-    record,
-    flush,
-  } satisfies AnalyticsServiceShape;
+  yield* Effect.forever(Effect.sleep("1 second").pipe(Effect.andThen(flush))).pipe(
+    Effect.forkScoped,
+  );
+  yield* Effect.addFinalizer(() => flush.pipe(Effect.timeout("1 second"), Effect.ignore));
+  return AnalyticsService.of({ record, flush });
 });
 
 export const AnalyticsServiceLayerLive = Layer.effect(AnalyticsService, makeAnalyticsService);

@@ -71,6 +71,7 @@ import {
   type ProviderAdapterV2Event,
   type ProviderAdapterV2EventSubscription,
   type ProviderAdapterV2SessionRuntime,
+  type ProviderAdapterV2TurnInput,
 } from "./ProviderAdapter.ts";
 import { CommandOutputHub } from "./CommandOutputHub.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -286,6 +287,12 @@ function isCurrentIdleCheck(entry: LiveSessionEntry, check: IdleCheck) {
   );
 }
 
+const isUserPrompt = (input: ProviderAdapterV2TurnInput) =>
+  input.message.createdBy === "user" &&
+  input.message.scheduledTaskId === undefined &&
+  input.message.senderThreadId === undefined &&
+  input.restartContinuationOfRunId === undefined;
+
 const busyTurnKey = (providerThreadId: string, runOrdinal: number) =>
   JSON.stringify([providerThreadId, runOrdinal]);
 
@@ -468,6 +475,7 @@ export const layerWithOptions = (
       const commandOutput = yield* Effect.serviceOption(CommandOutputHub);
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const turnAnalytics = yield* ProviderEventIngestor.ProviderTurnAnalytics;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
@@ -1865,9 +1873,10 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(
               input,
-              runtime
-                .startTurn(withManagedPolicy(input))
-                .pipe(turnMetrics("send", input.modelSelection.model)),
+              runtime.startTurn(withManagedPolicy(input)).pipe(
+                turnMetrics("send", input.modelSelection.model),
+                Effect.tap(() => (isUserPrompt(input) ? turnAnalytics.sent : Effect.void)),
+              ),
             ),
           ...(runtime.compactThread === undefined
             ? {}

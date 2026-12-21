@@ -1,277 +1,265 @@
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as ConfigProvider from "effect/ConfigProvider";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Layer } from "effect";
 import * as TestClock from "effect/testing/TestClock";
-import * as HttpClient from "effect/unstable/http/HttpClient";
-import * as HttpClientError from "effect/unstable/http/HttpClientError";
-import * as HttpServer from "effect/unstable/http/HttpServer";
-import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
-import { HostProcessArchitecture, HostProcessPlatform } from "@tabs/shared/hostProcess";
-
-import * as ServerConfig from "../config.ts";
-import { getTelemetryIdentifier } from "./Identify.ts";
+import { HttpClient, HttpClientResponse } from "effect/unstable/http";
+import { ServerConfig } from "../config.ts";
+import { layerTest, ServerSettingsService } from "../serverSettings.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
+import { AnalyticsServiceLayerLive } from "./Layers/AnalyticsService.ts";
+import { telemetryDestination } from "./TelemetryConfig.ts";
 
-interface RecordedBatchRequest {
-  readonly path: string;
-  readonly body: {
-    readonly batch?: ReadonlyArray<{
-      readonly event?: string;
-      readonly properties?: {
-        readonly index?: number;
-        readonly clientType?: string;
-        readonly serverOs?: string;
-        readonly serverArch?: string;
-        readonly serverAppVersion?: string;
-        readonly serverMode?: string;
-        readonly t3CodeVersion?: string;
-      };
-    }>;
-  } | null;
+type Marker = { event: string; distinct_id: string; timestamp: string; uuid: string };
+type Batch = { api_key: string; batch: Marker[] };
+
+function fixture(
+  requests: Batch[],
+  options: {
+    env?: Record<string, string>;
+    send?: () => Effect.Effect<number>;
+    allowed?: boolean;
+  } = {},
+) {
+  const http = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      assert.equal(request.url, "http://localhost/batch/");
+      assert.equal(request.body._tag, "Uint8Array");
+      if (request.body._tag !== "Uint8Array") return yield* Effect.die("Missing batch");
+      requests.push(JSON.parse(new TextDecoder().decode(request.body.body)) as Batch);
+      const status = options.send ? yield* options.send() : 200;
+      return HttpClientResponse.fromWeb(request, new Response(null, { status }));
+    }),
+  );
+  return AnalyticsService.layer.pipe(
+    Layer.provideMerge(layerTest({ enableUsageAnalytics: options.allowed ?? true })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "tabs-basic-usage-" })),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(HttpClient.HttpClient, http),
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown(
+            {
+              TABS_POSTHOG_KEY: "local-test",
+              TABS_POSTHOG_HOST: "http://localhost/",
+              T3CODE_POSTHOG_HOST: "https://unrelated.invalid",
+              T3CODE_POSTHOG_KEY: "ignored",
+              ...options.env,
+            },
+            { preserveEmptyStrings: true },
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
-interface RecordedBatchBody {
-  readonly batch: ReadonlyArray<{
-    readonly event?: string;
-    readonly properties?: {
-      readonly index?: number;
-      readonly clientType?: string;
-      readonly serverOs?: string;
-      readonly serverArch?: string;
-      readonly serverAppVersion?: string;
-      readonly serverMode?: string;
-      readonly t3CodeVersion?: string;
-    };
-  }>;
-}
+it("wires one consent-aware implementation through both import paths", () => {
+  assert.strictEqual(AnalyticsService.layer, AnalyticsServiceLayerLive);
+});
 
-const SentBatch = Schema.fromJsonString(
-  Schema.Struct({
-    batch: Schema.Array(Schema.Struct({ uuid: Schema.String })),
-  }),
-);
-
-/**
- * HTTP client that reads each batch, then fails as if the connection dropped
- * before the response arrived. PostHog stores these batches, so the server
- * must not send them forever.
- */
-const layerAcceptThenFailClient = (batches: Array<ReadonlyArray<{ readonly uuid: string }>>) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      Effect.gen(function* () {
-        if (request.body._tag === "Uint8Array") {
-          const body = yield* Schema.decodeEffect(SentBatch)(
-            new TextDecoder().decode(request.body.body),
-          ).pipe(Effect.orDie);
-          batches.push(body.batch);
+it.layer(NodeServices.layer)("production usage analytics", (it) => {
+  it.effect(
+    "sends only coarse daily markers and discards properties, legacy destinations and unknown events",
+    () => {
+      const requests: Batch[] = [];
+      return Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        yield* analytics.record("server.boot.heartbeat", { projectCount: 14 });
+        yield* analytics.record("client.connected", { private: "private" });
+        yield* analytics.record("client.turn.requested");
+        yield* analytics.record("provider.turn.completed");
+        for (let i = 0; i < 25; i++) {
+          yield* analytics.record("client.interacted", { path: "private" });
+          yield* analytics.record("provider.turn.sent", { model: "private" });
         }
-        return yield* new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({ request, cause: "connection reset" }),
-        });
-      }),
+        yield* analytics.flush;
+        assert.equal(requests.length, 2);
+        assert.equal(requests[0]?.api_key, "local-test");
+        assert.deepEqual(
+          requests.flatMap((r) => r.batch.map((m) => m.event)),
+          ["tabs.installation.opened", "tabs.installation.active"],
+        );
+        assert.notInclude(JSON.stringify(requests), "private");
+        assert.notInclude(JSON.stringify(requests), "projectCount");
+        assert.isTrue(requests.every((r) => r.batch[0]?.timestamp.endsWith("T00:00:00.000Z")));
+        yield* TestClock.setTime(86_400_000);
+        yield* analytics.record("client.interacted");
+        yield* analytics.flush;
+        assert.equal(requests.length, 3);
+        assert.notEqual(requests[1]?.batch[0]?.uuid, requests[2]?.batch[0]?.uuid);
+      }).pipe(Effect.provide(fixture(requests, { env: { TABS_TELEMETRY_FLUSH_BATCH_SIZE: "1" } })));
+    },
+  );
+
+  for (const [name, env] of Object.entries({
+    disabled: { TABS_TELEMETRY_ENABLED: "false" },
+    malformed: { TABS_TELEMETRY_ENABLED: "invalid" },
+    legacy: { T3CODE_TELEMETRY_ENABLED: "false", TABS_TELEMETRY_ENABLED: "true" },
+    dnt: { DO_NOT_TRACK: "1", TABS_TELEMETRY_ENABLED: "true" },
+    ci: { CI: "true" },
+    runner: { GITHUB_ACTIONS: "1" },
+    noProject: { TABS_POSTHOG_KEY: "" },
+    noDestination: { TABS_POSTHOG_HOST: "" },
+    wrongScheme: { TABS_POSTHOG_HOST: "file:///tmp/out" },
+    insecureDestination: { TABS_POSTHOG_HOST: "http://remote.invalid" },
+    embeddedCredential: { TABS_POSTHOG_HOST: "https://test:example@remote.invalid" },
+    invalidDestination: { TABS_POSTHOG_HOST: "not a URL" },
+    preference: {},
+  })) {
+    it.effect(`does not collect, create an ID or transmit while disabled (${name})`, () => {
+      const requests: Batch[] = [];
+      return Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        yield* analytics.record("server.boot.heartbeat");
+        yield* analytics.record("provider.turn.sent");
+        yield* analytics.flush;
+        const { anonymousIdPath } = yield* ServerConfig;
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(anonymousIdPath));
+        assert.isEmpty(requests);
+      }).pipe(Effect.provide(fixture(requests, { env, allowed: name !== "preference" })));
+    });
+  }
+
+  it.effect(
+    "honors an explicitly empty environment key even through the default config provider",
+    () =>
+      Effect.gen(function* () {
+        const destination = yield* telemetryDestination;
+        assert.isNull(destination);
+      }).pipe(
+        Effect.provide(layerTest()),
+        Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "tabs-empty-key-" })),
+        Effect.provideService(HostProcessEnvironment, { TABS_POSTHOG_KEY: "" }),
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnvRecord({ TABS_POSTHOG_KEY: "" }),
+        ),
+      ),
+  );
+
+  it.effect("development servers require an explicit local opt-in", () =>
+    Effect.gen(function* () {
+      const dev = { ...(yield* ServerConfig), devUrl: new URL("http://localhost:5733") };
+      for (const enabled of [undefined, false, true]) {
+        const destination = yield* telemetryDestination.pipe(
+          Effect.provideService(ServerConfig, dev),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({
+              ...(enabled === undefined ? {} : { TABS_TELEMETRY_ENABLED: enabled }),
+              TABS_POSTHOG_KEY: "local-test",
+              TABS_POSTHOG_HOST: "http://localhost",
+            }),
+          ),
+        );
+        assert.equal(!!destination, enabled === true);
+      }
+    }).pipe(
+      Effect.provide(layerTest()),
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "tabs-dev-usage-" })),
     ),
   );
 
-it("retryDelayMs doubles from 2s and stays under the 5 minute cap", () => {
-  assert.equal(AnalyticsService.retryDelayMs(1, 0), 1_000);
-  assert.equal(AnalyticsService.retryDelayMs(2, 0.999_999), 4_000);
-  assert.equal(AnalyticsService.retryDelayMs(30, 0), 150_000);
-  assert.equal(AnalyticsService.retryDelayMs(30, 0.999_999), 300_000);
-});
-
-it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
-  it.effect("a batch that keeps failing is retried with backoff, then dropped", () =>
+  it.effect("never overrides a managed opt-out and never forces consent on", () =>
     Effect.gen(function* () {
-      const batches: Array<ReadonlyArray<{ readonly uuid: string }>> = [];
-      const layerRuntime = AnalyticsService.layer.pipe(
-        Layer.provideMerge(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-retry-" }),
-        ),
-        Layer.provide(
-          ConfigProvider.layer(
-            ConfigProvider.fromUnknown({
-              T3CODE_TELEMETRY_ENABLED: true,
-              T3CODE_POSTHOG_KEY: "phc_test_key",
-              T3CODE_POSTHOG_HOST: "http://localhost",
-            }),
-          ),
-        ),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(HostProcessPlatform, "win32"),
-            Layer.succeed(HostProcessArchitecture, "x64"),
-            layerAcceptThenFailClient(batches),
-          ),
-        ),
-      );
-
-      yield* Effect.gen(function* () {
-        const analytics = yield* AnalyticsService.AnalyticsService;
-        for (let index = 0; index < 20; index += 1) {
-          yield* analytics.record("test.retry", { index });
-        }
-        // Before the fix this loop sent the batch about once a second.
-        for (let second = 0; second < 600; second += 1) {
-          yield* TestClock.adjust("1 second");
-        }
-      }).pipe(Effect.provide(layerRuntime));
-
-      assert.equal(batches.length, 5);
-      const uuids = batches.map((batch) => batch.map((event) => event.uuid).join(","));
-      assert.equal(new Set(uuids).size, 1, "every retry carries the same uuids");
-      assert.equal(new Set(batches[0]?.map((event) => event.uuid)).size, 20);
-    }),
-  );
-
-  it.effect("flush drains all buffered events across multiple batches", () =>
-    Effect.gen(function* () {
-      const capturedRequests: Array<RecordedBatchRequest> = [];
-      const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-        prefix: "t3-telemetry-base-",
-      });
-
-      const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
-      const layerConfig = ConfigProvider.layer(
+      const settings = yield* ServerSettingsService;
+      for (const telemetry of [true, false]) {
+        const destination = yield* telemetryDestination.pipe(
+          Effect.provideService(ServerSettingsService, {
+            ...settings,
+            managedPolicy: { organization: "Test", lockedSettings: [], limits: { telemetry } },
+          }),
+        );
+        assert.equal(!!destination, telemetry);
+      }
+    }).pipe(
+      Effect.provide(layerTest()),
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "tabs-policy-" })),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
         ConfigProvider.fromUnknown({
-          T3CODE_TELEMETRY_ENABLED: true,
-          T3CODE_POSTHOG_KEY: "phc_test_key",
-          T3CODE_POSTHOG_HOST: "http://localhost",
-          T3CODE_TELEMETRY_FLUSH_BATCH_SIZE: 20,
+          TABS_TELEMETRY_ENABLED: "true",
+          TABS_POSTHOG_KEY: "local-test",
         }),
-      );
-      const layerBatchServer = HttpServer.serve(
-        Effect.gen(function* () {
-          const request = yield* HttpServerRequest.HttpServerRequest;
-          if (request.method !== "POST") {
-            return HttpServerResponse.empty({ status: 404 });
-          }
-
-          const payload = yield* request.json.pipe(
-            Effect.map((body) => body as RecordedBatchRequest["body"]),
-            Effect.orElseSucceed(() => null),
-          );
-
-          capturedRequests.push({ path: request.url, body: payload });
-
-          return HttpServerResponse.jsonUnsafe({});
-        }),
-      );
-      const layerRuntime = layerTelemetry.pipe(
-        Layer.provide(layerConfig),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(HostProcessPlatform, "linux"),
-            Layer.succeed(HostProcessArchitecture, "arm64"),
-          ),
-        ),
-        Layer.provideMerge(NodeHttpServer.layerTest),
-      );
-
-      yield* Effect.gen(function* () {
-        yield* Layer.launch(layerBatchServer).pipe(Effect.forkScoped);
-        const telemetryIdentifier = yield* getTelemetryIdentifier;
-        assert.equal(telemetryIdentifier !== null, true);
-        const analytics = yield* AnalyticsService.AnalyticsService;
-
-        for (let index = 0; index < 45; index += 1) {
-          yield* analytics.record("test.flush.drain", { index });
-        }
-
-        yield* analytics.flush;
-      }).pipe(Effect.provide(layerRuntime));
-
-      const batchRequests = capturedRequests.filter(
-        (request): request is RecordedBatchRequest & { readonly body: RecordedBatchBody } =>
-          Array.isArray(request.body?.batch),
-      );
-      assert.equal(batchRequests.length, 3);
-      assert.equal(
-        batchRequests.every(
-          (request) => request.path.endsWith("/batch/") || request.path.endsWith("/batch"),
-        ),
-        true,
-      );
-      const deliveredIndexes = batchRequests.flatMap((request) =>
-        request.body.batch
-          .filter((event) => event.event === "test.flush.drain")
-          .map((event) => event.properties?.index)
-          .filter((index): index is number => typeof index === "number"),
-      );
-
-      const sorted = deliveredIndexes.toSorted((a, b) => a - b);
-      assert.equal(sorted.length, 45);
-      assert.deepEqual(
-        sorted,
-        Array.from({ length: 45 }, (_, index) => index),
-      );
-      assert.equal(
-        batchRequests.every((request) =>
-          request.body.batch.every((event) => event.properties?.clientType === "cli-web-client"),
-        ),
-        true,
-      );
-      assert.equal(
-        batchRequests.every((request) =>
-          request.body.batch.every(
-            (event) =>
-              event.properties?.serverOs === "Linux" &&
-              event.properties.serverArch === "arm64" &&
-              event.properties.serverAppVersion === event.properties.t3CodeVersion &&
-              event.properties.serverMode === "web",
-          ),
-        ),
-        true,
-      );
-    }),
+      ),
+    ),
   );
 
-  it.effect("does not send batch requests when telemetry is disabled", () =>
+  it.effect("drops unsent markers and rotates the ID even for an immediate off-on edit", () => {
+    const requests: Batch[] = [];
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { anonymousIdPath } = yield* ServerConfig;
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      const settings = yield* ServerSettingsService;
+      const old = yield* fs.readFileString(anonymousIdPath);
+      yield* analytics.record("server.boot.heartbeat");
+      yield* settings.updateSettings({ enableUsageAnalytics: false });
+      yield* settings.updateSettings({ enableUsageAnalytics: true });
+      yield* analytics.record("provider.turn.sent");
+      yield* analytics.flush;
+      assert.lengthOf(requests, 1);
+      assert.lengthOf(requests[0]!.batch, 1);
+      assert.equal(requests[0]!.batch[0]!.event, "tabs.installation.active");
+      assert.notEqual(requests[0]!.batch[0]!.distinct_id, old);
+      yield* settings.updateSettings({ enableUsageAnalytics: false });
+      yield* TestClock.adjust("1 second");
+      // The timer has fired. Give the real filesystem operation time to finish.
+      const present = yield* fs
+        .exists(anonymousIdPath)
+        .pipe(Effect.repeat({ while: (exists) => exists, times: 100 }));
+      assert.isFalse(present);
+    }).pipe(Effect.provide(fixture(requests)));
+  });
+
+  it.effect("does not restore a failed in-flight batch after the old identity is revoked", () =>
     Effect.gen(function* () {
-      const capturedPaths: Array<string> = [];
-      const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-        prefix: "t3-telemetry-disabled-",
-      });
-      const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
-      const layerConfig = ConfigProvider.layer(
-        ConfigProvider.fromUnknown({
-          T3CODE_TELEMETRY_ENABLED: false,
-          T3CODE_POSTHOG_KEY: "phc_test_key",
-          T3CODE_POSTHOG_HOST: "http://localhost",
-        }),
-      );
-      const layerBatchServer = HttpServer.serve(
-        Effect.gen(function* () {
-          const request = yield* HttpServerRequest.HttpServerRequest;
-          capturedPaths.push(request.url);
-          return HttpServerResponse.jsonUnsafe({});
-        }),
-      );
-      const layerRuntime = layerTelemetry.pipe(
-        Layer.provide(layerConfig),
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(HostProcessPlatform, "linux"),
-            Layer.succeed(HostProcessArchitecture, "arm64"),
-          ),
-        ),
-        Layer.provideMerge(NodeHttpServer.layerTest),
-      );
-
+      const requests: Batch[] = [];
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
-        yield* Layer.launch(layerBatchServer).pipe(Effect.forkScoped);
-        const analytics = yield* AnalyticsService.AnalyticsService;
-        yield* analytics.record("test.disabled", { index: 1 });
-        yield* analytics.flush;
-      }).pipe(Effect.provide(layerRuntime));
-
-      assert.deepEqual(capturedPaths, []);
+        const service = yield* AnalyticsService.AnalyticsService;
+        const settings = yield* ServerSettingsService;
+        yield* service.record("server.boot.heartbeat");
+        const flush = yield* service.flush.pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+        yield* settings.updateSettings({ enableUsageAnalytics: false });
+        yield* settings.updateSettings({ enableUsageAnalytics: true });
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(flush);
+        yield* service.record("client.interacted");
+        yield* service.flush;
+        assert.lengthOf(requests, 2);
+        assert.notEqual(requests[0]!.batch[0]!.distinct_id, requests[1]!.batch[0]!.distinct_id);
+        assert.equal(requests[1]!.batch[0]!.event, "tabs.installation.active");
+      }).pipe(
+        Effect.provide(
+          fixture(requests, {
+            send: () =>
+              requests.length === 1
+                ? Deferred.succeed(started, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.as(503),
+                  )
+                : Effect.succeed(200),
+          }),
+        ),
+      );
     }),
   );
+
+  for (const status of [400, 401, 413, 429, 503]) {
+    it.effect(`bounds retries and preserves daily UUIDs for HTTP ${status}`, () => {
+      const requests: Batch[] = [];
+      return Effect.gen(function* () {
+        const analytics = yield* AnalyticsService.AnalyticsService;
+        yield* analytics.record("server.boot.heartbeat");
+        yield* analytics.flush;
+        yield* TestClock.adjust("120 seconds");
+        assert.lengthOf(requests, status < 429 ? 1 : 5);
+        assert.equal(new Set(requests.map((r) => r.batch[0]?.uuid)).size, 1);
+      }).pipe(Effect.provide(fixture(requests, { send: () => Effect.succeed(status) })));
+    });
+  }
 });

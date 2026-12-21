@@ -76,9 +76,10 @@ export interface ProviderTurnAnalyticsContext {
 }
 
 export class ProviderTurnAnalytics extends Context.Reference<{
+  readonly sent: Effect.Effect<void>;
   readonly record: (properties: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
 }>("t3/orchestration-v2/ProviderTurnAnalytics", {
-  defaultValue: () => ({ record: () => Effect.void }),
+  defaultValue: () => ({ sent: Effect.void, record: () => Effect.void }),
 }) {}
 
 export const layerAnalytics = Layer.effect(
@@ -86,6 +87,7 @@ export const layerAnalytics = Layer.effect(
   Effect.gen(function* () {
     const analytics = yield* AnalyticsService.AnalyticsService;
     return {
+      sent: Effect.suspend(() => analytics.record("provider.turn.sent")).pipe(Effect.ignoreCause),
       record: (properties: Readonly<Record<string, unknown>>) =>
         analytics.record("provider.turn.completed", properties),
     };

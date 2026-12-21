@@ -1,4 +1,5 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { HttpClient, HttpClientRequest } from "effect/unstable/http";
 import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -46,6 +47,14 @@ interface RecordedBatchBody {
   }>;
 }
 
+// The test server prepends its random loopback port. Only forward the
+// validated request path, so this client can never contact the configured host.
+const routeToTestServer = Layer.updateService(HttpClient.HttpClient, (client) =>
+  HttpClient.mapRequestInput(client, (req) =>
+    HttpClientRequest.setUrl(req, new URL(req.url).pathname),
+  ),
+);
+
 it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
   it.effect("without a Tabs project key, removes legacy identity and sends nothing", () =>
     Effect.gen(function* () {
@@ -87,7 +96,7 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
         ConfigProvider.fromUnknown(
           {
             TABS_POSTHOG_KEY: "phc_test_key",
-            TABS_POSTHOG_HOST: "",
+            TABS_POSTHOG_HOST: "http://localhost",
             TABS_TELEMETRY_FLUSH_BATCH_SIZE: 1,
           },
           { preserveEmptyStrings: true },
@@ -113,6 +122,7 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
       const runtimeLayer = telemetryLayer.pipe(
         Layer.provide(configLayer),
         Layer.provide(ServerSettingsService.layerTest()),
+        routeToTestServer,
         Layer.provideMerge(NodeHttpServer.layerTest),
       );
 
@@ -193,12 +203,13 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
             ConfigProvider.fromUnknown(
               {
                 TABS_POSTHOG_KEY: "phc_test_key",
-                TABS_POSTHOG_HOST: "",
+                TABS_POSTHOG_HOST: "http://localhost",
               },
               { preserveEmptyStrings: true },
             ),
           ),
         ),
+        routeToTestServer,
         Layer.provideMerge(NodeHttpServer.layerTest),
       );
       yield* Effect.gen(function* () {

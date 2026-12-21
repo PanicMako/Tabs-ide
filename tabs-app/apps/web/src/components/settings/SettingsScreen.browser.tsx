@@ -304,6 +304,17 @@ describe("Settings screen in context", () => {
           document.activeElement?.closest("[data-setting-id]")?.getAttribute("data-setting-id"),
         ).toBe("microphone-test");
       });
+
+      await search.fill("privacy telemetry");
+      await page.getByRole("option", { name: /Share basic usage analytics/ }).click();
+      await vi.waitFor(() => {
+        expect(
+          document.activeElement?.closest("[data-setting-id]")?.getAttribute("data-setting-id"),
+        ).toBe("usage-analytics");
+      });
+      await expect
+        .element(page.getByRole("switch", { name: "Share basic usage analytics" }))
+        .toBeVisible();
     } finally {
       await mounted.cleanup();
     }

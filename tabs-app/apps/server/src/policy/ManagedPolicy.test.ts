@@ -257,6 +257,23 @@ it.effect("reads Windows JSON and settings Group Policy and refuses native reade
   }),
 );
 
+it.effect("keeps a stand-alone telemetry limit without locking user settings", () =>
+  Effect.gen(function* () {
+    const loaded = yield* fromDocument("test", {
+      schemaVersion: 1,
+      organization: "Example Corp",
+      limits: { telemetry: false },
+    });
+    assert.deepEqual(loaded.summary.limits, { telemetry: false });
+    assert.deepEqual(loaded.summary.lockedSettings, []);
+    const invalid = yield* fromDocument("test", {
+      ...document,
+      limits: { telemetry: "false" },
+    }).pipe(Effect.result);
+    assert.isTrue(Result.isFailure(invalid));
+  }),
+);
+
 const registryFixtureValue = (name: string, data: string | number, kind = "String") => ({
   name,
   kind,
@@ -278,7 +295,7 @@ it.effect(
           },
         },
       };
-      const full = { ...document, limits: { maxRuntimeMode: "auto", providers } };
+      const full = { ...document, limits: { maxRuntimeMode: "auto", telemetry: false, providers } };
       const native = (
         group: number,
         checkboxes = [
@@ -290,6 +307,7 @@ it.effect(
           values: [
             registryFixtureValue("Organization", document.organization),
             registryFixtureValue("MaxRuntimeMode", "auto"),
+            registryFixtureValue("Telemetry", 0, "DWord"),
             registryFixtureValue("AllowedDrivers", group, "DWord"),
             registryFixtureValue("ProviderInstances", JSON.stringify(providers.instances)),
             registryFixtureValue("Settings", JSON.stringify(document.settings)),

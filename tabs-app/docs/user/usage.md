@@ -63,6 +63,21 @@ For a long prompt, input includes cache reads and writes. Where the provider rep
 
 A cache hit saves the difference between the regular input price and the cache read price. If a published table omits that read price, Tabs estimates the cost at the input rate and leaves savings unknown for those tokens.
 
+## Control usage analytics
+
+Search Settings for **analytics**, or open **General → Privacy**. Turn off
+**Share basic usage analytics** to stop reporting daily activity from this
+workspace server. Your provider limits, cost estimates and local history still
+work. If your organization disabled analytics, the switch stays off.
+
+When enabled, Tabs sends a random installation ID, the platform, architecture,
+app version and app type to its PostHog project. The two daily markers cover
+startup and active use. Prompts, code, provider credentials, usage totals and
+project names stay out of these markers. Turning analytics off discards queued
+markers and deletes the local ID. A request already underway may finish.
+Turning it back on creates a fresh ID. [Privacy details](../privacy.md)
+explain the separate **Labs → Agent feedback** setting.
+
 ## Custom rates
 
 Select **Prices** by the model list. Enter a model ID and USD per million input and output tokens. You can also enter cache read and write prices. For a custom rate, a blank cache price uses the input price. Enter `0` for a free category. Removing the custom price restores normal pricing when you next read usage.

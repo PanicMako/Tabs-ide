@@ -38,5 +38,27 @@
       "cache": false,
       "outputs": []
     }
-  }
+  },
+  "globalPassThroughEnv": [
+    "TABS_TELEMETRY_ENABLED",
+    "T3CODE_TELEMETRY_ENABLED",
+    "TABS_POSTHOG_KEY",
+    "TABS_POSTHOG_HOST",
+    "TABS_TELEMETRY_FLUSH_BATCH_SIZE",
+    "TABS_TELEMETRY_MAX_BUFFERED_EVENTS",
+    "DO_NOT_TRACK",
+    "CI",
+    "GITHUB_ACTIONS",
+    "GITLAB_CI",
+    "CIRCLECI",
+    "TRAVIS",
+    "BUILDKITE",
+    "JENKINS_URL",
+    "TEAMCITY_VERSION",
+    "TF_BUILD",
+    "BITBUCKET_BUILD_NUMBER",
+    "CODEBUILD_BUILD_ID",
+    "DRONE",
+    "APPVEYOR"
+  ]
 }

@@ -24,11 +24,14 @@ export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 
 const ManagedPolicyLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
+  /** False disables product telemetry. True never overrides a user's opt-out. */
+  telemetry: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
 });
 
 const ManagedPolicySummaryLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
+  telemetry: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       allowedDrivers,

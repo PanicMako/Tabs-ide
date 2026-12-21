@@ -12,7 +12,6 @@ import {
   TurnItemId,
   type RunId,
 } from "@tabs/contracts";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,7 +28,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { TABS_ANALYTICS_PROJECT } from "../telemetry/ProjectConfig.ts";
+import { telemetryDestination } from "../telemetry/TelemetryConfig.ts";
 import {
   buildFeedbackTrace,
   DEFAULT_T3_FEEDBACK_TOOLS,
@@ -381,16 +380,11 @@ export const layer = Layer.effect(
     const server = yield* ServerConfig;
     const http = yield* HttpClient.HttpClient;
     const sql = yield* SqlClient.SqlClient;
-    const { enabled, host, key } = yield* Config.all({
-      enabled: Config.boolean("TABS_TELEMETRY_ENABLED").pipe(Config.withDefault(true)),
-      host: Config.string("TABS_POSTHOG_HOST").pipe(
-        Config.withDefault(TABS_ANALYTICS_PROJECT.host),
-      ),
-      key: Config.string("TABS_POSTHOG_KEY").pipe(Config.withDefault(TABS_ANALYTICS_PROJECT.key)),
-    });
+    const destination = yield* telemetryDestination;
     return yield* make(
       (delivery) => {
-        if (!enabled || !key.trim()) return Effect.succeed(false);
+        if (!destination) return Effect.succeed(false);
+        const { host, key } = destination;
         const properties =
           "automaticReport" in delivery
             ? { ...delivery.automaticReport, userRequested: false }
@@ -416,6 +410,7 @@ export const layer = Layer.effect(
                   properties: {
                     ...properties,
                     $process_person_profile: false,
+                    $geoip_disable: true,
                   },
                 },
               ],

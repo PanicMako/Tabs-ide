@@ -71,7 +71,7 @@ export function createActivityReporterQueue(
   let pending = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  let lastInteractionMs = Date.now();
+  let lastInteractionMs = Number.NEGATIVE_INFINITY;
 
   const executeReport = async () => {
     if (disposed) return;

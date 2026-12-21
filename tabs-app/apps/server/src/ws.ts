@@ -350,6 +350,7 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import { isActiveUsageReport } from "./telemetry/UsageEvents.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./diagnostics/TriageSession.ts";
@@ -4485,6 +4486,11 @@ const layerWsRpc = (
                   ),
                   { "rpc.aggregate": "server" },
                 ),
+              ),
+              Effect.tap(() =>
+                isActiveUsageReport(input)
+                  ? analytics.record("client.interacted").pipe(Effect.ignoreCause)
+                  : Effect.void,
               ),
             ),
           [WS_METHODS.serverReportHostPowerState]: (input) =>

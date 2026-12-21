@@ -32,6 +32,7 @@ import { Switch } from "../ui/switch";
 import { SegmentedControl } from "../ui/segmented-control";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { ThreadFlowSettings } from "./ThreadFlowSettings";
+import { UsageAnalyticsSettings } from "./UsageAnalyticsSettings";
 import { NewWorkSettings } from "./NewWorkSettings";
 import { SnapShotSettings } from "./SnapShotSettings";
 import { ComposerFormattingSettings } from "./ComposerFormattingSettings";
@@ -1355,6 +1356,8 @@ export function GeneralSettings() {
       <SnapShotSettings />
 
       <ThreadFlowSettings />
+
+      <UsageAnalyticsSettings />
 
       <SettingsSection title={t("Workflows")}>
         <SettingsRow

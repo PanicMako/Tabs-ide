@@ -40,6 +40,7 @@ it.effect("parks automatic pull until activation without delaying command readin
       const commitTrial = yield* Deferred.make<void>();
       const statusCalled = yield* Deferred.make<string>();
       const statusInterrupted = yield* Deferred.make<void>();
+      const heartbeat = yield* Deferred.make<readonly unknown[]>();
       const cwd = "/auto-pull-project";
       const updatedAt = "2026-01-01T00:00:00.000Z";
       const snapshot = {
@@ -161,7 +162,9 @@ it.effect("parks automatic pull until activation without delaying command readin
               Effect.onInterrupt(() => Deferred.succeed(statusInterrupted, undefined)),
             ),
         }),
-        Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.void }),
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          record: (...args) => Deferred.succeed(heartbeat, args).pipe(Effect.asVoid),
+        }),
         NodeCrypto.layer,
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -187,6 +190,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         expect(yield* Deferred.await(statusCalled)).toBe(cwd);
         // statusDetails can never finish; readiness must not depend on it.
         yield* startup.awaitCommandReady;
+        expect(yield* Deferred.await(heartbeat)).toEqual(["server.boot.heartbeat"]);
       }).pipe(
         Effect.provide(
           ServerRuntimeStartup.layerWithOptions({

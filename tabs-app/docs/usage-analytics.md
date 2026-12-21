@@ -24,6 +24,26 @@
    new delivery after the preference takes effect, queued events are dropped, and
    the installation identifier is removed. Re-enable and verify a fresh identifier.
 
+## Local verification and managed settings
+
+Use a disposable server home, a test key and a loopback HTTP receiver for
+development. Outside loopback the endpoint must use HTTPS. Embedded credentials,
+query parameters and fragments are rejected. Set `TABS_POSTHOG_KEY` to an empty
+string to disable the bundled project. Older project keys and hosts are ignored.
+
+Set `TABS_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` on the server to block
+delivery. The legacy disable switch also works. An explicit enable can override
+the CI and development server default only while other controls permit collection. Managed policy
+accepts `"limits": { "telemetry": false }` or a Windows `Telemetry` DWORD of
+`0`. The value `true` or `1` leaves the saved user preference intact.
+These process and policy controls also block the separately enabled feedback tool.
+
+The server removes the previous `anonymous-id` file during migration. With
+analytics enabled it stores a new random UUID in `tabs-usage-id` under the
+server state directory. It drops queued events at opt-out, including retries.
+A batch gets at most five attempts. Malformed, unauthorized or oversized
+batches are discarded. The final drain has a one-second deadline.
+
 No browser SDK, automatic event capture, recordings, or LLM analytics is needed.
 The local installation UUID is the only identity. Collection is best effort,
 in-memory, bounded, and retried with backoff; network failures can undercount.

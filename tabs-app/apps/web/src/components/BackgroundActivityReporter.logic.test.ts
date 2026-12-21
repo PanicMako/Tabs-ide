@@ -191,6 +191,7 @@ describe("BackgroundActivityReporter.logic", () => {
     });
 
     it("records interaction and requests report only when transitioning from inactive", async () => {
+      vi.setSystemTime(0);
       const sendReport = vi.fn(async () => undefined);
       const queue = createActivityReporterQueue({
         sendReport,
@@ -198,14 +199,34 @@ describe("BackgroundActivityReporter.logic", () => {
         debounceMs: 100,
       });
 
-      // Initial interaction within recent window does not request report
-      queue.recordInteraction(10_000);
-      expect(sendReport).not.toHaveBeenCalled();
+      queue.requestReport(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentlyInteracted: false }),
+      );
 
-      // Interaction after 60s inactivity window triggers report request
-      queue.recordInteraction(80_000);
+      queue.recordInteraction();
       await vi.advanceTimersByTimeAsync(100);
-      expect(sendReport).toHaveBeenCalledTimes(1);
+      expect(sendReport).toHaveBeenCalledTimes(2);
+      expect(sendReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentlyInteracted: true }),
+      );
+
+      queue.recordInteraction();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sendReport).toHaveBeenCalledTimes(2);
+      queue.requestReport(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentlyInteracted: false }),
+      );
+
+      queue.recordInteraction();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sendReport).toHaveBeenCalledTimes(4);
+      expect(sendReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentlyInteracted: true }),
+      );
 
       queue.dispose();
     });

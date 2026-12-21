@@ -63,6 +63,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         Effect.provideContext(reloaded),
       );
       assert.equal(settings.continueThreadsAfterServerUpdate, expected);
+      assert.equal(settings.enableUsageAnalytics, raw !== "{ malformed");
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );

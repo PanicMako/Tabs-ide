@@ -3,6 +3,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Crypto from "node:crypto";
 import { ServerConfig } from "../config.ts";
 
+/** Never reuse identifiers that an older server could have sent to a different project. */
+export const clearLegacyTelemetryIdentifier = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const { legacyAnonymousIdPath, anonymousIdPath } = yield* ServerConfig;
+  if (legacyAnonymousIdPath && legacyAnonymousIdPath !== anonymousIdPath) {
+    yield* fs.remove(legacyAnonymousIdPath, { force: true });
+  }
+});
+
 /** Called only when basic analytics is enabled and a Tabs project is configured. Never reads provider account/authentication files. */
 export const getTelemetryIdentifier = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -15,7 +24,7 @@ export const getTelemetryIdentifier = Effect.gen(function* () {
     return existing;
   }
   const identifier = Crypto.randomUUID();
-  yield* fileSystem.writeFileString(anonymousIdPath, identifier);
+  yield* fileSystem.writeFileString(anonymousIdPath, identifier, { mode: 0o600 });
   return identifier;
 }).pipe(Effect.orElseSucceed(() => null));
 

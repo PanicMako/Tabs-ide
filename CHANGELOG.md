@@ -39,6 +39,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Claude and Codex keep the reset time when a proxy returns a usage limit. Tabs can check a matching CLIProxyAPI hub for a missing time, shows monthly-only Codex limits and keeps the recovery notice readable over wallpaper.
 - A queued message keeps its original account when you continue on another subscription. Tabs waits for a known reset before sending it automatically.
 - Shared provider updates now check every account again before installing. If an account changes while an update waits, review the installation again. Automatic updates pause when accounts disagree about a release.
+- Find **Share basic usage analytics** in **Settings → General → Privacy**. The server now honors opt-outs immediately, drops pending markers and rotates the installation ID. Organizations can disable delivery for everyone on the server.
 
 ## [v2.16.0] - 2026-12-19
 

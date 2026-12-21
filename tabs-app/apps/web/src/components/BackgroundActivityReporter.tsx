@@ -29,11 +29,20 @@ export function BackgroundActivityReporter() {
       }),
     });
 
-    const handleInteraction = () => queue.recordInteraction();
+    const inputEvents = ["pointerdown", "keydown"] as const;
+    const stateEvents = ["focus", "blur", "online", "offline"] as const;
+    const handleInteraction = (event: Event) => {
+      if (event.isTrusted && document.visibilityState === "visible" && document.hasFocus()) {
+        queue.recordInteraction();
+      }
+    };
     const handleVisibilityOrState = () => queue.requestReport(false);
 
-    for (const event of ["pointerdown", "keydown", "focus", "online", "offline"] as const) {
+    for (const event of inputEvents) {
       window.addEventListener(event, handleInteraction, { passive: true });
+    }
+    for (const event of stateEvents) {
+      window.addEventListener(event, handleVisibilityOrState);
     }
     document.addEventListener("visibilitychange", handleVisibilityOrState);
     const interval = window.setInterval(() => queue.requestReport(false), REPORT_INTERVAL_MS);
@@ -44,8 +53,11 @@ export function BackgroundActivityReporter() {
     return () => {
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityOrState);
-      for (const event of ["pointerdown", "keydown", "focus", "online", "offline"] as const) {
+      for (const event of inputEvents) {
         window.removeEventListener(event, handleInteraction);
+      }
+      for (const event of stateEvents) {
+        window.removeEventListener(event, handleVisibilityOrState);
       }
       queue.dispose();
     };

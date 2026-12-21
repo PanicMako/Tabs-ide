@@ -124,6 +124,12 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     title: "Enter while the agent is working",
     keywords: "steer queue send",
   },
+  {
+    id: "usage-analytics",
+    section: "general",
+    title: "Share basic usage analytics",
+    keywords: "privacy telemetry posthog opt out tracking installation data collection",
+  },
   { id: "durable-workflows", section: "general", title: "Durable workflows" },
   {
     id: "reload-code-oss",

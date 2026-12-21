@@ -77,6 +77,7 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
   );
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
   const limits = document.limits?.providers;
+  const telemetry = document.limits?.telemetry;
   const allowedDrivers = limits?.allowedDrivers;
   const platform = yield* HostProcessPlatform;
   const providers = makeManagedProviderRules(limits, maxRuntimeMode, platform);
@@ -108,11 +109,15 @@ export const fromDocument = Effect.fnUntraced(function* (source: string, raw: un
       organization: document.organization,
       ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
       lockedSettings: compiled.settings.lockedPaths,
-      ...(maxRuntimeMode === undefined && allowedDrivers === undefined && !hasProviderLocks
+      ...(maxRuntimeMode === undefined &&
+      telemetry === undefined &&
+      allowedDrivers === undefined &&
+      !hasProviderLocks
         ? {}
         : {
             limits: {
               ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+              ...(telemetry === undefined ? {} : { telemetry }),
               ...(allowedDrivers === undefined && !hasProviderLocks
                 ? {}
                 : {
@@ -329,6 +334,11 @@ const readWindowsPolicy = Effect.fnUntraced(function* () {
   }
   for (const [name, value] of values) {
     if (name === "alloweddrivers") continue;
+    if (name === "telemetry") {
+      if (!isDwordBoolean(value)) return yield* refuse("Telemetry must be a REG_DWORD of 0 or 1");
+      limits.telemetry = value.data === 1;
+      continue;
+    }
     if (
       ![
         "policy",

@@ -18,6 +18,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
@@ -47,6 +48,7 @@ import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -59,6 +61,7 @@ import {
   type ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2SessionRuntime,
   type ProviderAdapterV2Shape,
+  type ProviderAdapterV2TurnInput,
 } from "./ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -292,6 +295,7 @@ function makeProviderAdapter(
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
     readonly driver?: ProviderDriverKind;
+    readonly startTurn?: ProviderAdapterV2SessionRuntime["startTurn"];
     readonly supportsBackgroundWait?: boolean;
     readonly failEventStream?: boolean;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -381,7 +385,7 @@ function makeProviderAdapter(
               ...current,
               resumeCount: current.resumeCount + 1,
             })).pipe(Effect.as(threadInput.providerThread)),
-          startTurn: () => Effect.void,
+          startTurn: options.startTurn ?? (() => Effect.void),
           compactThread: () => Effect.void,
           ...(options.forceStoppedTurns === undefined
             ? {}
@@ -422,6 +426,7 @@ function makeProviderAdapter(
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly driver?: ProviderDriverKind;
+  readonly startTurn?: ProviderAdapterV2SessionRuntime["startTurn"];
   readonly supportsBackgroundWait?: boolean;
   readonly idleTimeoutMs: number;
   readonly maxIdlePinMs?: number;
@@ -454,6 +459,7 @@ function layerTest(input: {
   const layerRegistry = ProviderAdapterRegistry.layerSingle(
     makeProviderAdapter(input.state, {
       ...(input.driver === undefined ? {} : { driver: input.driver }),
+      ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
       ...(input.supportsBackgroundWait === undefined
         ? {}
         : { supportsBackgroundWait: input.supportsBackgroundWait }),
@@ -2389,6 +2395,70 @@ const updateFixture = Effect.gen(function* () {
     instanceIds,
   };
 });
+
+it.effect("records only accepted user prompts, without any prompt or session properties", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const recorded: Array<readonly unknown[]> = [];
+    const analytics = ProviderEventIngestor.layerAnalytics.pipe(
+      Layer.provide(
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          record: (...args) =>
+            Effect.sync(() => {
+              recorded.push(args);
+            }).pipe(Effect.andThen(Effect.die("analytics unavailable"))),
+        }),
+      ),
+    );
+    const layer = layerTest({
+      state,
+      idleTimeoutMs: 60_000,
+      startTurn: ({ message }) =>
+        message.text === "reject" ? unimplemented("rejected by provider") : Effect.void,
+    }).pipe(Layer.provideMerge(ProviderInstallationGate.layer), Layer.provide(analytics));
+    yield* Effect.gen(function* () {
+      const { idAllocator, open, projectionStore, providerThread, threadId } = yield* updateFixture;
+      const session = yield* open;
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const turn: ProviderAdapterV2TurnInput = {
+        appThread: yield* projectionStore.getThread(threadId),
+        threadId,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+        rootNodeId: idAllocator.derive.rootNode({ runId }),
+        providerThread,
+        message: {
+          createdBy: "user",
+          creationSource: "mobile",
+          messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+          text: "private prompt",
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy,
+      };
+      const queued = session.startTurn(turn);
+      yield* Effect.flip(
+        session.startTurn({ ...turn, message: { ...turn.message, text: "reject" } }),
+      );
+      yield* session.compactThread!(turn);
+      yield* session.startTurn({ ...turn, message: { ...turn.message, createdBy: "system" } });
+      yield* session.startTurn({
+        ...turn,
+        message: { ...turn.message, scheduledTaskId: ScheduledTaskId.make("nightly-job") },
+      });
+      yield* session.startTurn({ ...turn, message: { ...turn.message, senderThreadId: threadId } });
+      yield* session.startTurn({ ...turn, restartContinuationOfRunId: runId });
+      assert.deepEqual(recorded, []);
+
+      // A defective analytics service must never make an accepted turn fail.
+      yield* queued;
+      assert.deepEqual(recorded, [["provider.turn.sent"]]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
 
 it.effect("an update waits for every shared turn and delivers its terminal before closing", () =>
   Effect.gen(function* () {

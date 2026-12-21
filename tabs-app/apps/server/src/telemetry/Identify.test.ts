@@ -2,9 +2,33 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ServerConfig } from "../config.ts";
-import { clearTelemetryIdentifier, getTelemetryIdentifier } from "./Identify.ts";
+import {
+  clearLegacyTelemetryIdentifier,
+  clearTelemetryIdentifier,
+  getTelemetryIdentifier,
+} from "./Identify.ts";
 
 describe("Tabs Telemetry Identify", () => {
+  it.effect("retires identifiers associated with the previous analytics destination", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig;
+      const legacy = "b264b5f9-105c-4b57-b372-c9dd0b3d570e";
+      expect(config.legacyAnonymousIdPath).toBeTruthy();
+      yield* fs.writeFileString(config.legacyAnonymousIdPath!, legacy);
+      yield* clearLegacyTelemetryIdentifier;
+      expect(yield* fs.exists(config.legacyAnonymousIdPath!)).toBe(false);
+      const next = yield* getTelemetryIdentifier;
+      expect(next).toBeTruthy();
+      expect(next).not.toBe(legacy);
+      yield* clearLegacyTelemetryIdentifier;
+      expect(yield* getTelemetryIdentifier).toBe(next);
+    }).pipe(
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "tabs-legacy-usage-" })),
+      Effect.provide(NodeServices.layer),
+    ),
+  );
+
   it.effect("generates, persists and clears UUID identifier", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
