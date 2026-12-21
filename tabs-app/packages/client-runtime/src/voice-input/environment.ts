@@ -1,7 +1,7 @@
 import { encodeSpeechPcmRequest } from "@tabs/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { CloudSpeechError, SPEECH_STREAM_PATH } from "@tabs/contracts";
+import { CloudSpeechError, OpenRouterSignInError, SPEECH_STREAM_PATH } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/unstable/http";
 import type {
@@ -230,6 +230,102 @@ export const getCloudSpeechModels = (prepared: PreparedConnection) =>
     path: "/api/voice/cloud/openrouter/models",
     sensitiveRequest: true,
     run: ({ client, headers }) => client.voice.cloudModels({ headers }),
+  });
+
+const openRouterPath = "/api/voice/cloud/openrouter/sign-in";
+const isSignInError = Schema.is(OpenRouterSignInError);
+
+/** Only this machine's own browser can reach a loopback callback. An SSH
+ * tunnel or remote connection may also use a local API address. */
+export function startOpenRouterSignIn(prepared: PreparedConnection, localDesktop: boolean) {
+  const base = new URL(prepared.httpBaseUrl);
+  const loopback =
+    localDesktop &&
+    prepared.target._tag === "PrimaryConnectionTarget" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+  return request({
+    prepared,
+    path: openRouterPath,
+    sensitiveRequest: true,
+    run: ({ client, headers }) =>
+      client.voice.startOpenRouterSignIn({ headers, payload: { loopback } }),
+  }).pipe(
+    Effect.flatMap((result) => {
+      const url = URL.parse(result.authorizationUrl);
+      const callback = url?.searchParams.get("callback_url");
+      // Reconstruct the allowed URL shape before opening a link from a paired environment.
+      const allowed = [
+        "key_label",
+        "state",
+        "code_challenge",
+        "code_challenge_method",
+        ...(result.pasteCode ? [] : ["callback_url"]),
+      ];
+      if (
+        !url ||
+        url.origin !== "https://openrouter.ai" ||
+        url.pathname !== "/auth" ||
+        url.username ||
+        url.password ||
+        url.hash ||
+        !allowed.every((key) => url.searchParams.getAll(key).length === 1) ||
+        url.searchParams.size !== allowed.length ||
+        url.searchParams.get("state") !== result.state ||
+        url.searchParams.get("key_label") !== "Tabs Voice" ||
+        url.searchParams.get("code_challenge_method") !== "S256" ||
+        !/^[A-Za-z0-9_-]{43}$/u.test(url.searchParams.get("code_challenge") ?? "") ||
+        (!result.pasteCode &&
+          (!loopback ||
+            !callback ||
+            !/^http:\/\/localhost:[1-9]\d{0,4}\/api\/voice\/cloud\/openrouter\/callback$/u.test(
+              callback,
+            ) ||
+            !URL.canParse(callback)))
+      )
+        return Effect.fail(new OpenRouterSignInError({ reason: "unavailable" }));
+      return Effect.succeed(result);
+    }),
+  );
+}
+
+export const finishOpenRouterSignIn = (
+  prepared: PreparedConnection,
+  state: string,
+  code: string | null,
+) =>
+  request({
+    prepared,
+    path: openRouterPath + "/code",
+    sensitiveRequest: true,
+    run: ({ client, headers }) =>
+      client.voice.finishOpenRouterSignIn({
+        headers,
+        payload: { state, code: code === null ? null : Redacted.make(code) },
+      }),
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "RemoteEnvironmentAuthFetchError" && isSignInError(error.cause)
+        ? error.cause
+        : error,
+    ),
+  );
+
+export const getOpenRouterSignInStatus = (prepared: PreparedConnection, state: string) =>
+  request({
+    prepared,
+    path: openRouterPath + "/status",
+    sensitiveRequest: true,
+    run: ({ client, headers }) =>
+      client.voice.openRouterSignInStatus({ headers, payload: { state } }),
+  });
+
+export const cancelOpenRouterSignIn = (prepared: PreparedConnection, state: string) =>
+  request({
+    prepared,
+    path: openRouterPath + "/cancel",
+    sensitiveRequest: true,
+    run: ({ client, headers }) =>
+      client.voice.cancelOpenRouterSignIn({ headers, payload: { state } }),
   });
 
 /** Saves a credential on the connected environment. Null clears the credential. */

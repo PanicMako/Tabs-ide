@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "./speech.ts";
+import {
+  EnvironmentSpeechModel,
+  EnvironmentSpeechStatus,
+  OpenRouterSignInFinish,
+  OpenRouterSignInError,
+} from "./speech.ts";
 
 const decodeStatus = Schema.decodeUnknownSync(EnvironmentSpeechStatus);
 const encodeStatus = Schema.encodeSync(EnvironmentSpeechStatus);
@@ -94,4 +99,20 @@ it.each([
       }),
     ).toThrow();
   }
+});
+
+it("redacts OpenRouter codes and rejects malformed or oversized callback data", () => {
+  const decode = Schema.decodeUnknownSync(OpenRouterSignInFinish);
+  const state = "a".repeat(43);
+  const code = "private-code";
+  expect(JSON.stringify(decode({ state, code }))).not.toContain(code);
+  expect(decode({ state, code: null })).toEqual({ state, code: null });
+  for (const invalid of ["", "x".repeat(4097), "raw data", "https://example.test/"])
+    expect(() => decode({ state, code: invalid })).toThrow();
+  expect(() => decode({ state: "unknown", code })).toThrow();
+  const error = new OpenRouterSignInError({ reason: "expired" });
+  expect(Schema.encodeSync(OpenRouterSignInError)(error)).toEqual({
+    _tag: "OpenRouterSignInError",
+    reason: "expired",
+  });
 });

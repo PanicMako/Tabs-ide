@@ -12,6 +12,7 @@ import {
   AuthAccessWriteScope,
   CloudSpeechApiKey,
   CLOUD_SPEECH_LABELS,
+  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   EnvironmentAuthInvalidError,
   EnvironmentOperationForbiddenError,
   EnvironmentResourceNotFoundError,
@@ -68,6 +69,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { RemoteVoiceTranscriptionSettings } from "./RemoteVoiceTranscriptionSettings";
 
 type Destination = "apple-speech" | "local" | CloudSpeechProvider;
@@ -188,6 +190,7 @@ function CloudSpeechCredentialDialog({
   provider,
   configured,
   ownerLabel,
+  ownerId,
   metadata,
   saveCredential,
   onSaved,
@@ -196,6 +199,7 @@ function CloudSpeechCredentialDialog({
   provider: CloudSpeechProvider;
   configured: boolean;
   ownerLabel: string;
+  ownerId: EnvironmentId | undefined;
   metadata: CredentialMetadata;
   saveCredential: SaveCredential;
   onSaved: (provider: CloudSpeechProvider, configured: boolean) => void;
@@ -209,6 +213,7 @@ function CloudSpeechCredentialDialog({
   );
   const [draft, setDraft] = useState(savedReference?.reference ?? "");
   const [removing, setRemoving] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<CredentialFailure | null>(null);
   const saveRequest = useRef<AbortController | null>(null);
@@ -272,7 +277,20 @@ function CloudSpeechCredentialDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {!removing && (
+          {!removing && provider === "openrouter" && sourceId === null && (
+            <OpenRouterSignIn
+              owner={ownerId}
+              configured={configured}
+              disabled={saving}
+              onActive={setSigningIn}
+              onSaving={setSaving}
+              onSaved={() => {
+                onSaved("openrouter", true);
+                onClose();
+              }}
+            />
+          )}
+          {!removing && !signingIn && (
             <form
               id={formId}
               className="grid gap-2"
@@ -344,7 +362,7 @@ function CloudSpeechCredentialDialog({
           )}
         </DialogPanel>
         <DialogFooter>
-          {configured && !removing && (
+          {configured && !removing && !signingIn && (
             <Button
               type="button"
               variant="ghost"
@@ -361,7 +379,7 @@ function CloudSpeechCredentialDialog({
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          {removing ? (
+          {signingIn ? null : removing ? (
             <Button
               type="button"
               variant="destructive"
@@ -382,12 +400,14 @@ function CloudSpeechCredentialDialog({
 }
 
 function CredentialRows({
+  ownerId,
   label,
   metadata,
   credentials,
   saveCredential,
 }: {
   label: string;
+  ownerId?: EnvironmentId;
   metadata: CredentialMetadata;
   credentials: ReturnType<typeof useCredentialAccess>;
   saveCredential: SaveCredential;
@@ -460,6 +480,7 @@ function CredentialRows({
           provider={editing}
           configured={keys[editing]}
           ownerLabel={label}
+          ownerId={ownerId}
           metadata={metadata}
           saveCredential={saveCredential}
           onSaved={onSaved}
@@ -526,6 +547,7 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
 
   return (
     <CredentialRows
+      ownerId={environmentId}
       label={label}
       credentials={credentials}
       metadata={config.settings}
@@ -616,11 +638,21 @@ export function VoiceTranscriptionSettings() {
     }
     if (
       next !== "local" &&
-      !(await confirm(cloudSpeechDisclosure(next, "The connected environment")))
+      !(await confirm(
+        cloudSpeechDisclosure(next, "The connected environment") +
+          (next === "openrouter"
+            ? "\n\nThis machine will use " +
+              (cloudModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL) +
+              ". If unavailable, choose another model before recording."
+            : ""),
+      ))
     )
       return;
     await updateSettings({
       voiceTranscriptionProvider: next,
+      ...(next === "openrouter" && !cloudModel
+        ? { voiceCloudModel: DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL }
+        : {}),
       ...(appleSpeechEnabled ? { voiceAppleSpeechEnabled: false } : {}),
     });
   };
@@ -776,7 +808,7 @@ export function VoiceTranscriptionSettings() {
             {cloud === "openrouter" && (
               <SettingsRow
                 title="Model"
-                description="OpenRouter has no default transcription model. Only zero-retention models are listed."
+                description="Only zero-retention models are listed. Choose another model if the selected one is unavailable."
                 control={
                   <Select
                     value={cloudModel ?? ""}

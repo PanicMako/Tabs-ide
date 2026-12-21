@@ -142,6 +142,34 @@ effectIt.effect(
       const admin = makeHandler(AuthOrchestrationOperateScope, AuthAccessWriteScope);
       const operator = makeHandler(AuthOrchestrationOperateScope);
       try {
+        const openRouter = (suffix: string, body: string) =>
+          new Request("http://test/api/voice/cloud/openrouter/sign-in" + suffix, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body,
+          });
+        const payload = JSON.stringify({ loopback: false });
+        expect((await operator.handler(openRouter("", payload))).status).toBe(403);
+        const started = await admin.handler(openRouter("", payload));
+        expect(started.status).toBe(200);
+        const signIn = (await started.json()) as { state: string; pasteCode: boolean };
+        expect(signIn.pasteCode).toBe(true);
+        const query = JSON.stringify({ state: signIn.state });
+        for (const suffix of ["/status", "/cancel", "/code"]) {
+          expect((await operator.handler(openRouter(suffix, query))).status).toBe(403);
+        }
+        const invalidCode = await admin.handler(
+          openRouter("/code", JSON.stringify({ state: signIn.state, code: "private code" })),
+        );
+        expect(invalidCode.status).toBe(400);
+        expect(await invalidCode.text()).not.toContain("private code");
+        expect(await (await admin.handler(openRouter("/status", query))).json()).toEqual({
+          status: "pending",
+        });
+        expect((await admin.handler(openRouter("/cancel", query))).status).toBe(204);
+        expect(await (await admin.handler(openRouter("/status", query))).json()).toEqual({
+          status: "expired",
+        });
         const status = await operator.handler(new Request("http://test/api/voice/cloud/keys"));
         expect(await status.json()).toEqual({ openai: true, xai: false, openrouter: false });
         expect((await operator.handler(submitCloudKey('{"key":"fixture"}'))).status).toBe(403);

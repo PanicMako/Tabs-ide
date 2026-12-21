@@ -108,6 +108,12 @@ import {
 } from "./peerThread.ts";
 import {
   CloudSpeechKeyInput,
+  OpenRouterSignIn,
+  OpenRouterSignInError,
+  OpenRouterSignInFinish,
+  OpenRouterSignInQuery,
+  OpenRouterSignInRequest,
+  OpenRouterSignInStatus,
   CloudSpeechError,
   CloudSpeechKeys,
   CloudSpeechModelId,
@@ -963,6 +969,54 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       payload: CloudSpeechKeyInput,
       success: HttpApiSchema.NoContent,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("startOpenRouterSignIn", "/api/voice/cloud/openrouter/sign-in", {
+      headers: OptionalBearerHeaders,
+      payload: OpenRouterSignInRequest,
+      success: OpenRouterSignIn,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentRequestInvalidError,
+        OpenRouterSignInError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("finishOpenRouterSignIn", "/api/voice/cloud/openrouter/sign-in/code", {
+      headers: OptionalBearerHeaders,
+      payload: OpenRouterSignInFinish,
+      success: HttpApiSchema.NoContent,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentRequestInvalidError,
+        OpenRouterSignInError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("openRouterSignInStatus", "/api/voice/cloud/openrouter/sign-in/status", {
+      headers: OptionalBearerHeaders,
+      payload: OpenRouterSignInQuery,
+      success: OpenRouterSignInStatus,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentRequestInvalidError,
+        OpenRouterSignInError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("cancelOpenRouterSignIn", "/api/voice/cloud/openrouter/sign-in/cancel", {
+      headers: OptionalBearerHeaders,
+      payload: OpenRouterSignInQuery,
+      success: HttpApiSchema.NoContent,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentRequestInvalidError,
+        OpenRouterSignInError,
+      ],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

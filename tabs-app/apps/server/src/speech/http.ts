@@ -3,6 +3,7 @@ import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   CloudSpeechKeyInput,
+  OpenRouterSignInFinish,
   type AuthEnvironmentScope,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
@@ -15,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
 import * as HttpIncomingMessage from "effect/unstable/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
@@ -26,12 +28,14 @@ import {
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as SpeechService from "./SpeechService.ts";
 
 const MAX_TRANSCRIBE_BODY_BYTES = SpeechService.MAX_SPEECH_BYTES + SPEECH_MAX_OPTIONS_BYTES + 4;
 const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
 const decodeCloudKey = Schema.decodeUnknownOption(CloudSpeechKeyInput);
+const decodeSignIn = Schema.decodeUnknownOption(OpenRouterSignInFinish);
 const MAX_CLOUD_KEY_BODY_BYTES = FileSystem.Size(32 * 1024);
 
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
@@ -74,6 +78,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const speech = yield* SpeechService.SpeechService;
     const cloud = yield* CloudSpeech.CloudSpeech;
+    const openRouter = yield* OpenRouterSignIn.make.pipe(Effect.provide(FetchHttpClient.layer));
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
@@ -82,7 +87,56 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       yield* annotateEnvironmentRequest(endpoint);
       yield* requireEnvironmentScope(scope);
     });
+    const credentialOwner = Effect.fnUntraced(function* (name: string) {
+      yield* guard(name);
+      yield* requireEnvironmentScope(AuthAccessWriteScope);
+      return (yield* EnvironmentAuthenticatedPrincipal).sessionId;
+    });
     return handlers
+      .handle(
+        "startOpenRouterSignIn",
+        Effect.fn("environment.voice.startOpenRouterSignIn")(function* (args) {
+          return yield* openRouter.start(
+            yield* credentialOwner(args.endpoint.name),
+            args.payload.loopback,
+          );
+        }),
+      )
+      .handle(
+        "openRouterSignInStatus",
+        Effect.fn("environment.voice.openRouterSignInStatus")(function* (args) {
+          const owner = yield* credentialOwner(args.endpoint.name);
+          return { status: yield* openRouter.status(owner, args.payload.state) };
+        }),
+      )
+      .handle(
+        "cancelOpenRouterSignIn",
+        Effect.fn("environment.voice.cancelOpenRouterSignIn")(function* (args) {
+          yield* openRouter.cancel(yield* credentialOwner(args.endpoint.name), args.payload.state);
+        }),
+      )
+      .handleRaw(
+        "finishOpenRouterSignIn",
+        Effect.fn("environment.voice.finishOpenRouterSignIn")(function* (args) {
+          const owner = yield* credentialOwner(args.endpoint.name);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (
+            request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() !==
+              "application/json" ||
+            Number(request.headers["content-length"]) > Number(MAX_CLOUD_KEY_BODY_BYTES)
+          )
+            return yield* failEnvironmentInvalidRequest("invalid_command");
+          // Never return a schema diagnostic containing the submitted code.
+          const payload = yield* request.json.pipe(
+            Effect.provideService(HttpIncomingMessage.MaxBodySize, MAX_CLOUD_KEY_BODY_BYTES),
+            Effect.map(decodeSignIn),
+            Effect.catch(() => Effect.succeed(Option.none())),
+          );
+          if (Option.isNone(payload))
+            return yield* failEnvironmentInvalidRequest("invalid_command");
+          yield* openRouter.finish(owner, payload.value.state, payload.value.code);
+        }),
+      )
       .handle(
         "postProcess",
         Effect.fn("environment.voice.postProcess")(function* (args) {
@@ -124,9 +178,11 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           );
           if (Option.isNone(payload))
             return yield* failEnvironmentInvalidRequest("invalid_command");
-          yield* cloud
-            .setKey(args.params.provider, payload.value.key)
-            .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
+          yield* (
+            args.params.provider === "openrouter"
+              ? openRouter.setKey(payload.value.key)
+              : cloud.setKey(args.params.provider, payload.value.key)
+          ).pipe(Effect.catch(() => failEnvironmentInternal("internal_error")));
         }),
       )
       .handle(

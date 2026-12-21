@@ -34,6 +34,15 @@ import { appAtomRegistry, AppAtomRegistryProvider } from "../../state/atomRegist
 import { VoiceTranscriptionSettings } from "./VoiceTranscriptionSettings";
 import { readRemoteVoiceDestination } from "../../speech/remoteVoiceDestination";
 
+const { openExternal, disconnected } = vi.hoisted(() => ({
+  openExternal: vi.fn(async (_url: string) => {}),
+  disconnected: new Set<() => void>(),
+}));
+vi.mock("../../nativeApi", async (original) => ({
+  ...(await original<typeof import("../../nativeApi")>()),
+  ensureNativeApi: () => ({ shell: { openExternal } }),
+}));
+
 const { confirm, updateSettings, primaryVoiceConnection, api } = vi.hoisted(() => ({
   confirm: vi.fn(async () => false),
   updateSettings: vi.fn(),
@@ -56,7 +65,10 @@ vi.mock("../../connection/environmentApiRegistry", async () => {
     connectedEnvironmentApi: () => api,
     bindConnectedRemoteEnvironment: () => ({
       isCurrent: () => true,
-      onDisconnect: () => () => {},
+      onDisconnect: (listener: () => void) => {
+        disconnected.add(listener);
+        return () => disconnected.delete(listener);
+      },
     }),
     remoteEnvironmentConfigsAtom: Atom.make(new Map()).pipe(Atom.keepAlive),
   };
@@ -214,6 +226,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  disconnected.clear();
   vi.clearAllMocks();
   appAtomRegistry.set(remoteEnvironmentConfigsAtom, new Map());
   localStorage.removeItem(storageKey);
@@ -521,6 +534,193 @@ it("requires approval for the exact audio destination while credential ownership
     await destination.click();
     await page.getByRole("option", { name: "This window’s environment", exact: true }).click();
     await expect.poll(readRemoteVoiceDestination).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+const signInPath = "/api/voice/cloud/openrouter/sign-in";
+const signInState = "s".repeat(43);
+function mockOpenRouter({
+  expired,
+  loopback,
+  invalidUrl,
+}: {
+  expired?: boolean;
+  loopback?: boolean;
+  invalidUrl?: boolean;
+} = {}) {
+  const submissions: Array<{ origin: string; path: string; body: unknown }> = [];
+  const requests = mockHttp(async (url, request) => {
+    if (url.pathname === sessionPath)
+      return session([AuthOrchestrationOperateScope, AuthAccessWriteScope]);
+    if (url.pathname === "/.well-known/t3/environment")
+      return Response.json({
+        environmentId: "build",
+        label: "build environment",
+        platform: { os: "darwin", arch: "arm64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true, voiceTranscriptionModelPinning: true },
+      });
+    if (url.pathname === keysPath)
+      return Response.json({ openai: false, xai: false, openrouter: false });
+    if (url.pathname.startsWith(signInPath)) {
+      const path = url.pathname.slice(signInPath.length);
+      submissions.push({ origin: url.origin, path, body: await request.json() });
+      if (path === "")
+        return Response.json({
+          state: signInState,
+          pasteCode: !loopback,
+          authorizationUrl:
+            (invalidUrl ? "https://example.test" : "https://openrouter.ai") +
+            "/auth?" +
+            new URLSearchParams({
+              state: signInState,
+              key_label: "Tabs Voice",
+              code_challenge: "a".repeat(43),
+              code_challenge_method: "S256",
+              ...(loopback
+                ? { callback_url: "http://localhost:12345/api/voice/cloud/openrouter/callback" }
+                : {}),
+            }),
+        });
+      if (path === "/status") return Response.json({ status: "received" });
+      if (path === "/code" && expired)
+        return Response.json({ _tag: "OpenRouterSignInError", reason: "expired" }, { status: 422 });
+      if (path === "/code" || path === "/cancel") return new Response(null, { status: 204 });
+    }
+    throw new Error("Unexpected request " + url.pathname);
+  });
+  return { requests, submissions };
+}
+
+async function openOpenRouter() {
+  await activateButton("Add OpenRouter API key");
+  await activateButton("Sign in with OpenRouter");
+}
+
+it("submits a masked, one-use OpenRouter code to its selected machine on Enter without changing dictation", async () => {
+  configureRemotes("build");
+  const { submissions, requests } = mockOpenRouter();
+  const view = await openSettings();
+  try {
+    await selectOwner("build environment");
+    await openOpenRouter();
+    const code = page.getByLabelText("Code from OpenRouter");
+    await expect.element(code).toHaveAttribute("type", "password");
+    await code.fill("  one-use-code  ");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("button", { name: "Manage OpenRouter API key" }))
+      .toBeEnabled();
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^https:\/\/openrouter\.ai\/auth\?/u),
+    );
+    expect(submissions).toEqual([
+      { origin: origin("build"), path: "", body: { loopback: false } },
+      {
+        origin: origin("build"),
+        path: "/code",
+        body: { state: signInState, code: "one-use-code" },
+      },
+    ]);
+    expect(
+      requests
+        .filter((request) => request.method === "POST")
+        .every(
+          (request) =>
+            request.headers.get("authorization") === "Bearer " + token("build") &&
+            !request.url.includes("one-use-code"),
+        ),
+    ).toBe(true);
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(readRemoteVoiceDestination()).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("finishes a local desktop sign-in on return without asking the renderer for a code", async () => {
+  const prepared = await primaryVoiceConnection();
+  primaryVoiceConnection.mockResolvedValue({ ...prepared, httpBaseUrl: "http://localhost:4321" });
+  vi.stubGlobal("desktopBridge", { setTheme: async () => {} });
+  const { submissions } = mockOpenRouter({ loopback: true });
+  const view = await openSettings();
+  try {
+    await openOpenRouter();
+    await expect
+      .element(page.getByRole("button", { name: "Manage OpenRouter API key" }))
+      .toBeEnabled();
+    expect(submissions.map(({ path, body }) => ({ path, body }))).toEqual([
+      { path: "", body: { loopback: true } },
+      { path: "/status", body: { state: signInState } },
+      { path: "/code", body: { state: signInState, code: null } },
+    ]);
+    expect(updateSettings).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("clears an expired code and allows a new attempt or manual key", async () => {
+  const { submissions } = mockOpenRouter({ expired: true });
+  const view = await openSettings();
+  try {
+    await openOpenRouter();
+    await page.getByLabelText("Code from OpenRouter").fill("old-code");
+    await activateButton("Finish sign-in");
+    await expect.element(page.getByText(/This sign-in expired/)).toBeVisible();
+    await activateButton("Sign in with OpenRouter");
+    await expect.element(page.getByLabelText("Code from OpenRouter")).toHaveValue("");
+    await activateButton("Use an API key");
+    await expect.element(page.getByPlaceholder("Enter an API key or reference")).toBeVisible();
+    await expect
+      .poll(() => submissions.map((item) => item.path))
+      .toEqual(["", "/code", "/cancel", "", "/cancel"]);
+    expect(updateSettings).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("drops the pending code if its owner disconnects and blocks untrusted browser links", async () => {
+  configureRemotes("build");
+  const { submissions } = mockOpenRouter();
+  const view = await openSettings();
+  try {
+    await selectOwner("build environment");
+    await openOpenRouter();
+    await page.getByLabelText("Code from OpenRouter").fill("not-sent");
+    for (const listener of disconnected) listener();
+    await expect.element(page.getByText(/machine disconnected/)).toBeVisible();
+    await expect.element(page.getByLabelText("Code from OpenRouter")).not.toBeInTheDocument();
+    expect(submissions.some((value) => value.path === "/code")).toBe(false);
+    mockOpenRouter({ invalidUrl: true });
+    await activateButton("Sign in with OpenRouter");
+    await expect.element(page.getByText(/Could not start OpenRouter sign-in/)).toBeVisible();
+    expect(openExternal).toHaveBeenCalledTimes(1);
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("only pins the suggested OpenRouter model after explicit provider approval", async () => {
+  const { requests } = mockOpenRouter();
+  const view = await openSettings();
+  try {
+    const provider = page.getByRole("combobox", { name: "Transcribe with" });
+    await provider.click();
+    await page.getByRole("option", { name: "OpenRouter", exact: true }).click();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("openai/whisper-large-v3-turbo"));
+    expect(updateSettings).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce(true);
+    await provider.click();
+    await page.getByRole("option", { name: "OpenRouter", exact: true }).click();
+    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+      voiceTranscriptionProvider: "openrouter",
+      voiceCloudModel: "openai/whisper-large-v3-turbo",
+    });
+    expect(requests.every((request) => new URL(request.url).pathname === keysPath)).toBe(true);
   } finally {
     await view.unmount();
   }

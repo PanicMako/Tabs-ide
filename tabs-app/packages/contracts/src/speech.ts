@@ -49,6 +49,60 @@ export const CloudSpeechKeys = Schema.Struct({
 });
 export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
 
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. MIT license.
+// The owning machine picks a temporary loopback port or requests a code.
+// Clients cannot supply their own callback host.
+export const OpenRouterSignInRequest = Schema.Struct({ loopback: Schema.Boolean });
+const SignInState = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u));
+export const OpenRouterSignIn = Schema.Struct({
+  authorizationUrl: Schema.String.check(Schema.isMaxLength(2048)),
+  state: SignInState,
+  pasteCode: Schema.Boolean,
+});
+export type OpenRouterSignIn = typeof OpenRouterSignIn.Type;
+export const OpenRouterCode = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(4096),
+  Schema.isPattern(/^(?![a-z][a-z\d+.-]*:\/\/)[!-~]+$/iu),
+);
+export const OpenRouterSignInFinish = Schema.Struct({
+  state: SignInState,
+  code: Schema.NullOr(Schema.RedactedFromValue(OpenRouterCode)),
+});
+export const OpenRouterSignInQuery = Schema.Struct({ state: SignInState });
+export const OpenRouterSignInStatus = Schema.Struct({
+  status: Schema.Literals([
+    "pending",
+    "received",
+    "signed-in",
+    "rejected",
+    "unavailable",
+    "expired",
+  ]),
+});
+export type OpenRouterSignInStatus = typeof OpenRouterSignInStatus.Type;
+
+export class OpenRouterSignInError extends Schema.TaggedError<OpenRouterSignInError>()(
+  "OpenRouterSignInError",
+  {
+    reason: Schema.Literals(["expired", "rejected", "unavailable"]),
+  },
+  { httpApiStatus: 422 },
+) {
+  override get message() {
+    switch (this.reason) {
+      case "expired":
+        return "This sign-in expired. Sign in with OpenRouter again.";
+      case "rejected":
+        return "OpenRouter declined the code. Start sign-in again.";
+      case "unavailable":
+        return "Could not complete OpenRouter sign-in. Try again.";
+    }
+  }
+}
+
+export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
+
 /** An exact `author/model` slug. Router shortcuts such as `:nitro` or `openrouter/auto` are not models. */
 export const CloudSpeechModelId = Schema.String.check(
   Schema.isMinLength(3),

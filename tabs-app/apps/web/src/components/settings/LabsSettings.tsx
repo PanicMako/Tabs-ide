@@ -352,7 +352,7 @@ export default function LabsSettings({
         <SettingsRow
           searchId="voice-input"
           title="Voice input"
-          description="Dictate into the composer with an on-device speech model. Audio stays on this machine."
+          description="Dictate into the composer. Choose a local model, a connected machine, or a cloud provider in Voice settings."
           control={
             <div className="flex items-center gap-3">
               <Button variant="outline" size="sm" onClick={() => setExperiment("voice")}>

@@ -19,6 +19,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Provider sign-in and installation changes require settings access on the selected machine. Sign-in callbacks now stay with the initiating connection, ignore stray redirects and release their local port on cancellation.
 - Connect a ChatGPT account from the composer or provider settings, reconnect a saved account, and manage plan usage. Sign-in stays on the selected machine. Switching back to the CLI keeps extra accounts in separate login folders.
 - Complete provider sign-in on the selected machine with browser consent, device codes, masked credential fields or the agent’s own terminal. Tabs checks the account before showing it as connected.
+- Connect OpenRouter for dictation from Voice settings. Finish in a browser on this desktop or paste a one-time code for a connected machine. Approve the audio destination and model separately.
 
 ## [v2.16.0] - 2026-12-19
 

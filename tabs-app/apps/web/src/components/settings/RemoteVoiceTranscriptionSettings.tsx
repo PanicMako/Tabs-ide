@@ -8,6 +8,7 @@ import {
   CloudSpeechModelId,
   CLOUD_SPEECH_LABELS,
   FIXED_CLOUD_SPEECH_MODELS,
+  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   type CloudSpeechKeys,
   type CloudSpeechModel,
   type EnvironmentSpeechStatus,
@@ -53,7 +54,7 @@ export function RemoteVoiceTranscriptionSettings({
   const [provider, setProvider] = useState<RemoteVoiceModel["provider"]>(
     saved?.provider ?? "local",
   );
-  const [modelId, setModelId] = useState(saved?.provider === "openrouter" ? saved.model : "");
+  const [pickedModel, setModelId] = useState(saved?.provider === "openrouter" ? saved.model : "");
   const [access, setAccess] = useState<Access | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, confirmDialog } = useConfirm();
@@ -108,6 +109,12 @@ export function RemoteVoiceTranscriptionSettings({
     };
   }, [config, environmentId]);
 
+  // A suggested model is never an approval. The exact route is still confirmed below.
+  const modelId =
+    pickedModel ||
+    (access?.models.some((m) => m.id === DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL)
+      ? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL
+      : "");
   const status = access?.status;
   const nativeModel = status?.supported && status.state !== "missing-model" ? status : null;
   const model: RemoteVoiceModel | null =
