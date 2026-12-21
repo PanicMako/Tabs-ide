@@ -2872,6 +2872,60 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
   describe("worktree operations", () => {
     // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect.each([false, true])(
+      "starts from the branch when a tag shares its name and respects explicit tags (fast checkout: %s)",
+      (fastCheckout) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["tag", "release"]);
+          yield* git(cwd, ["switch", "-c", "release"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "release work"]);
+          const path = yield* Path.Path;
+          const root = yield* makeTmpDir("git-worktrees-");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          for (const [name, refName, expected] of [
+            ["feature", "release", "refs/heads/release"],
+            ["pinned", "refs/tags/release", "refs/tags/release"],
+          ] as const) {
+            const worktree = path.join(root, name);
+            yield* driver.createWorktree(
+              { cwd, path: worktree, refName, newRefName: name, baseRefName: "release" },
+              { fastCheckout },
+            );
+            assert.equal(
+              yield* git(worktree, ["rev-parse", "HEAD"]),
+              yield* git(cwd, ["rev-parse", expected]),
+            );
+            assert.equal(yield* git(worktree, ["branch", "--show-current"]), name);
+            assert.equal(
+              yield* driver.readConfigValue(cwd, `branch.${name}.gh-merge-base`),
+              "release",
+            );
+          }
+        }),
+    );
+
+    it.effect("keeps an existing worktree branch attached when a tag shares its name", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["tag", "release"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "release work"]);
+        yield* git(cwd, ["branch", "release"]);
+        const path = yield* Path.Path;
+        const worktree = path.join(yield* makeTmpDir("git-worktrees-"), "release");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({ cwd, path: worktree, refName: "release" });
+        assert.equal(yield* git(worktree, ["symbolic-ref", "HEAD"]), "refs/heads/release");
+        assert.equal(
+          yield* git(worktree, ["rev-parse", "HEAD"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+      }),
+    );
+
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
     it.effect(
       "retries only the base write when a sibling worktree holds the shared config lock",
       () =>
@@ -3673,6 +3727,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             );
           }
         }),
+    );
+
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect("creates and refreshes review branches despite a shadowing local branch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(remote);
+        yield* git(cwd, ["remote", "add", "fork", remote]);
+        yield* git(cwd, ["branch", "fork/topic"]);
+        const original = yield* git(cwd, ["rev-parse", "refs/heads/fork/topic"]);
+        yield* git(remote, ["switch", "-c", "topic"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const source = { cwd, remoteName: "fork", remoteBranch: "topic" };
+        for (const message of ["first review", "revised changes"]) {
+          yield* git(remote, ["commit", "--allow-empty", "-m", message]);
+          yield* driver.fetchRemoteBranch({ ...source, localBranch: "review" });
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "refs/heads/review"]),
+            yield* git(remote, ["rev-parse", "HEAD"]),
+          );
+          yield* driver.setBranchUpstream({ ...source, branch: "review" });
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "--symbolic-full-name", "review@{upstream}"]),
+            "refs/remotes/fork/topic",
+          );
+          assert.equal(yield* git(cwd, ["rev-parse", "refs/heads/fork/topic"]), original);
+        }
+      }),
     );
 
     it.effect("creates a worktree from the latest fetched remote commit", () =>

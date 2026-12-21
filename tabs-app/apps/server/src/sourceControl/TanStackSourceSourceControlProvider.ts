@@ -389,7 +389,7 @@ export const make = Effect.gen(function* () {
               : yield* ensureRemote(operation, input.cwd, "source", cloneUrls(pullRepository).url);
           const branchesOutput = yield* git(operation, input.cwd, [
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--format=%(refname:lstrip=2)",
             "refs/heads",
           ]);
           const branches = branchesOutput.stdout
@@ -444,7 +444,8 @@ export const make = Effect.gen(function* () {
             yield* git(operation, input.cwd, [
               "branch",
               "--set-upstream-to",
-              `${fetchRemoteName}/${localBranch}`,
+              tracking,
+              "--",
               localBranch,
             ]);
             if (companion !== null) {

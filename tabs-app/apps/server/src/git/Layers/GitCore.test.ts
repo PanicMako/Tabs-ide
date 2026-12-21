@@ -904,9 +904,59 @@ it.layer(TestLayer)("git integration", (it) => {
     );
   });
 
+  it.effect("refreshes a stale review branch from a fetched ref shadowed by a local tag", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-remote-");
+      yield* initRepoWithCommit(cwd);
+      yield* initRepoWithCommit(remote);
+      yield* git(cwd, ["remote", "add", "team/fork", remote]);
+      yield* git(cwd, ["tag", "team/fork/topic"]);
+      yield* git(cwd, ["branch", "review"]);
+      yield* git(remote, ["switch", "-c", "topic"]);
+      yield* git(remote, ["commit", "--allow-empty", "-m", "updated review"]);
+
+      const core = yield* GitCore;
+      const source = { cwd, remoteName: "team/fork", remoteBranch: "topic" };
+      yield* core.fetchRemoteBranch({ ...source, localBranch: "review" });
+      yield* core.setBranchUpstream({ ...source, branch: "review" });
+      expect(yield* git(cwd, ["rev-parse", "refs/heads/review"])).toBe(
+        yield* git(remote, ["rev-parse", "HEAD"]),
+      );
+      expect(yield* git(cwd, ["rev-parse", "--symbolic-full-name", "review@{upstream}"])).toBe(
+        "refs/remotes/team/fork/topic",
+      );
+      expect(yield* git(cwd, ["rev-parse", "refs/tags/team/fork/topic"])).toBe(
+        yield* git(cwd, ["rev-parse", "HEAD"]),
+      );
+    }),
+  );
+
   // ── createGitWorktree + removeGitWorktree ──
 
   describe("createGitWorktree", () => {
+    it.effect("uses the local base branch when a tag shares its name", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["tag", "release"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "release work"]);
+        yield* git(cwd, ["branch", "release"]);
+        const worktree = path.join(yield* makeTmpDir("git-worktrees-"), "feature");
+        const core = yield* GitCore;
+        yield* core.createWorktree({
+          cwd,
+          branch: "release",
+          newBranch: "feature",
+          path: worktree,
+        });
+        expect(yield* git(worktree, ["rev-parse", "HEAD"])).toBe(
+          yield* git(cwd, ["rev-parse", "refs/heads/release"]),
+        );
+        expect(yield* git(worktree, ["branch", "--show-current"])).toBe("feature");
+      }),
+    );
+
     it.effect("creates a worktree with a new branch from the base branch", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();

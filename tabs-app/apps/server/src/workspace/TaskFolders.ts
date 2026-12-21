@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import { ServerConfig } from "../config.ts";
+import { branchStartPoint } from "../git/branchRefs.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { GitVcsDriver, type CreateWorktreeProgress } from "../vcs/GitVcsDriver.ts";
 import { VcsProcess } from "../vcs/VcsProcess.ts";
@@ -352,10 +353,19 @@ const make = Effect.gen(function* () {
     cwd: string,
     ref: string,
   ) {
+    const startPoint = yield* branchStartPoint(cwd, ref, (root, name) =>
+      runGit(
+        operation,
+        root,
+        ["show-ref", "--verify", "--quiet", `refs/heads/${name}`],
+        `Could not identify branch ${name} in ${root}.`,
+        true,
+      ).pipe(Effect.map((result) => result.exitCode === 0)),
+    );
     const result = yield* runGit(
       operation,
       cwd,
-      ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+      ["rev-parse", "--verify", "--end-of-options", `${startPoint}^{commit}`],
       `Could not resolve ${ref} in ${cwd}.`,
       true,
     );

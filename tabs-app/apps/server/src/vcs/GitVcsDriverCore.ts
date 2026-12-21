@@ -40,6 +40,12 @@ import { resolveProjectFileBackedSetting } from "@tabs/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import {
+  branchStartPoint,
+  fetchTrackingBranchArgs,
+  materializeReviewBranchArgs,
+  setBranchUpstreamArgs,
+} from "../git/branchRefs.ts";
 import { literalDiffPathArguments, parseDiffNumstat } from "../git/diffNumstat.ts";
 import {
   parseRemoteNames,
@@ -3464,6 +3470,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "createWorktree",
   )(function* (input, options) {
     const targetBranch = input.newRefName ?? input.refName;
+    const startPoint = input.newRefName
+      ? yield* branchStartPoint(input.cwd, input.refName, branchExists)
+      : input.refName;
     const sanitizedBranch = targetBranch.replace(/\//g, "-");
     const repoName = path.basename(input.cwd);
     let worktreePath = input.path;
@@ -3497,9 +3506,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "-c",
           `checkout.workers=${checkoutWorkers}`,
           ...worktreeArgs,
-          ...(branchCreated ? ["--"] : branchArgs),
+          ...(branchCreated ? [] : branchArgs),
+          "--",
           worktreePath,
-          branchCreated ? targetBranch : input.refName,
+          branchCreated ? targetBranch : startPoint,
         ],
         {
           fallbackErrorDetail: "git worktree add failed",
@@ -3523,7 +3533,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       {
         cwd: input.cwd,
         worktreePath,
-        refName: input.refName,
+        refName: startPoint,
         newRefName: input.newRefName,
         checkoutWorkers,
         timeoutMs: WORKTREE_ADD_TIMEOUT_MS,
@@ -3836,43 +3846,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fetchRemoteBranch: GitVcsDriver.GitVcsDriver["Service"]["fetchRemoteBranch"] = Effect.fn(
     "fetchRemoteBranch",
   )(function* (input) {
-    yield* runGit("GitVcsDriver.fetchRemoteBranch.fetch", input.cwd, [
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      input.remoteName,
-      `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
-    ]);
+    yield* runGit(
+      "GitVcsDriver.fetchRemoteBranch.fetch",
+      input.cwd,
+      fetchTrackingBranchArgs(input),
+    );
 
     const localBranchAlreadyExists = yield* branchExists(input.cwd, input.localBranch);
-    const targetRef = `${input.remoteName}/${input.remoteBranch}`;
     yield* runGit(
       "GitVcsDriver.fetchRemoteBranch.materialize",
       input.cwd,
-      localBranchAlreadyExists
-        ? ["branch", "--force", input.localBranch, targetRef]
-        : ["branch", input.localBranch, targetRef],
+      materializeReviewBranchArgs(input, localBranchAlreadyExists),
     );
   });
 
   const fetchRemoteTrackingBranch: GitVcsDriver.GitVcsDriver["Service"]["fetchRemoteTrackingBranch"] =
     Effect.fn("fetchRemoteTrackingBranch")(function* (input) {
-      yield* runGit("GitVcsDriver.fetchRemoteTrackingBranch", input.cwd, [
-        "fetch",
-        "--quiet",
-        "--no-tags",
-        input.remoteName,
-        `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
-      ]);
+      yield* runGit(
+        "GitVcsDriver.fetchRemoteTrackingBranch",
+        input.cwd,
+        fetchTrackingBranchArgs(input),
+      );
     });
 
   const setBranchUpstream: GitVcsDriver.GitVcsDriver["Service"]["setBranchUpstream"] = (input) =>
-    runGit("GitVcsDriver.setBranchUpstream", input.cwd, [
-      "branch",
-      "--set-upstream-to",
-      `${input.remoteName}/${input.remoteBranch}`,
-      input.branch,
-    ]);
+    runGit("GitVcsDriver.setBranchUpstream", input.cwd, setBranchUpstreamArgs(input));
 
   const removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"] = Effect.fn(
     "removeWorktree",

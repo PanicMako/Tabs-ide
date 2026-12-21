@@ -41,6 +41,12 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import type { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { runProcess } from "../../processRunner.ts";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
+import {
+  branchStartPoint,
+  fetchTrackingBranchArgs,
+  materializeReviewBranchArgs,
+  setBranchUpstreamArgs,
+} from "../branchRefs.ts";
 import { literalDiffPathArguments, parseDiffNumstat } from "../diffNumstat.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -2587,6 +2593,9 @@ export const makeGitCore = (options?: {
     const createWorktree: GitCoreShape["createWorktree"] = (input) =>
       Effect.gen(function* () {
         const targetBranch = input.newBranch ?? input.branch;
+        const startPoint = input.newBranch
+          ? yield* branchStartPoint(input.cwd, input.branch, branchExists)
+          : input.branch;
         const sanitizedBranch = targetBranch.replace(/\//g, "-");
         const repoName = path.basename(input.cwd);
         const worktreePath = input.path ?? path.join(worktreesDir, repoName, sanitizedBranch);
@@ -2597,9 +2606,10 @@ export const makeGitCore = (options?: {
             [
               "worktree",
               "add",
-              ...(branchAlreadyCreated ? ["--"] : input.newBranch ? ["-b", input.newBranch] : []),
+              ...(!branchAlreadyCreated && input.newBranch ? ["-b", input.newBranch] : []),
+              "--",
               worktreePath,
-              branchAlreadyCreated ? targetBranch : input.branch,
+              branchAlreadyCreated ? targetBranch : startPoint,
             ],
             { fallbackErrorMessage: "git worktree add failed" },
           ).pipe(Effect.asVoid);
@@ -2610,7 +2620,7 @@ export const makeGitCore = (options?: {
               {
                 cwd: input.cwd,
                 worktreePath,
-                refName: input.branch,
+                refName: startPoint,
                 newRefName: input.newBranch,
                 timeoutMs: DEFAULT_TIMEOUT_MS,
                 fastCheckout: true,
@@ -2663,32 +2673,18 @@ export const makeGitCore = (options?: {
 
     const fetchRemoteBranch: GitCoreShape["fetchRemoteBranch"] = (input) =>
       Effect.gen(function* () {
-        yield* runGit("GitCore.fetchRemoteBranch.fetch", input.cwd, [
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          input.remoteName,
-          `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
-        ]);
+        yield* runGit("GitCore.fetchRemoteBranch.fetch", input.cwd, fetchTrackingBranchArgs(input));
 
         const localBranchAlreadyExists = yield* branchExists(input.cwd, input.localBranch);
-        const targetRef = `${input.remoteName}/${input.remoteBranch}`;
         yield* runGit(
           "GitCore.fetchRemoteBranch.materialize",
           input.cwd,
-          localBranchAlreadyExists
-            ? ["branch", "--force", input.localBranch, targetRef]
-            : ["branch", input.localBranch, targetRef],
+          materializeReviewBranchArgs(input, localBranchAlreadyExists),
         );
       }).pipe(Effect.asVoid);
 
     const setBranchUpstream: GitCoreShape["setBranchUpstream"] = (input) =>
-      runGit("GitCore.setBranchUpstream", input.cwd, [
-        "branch",
-        "--set-upstream-to",
-        `${input.remoteName}/${input.remoteBranch}`,
-        input.branch,
-      ]);
+      runGit("GitCore.setBranchUpstream", input.cwd, setBranchUpstreamArgs(input));
 
     const removeWorktree: GitCoreShape["removeWorktree"] = (input) =>
       Effect.gen(function* () {

@@ -4,6 +4,7 @@
 
 - [Messages and formatting](./user/composer.md)
 - [What carries over when you switch](./user/portable-handoffs.md)
+- [Branches and worktrees](./user/worktrees.md)
 - [Quick Actions and the blank browser](./user/quick-actions.md)
 - [Appearance and themes](./user/appearance.md)
 - [Privacy](./privacy.md)

@@ -105,6 +105,29 @@ describe("task folders", () => {
     options?: Parameters<typeof runtime>[0],
   ) => run(Effect.flatMap(TaskFolders.TaskFolders, f), options);
 
+  it("prefers branches over same-named tags for the project and each linked repository", async () => {
+    const linked = path.join(project, "services", "api");
+    for (const source of [project, linked]) {
+      await initRepository(source);
+      runGit(source, "tag", "release");
+      runGit(source, "commit", "--allow-empty", "-m", "branch only");
+      runGit(source, "branch", "release");
+    }
+    const folder = await call((service) =>
+      service.create({
+        project: { id: projectId, workspaceRoot: project },
+        threadId,
+        branch: "preview",
+        baseRef: "release",
+        repositoryPaths: [linked],
+      }),
+    );
+    expect(folder.baseRef).toBe("release");
+    for (const checkout of [folder.projectPath, path.join(folder.projectPath, "services", "api")]) {
+      expect(runGit(checkout, "log", "-1", "--format=%s")).toBe("branch only");
+    }
+  });
+
   it("keeps relative paths, independent branch bases, and durable project and thread ownership", async () => {
     const nested = path.join(project, "packages", "api");
     const outside = path.join(directory, "sdk");

@@ -2627,6 +2627,16 @@ it.effect(
       ])
         yield* git.run({ operation: "test.setup", command: "git", cwd: remoteRepo, args });
 
+      // Both shortened remote names and the local branch name may also be tags.
+      for (const name of ["source/fix/review", "origin/fix/review", "fix/review"]) {
+        yield* git.run({
+          operation: "test.setup",
+          command: "git",
+          cwd: localRepo,
+          args: ["tag", name],
+        });
+      }
+
       const provider = yield* TanStackSourceSourceControlProvider.make.pipe(
         Effect.provideService(
           VcsProcess.VcsProcess,
@@ -2656,6 +2666,25 @@ it.effect(
         "fix/review",
       );
       assert.equal(yield* fs.readFileString(path.join(localRepo, "same.txt")), "same repo\n");
+
+      yield* provider.checkoutChangeRequest({
+        cwd: localRepo,
+        reference: "https://source.tanstack.com/@Acme/Web/pull/42",
+      });
+      assert.equal(
+        (yield* git.run({
+          operation: "test.verify",
+          command: "git",
+          cwd: localRepo,
+          args: ["rev-parse", "@{upstream}"],
+        })).stdout.trim(),
+        (yield* git.run({
+          operation: "test.verify",
+          command: "git",
+          cwd: localRepo,
+          args: ["rev-parse", "HEAD"],
+        })).stdout.trim(),
+      );
 
       // Unrelated local branch named pr-44 blocks non-forced checkout.
       yield* git.run({
