@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import * as NodePath from "node:path";
-
 import {
   type ChatAttachment,
   type ModelSelection,
@@ -74,6 +71,7 @@ import {
   decodeTerminalOutputChunk,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  findModelConfigOption,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionUpdateEvent,
@@ -109,7 +107,11 @@ import {
   type BackgroundWorkReport,
   backgroundWorkNotification,
 } from "../Notification.ts";
-import { makeProviderFailure, makeProviderRetryTurnItem } from "../ProviderFailure.ts";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+  ProviderModelSelectionError,
+} from "../ProviderFailure.ts";
 import { acpSelectionTransition } from "../ProviderSelectionTransition.ts";
 import {
   isProviderNativeImageAttachment,
@@ -152,7 +154,14 @@ const ACP_STEER_DELIVERY_BOUND: Duration.Input = "2 seconds";
 const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
 const ACP_AWAITED_COMMAND_QUIET_LIMIT_MS = 30 * 60 * 1_000;
 
+function modelSelectionError(cause: EffectAcpErrors.AcpError) {
+  return cause._tag === "AcpRequestError" && cause.code === -32602
+    ? new ProviderModelSelectionError({ cause })
+    : cause;
+}
+
 export interface AcpAdapterV2RuntimeInput {
+  readonly customModels?: ReadonlyArray<string>;
   readonly cwd: string;
   /**
    * Policy the session opened with. A runtime-mode change reopens the session,
@@ -258,6 +267,7 @@ export interface AcpAdapterV2Flavor {
   readonly onSessionConfigurationUpdate?: (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     modeState: AcpSessionModeState | undefined,
+    models: EffectAcpSchema.SessionModelState | null | undefined,
   ) => Effect.Effect<void>;
   readonly onUrlElicitation?: (input: {
     readonly elicitationId: string;
@@ -272,6 +282,8 @@ export interface AcpAdapterV2Flavor {
     EffectAcpErrors.AcpError,
     Crypto.Crypto | Scope.Scope
   >;
+  /** Explicit IDs for agents that support open-ended model names. */
+  readonly customModels?: ReadonlyArray<string>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
   /**
    * The agent advertises its model option only after `session/new` returns
@@ -892,7 +904,8 @@ function negotiatedCapabilities(
   const setup = started.sessionSetupResult;
   const hasModelConfig =
     modelOptionArrivesLate ||
-    setup.configOptions?.some((option) => option.category === "model") === true;
+    findModelConfigOption(setup.configOptions) !== undefined ||
+    setup.models != null;
   const canLoad = agent.loadSession === true;
   const canFork = session?.fork != null;
   return {
@@ -2411,6 +2424,7 @@ export function makeAcpAdapterV2(
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
+            ...(flavor.customModels ? { customModels: flavor.customModels } : {}),
             extraRoots: latestRuntimePolicy.extraRoots ?? [],
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
@@ -5936,6 +5950,7 @@ export function makeAcpAdapterV2(
                 flavor.onSessionConfigurationUpdate?.(
                   yield* runtime.getConfigOptions,
                   yield* runtime.getModeState,
+                  (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models,
                 ) ?? Effect.void
               );
             }
@@ -6756,12 +6771,26 @@ export function makeAcpAdapterV2(
             requestedModel !== "auto" &&
             requestedModel !== "default"
           ) {
-            const hasModelConfig =
-              startResult.sessionSetupResult.configOptions?.some(
-                (option) => option.category === "model",
-              ) === true;
-            if (hasModelConfig) {
-              yield* runtime.setModel(requestedModel);
+            const option = findModelConfigOption(yield* runtime.getConfigOptions);
+            const legacy = startResult.sessionSetupResult.models;
+            const custom = flavor.customModels?.includes(requestedModel) === true;
+            if (option) {
+              yield* runtime
+                .setConfigOption(option.id, requestedModel)
+                .pipe(Effect.mapError(modelSelectionError));
+              appliedModel = requestedModel;
+            } else if (
+              legacy != null &&
+              (custom || legacy.availableModels.some((item) => item.modelId === requestedModel))
+            ) {
+              if (legacy.currentModelId !== requestedModel) {
+                yield* runtime
+                  .setSessionModel(requestedModel)
+                  .pipe(Effect.mapError(modelSelectionError));
+              }
+              appliedModel = requestedModel;
+            } else if (custom || legacy != null) {
+              return yield* new ProviderModelSelectionError({});
             }
           }
           // Same-runtime switches compare against this stored setup, so keep
@@ -6983,6 +7012,7 @@ export function makeAcpAdapterV2(
             flavor.onSessionConfigurationUpdate?.(
               yield* runtime.getConfigOptions,
               yield* runtime.getModeState,
+              (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models,
             ) ?? Effect.void
           );
         });
@@ -7475,9 +7505,7 @@ export function makeAcpAdapterV2(
             : turnInput.message.attachments.filter(isProviderNativeImageAttachment);
           if (flavor.buildAttachmentPrompt) {
             const setup = yield* Ref.get(activeSessionSetup);
-            const modelOption = (yield* runtime.getConfigOptions).find(
-              (option) => option.category === "model" && option.type === "select",
-            );
+            const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
             const currentModelId =
               modelOption?.type === "select" ? modelOption.currentValue : undefined;
             const blocks = yield* flavor

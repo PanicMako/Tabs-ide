@@ -1717,6 +1717,31 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
+  it.effect("only sends an account's exact custom model ID on the model selector", () =>
+    Effect.gen(function* () {
+      const sent: unknown[] = [];
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        customModels: ["acme/Cedar"],
+        requestLogger: (event) =>
+          Effect.sync(() => {
+            if (event.method === "session/set_config_option" && event.status === "started") {
+              sent.push(event.payload);
+            }
+          }),
+      });
+      yield* runtime.start();
+      yield* runtime.setModel("acme/Cedar");
+      const typo = yield* runtime.setModel("acme/cedar").pipe(Effect.flip);
+      expect(typo._tag).toBe("AcpRequestError");
+      const mode = yield* runtime.setConfigOption("mode", "acme/Cedar").pipe(Effect.flip);
+      expect(mode._tag).toBe("AcpRequestError");
+      expect(sent).toEqual([
+        { sessionId: "mock-session-1", configId: "model", value: "acme/Cedar" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rejects invalid config option values before sending session/set_config_option", () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
     const requestLogPath = NodePath.join(tempDir, "requests.ndjson");

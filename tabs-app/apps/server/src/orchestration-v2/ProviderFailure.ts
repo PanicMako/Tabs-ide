@@ -10,6 +10,7 @@ import type {
   RunId,
   ThreadId,
 } from "@tabs/contracts";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 
@@ -24,6 +25,14 @@ export const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 
 const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 
+export class ProviderModelSelectionError extends Data.TaggedError("ProviderModelSelectionError")<{
+  readonly cause?: unknown;
+}> {
+  override get message(): string {
+    return "The agent could not select this model. Choose another model or check the model ID in the account settings.";
+  }
+}
+
 /** Translate known categories without exposing arbitrary provider defect text. */
 function causeMessage(cause: unknown): string | undefined {
   const seen = new Set<unknown>();
@@ -37,6 +46,8 @@ function causeMessage(cause: unknown): string | undefined {
       }
       if (typeof cause !== "object") break;
       switch ((cause as Record<string, unknown>)._tag) {
+        case "ProviderModelSelectionError":
+          return new ProviderModelSelectionError({}).message;
         case "ContextHandoffBackgroundWorkError":
           return new ContextHandoffBackgroundWorkError().message;
         case "ContextHandoffBudgetError":

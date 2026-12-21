@@ -8,6 +8,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
 } from "@tabs/contracts";
+import { readCustomModelEntries } from "@tabs/shared/model";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@tabs/shared/nodeRuntime";
 import * as Crypto from "effect/Crypto";
@@ -189,6 +190,7 @@ export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
   const isDevin = registryAgentId === "devin";
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
+    customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     capabilities: AcpProviderCapabilitiesV2,
     promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause),
     // Per-agent exceptions (Mistral Vibe, Devin): see the note above
@@ -216,10 +218,10 @@ export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
               options.instanceId,
               normalizeAcpRegistryCommands(commands),
             ),
-          onSessionConfigurationUpdate: (configOptions, modeState) =>
+          onSessionConfigurationUpdate: (configOptions, modeState, models) =>
             runtimeCoordinator.publishLiveConfiguration(
               options.instanceId,
-              normalizeAcpRegistryLiveConfiguration(configOptions, modeState),
+              normalizeAcpRegistryLiveConfiguration(configOptions, modeState, models),
             ),
           onUrlElicitation: ({ elicitationId, url, message }) => {
             const normalizedUrl = normalizeAcpRegistryWebUrl(url);

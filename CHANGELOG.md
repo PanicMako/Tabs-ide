@@ -24,6 +24,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Edit provider accounts on a selected machine, choose Antigravity sign-in methods, and keep vault references and private variables attached to their original account. Tabs checks for conflicting saves.
 - Renaming a provider account or changing its color now updates the picker without interrupting the account’s running sessions.
 - Give a built-in model a name per account, find every saved model in larger catalogs, and keep names and options when an ACP agent refreshes. The composer now reads the selected machine’s custom models.
+- ACP agents can use saved model IDs even when their lists omit them. If the agent cannot switch, Tabs stops before sending your prompt and explains how to choose another model.
 
 ## [v2.16.0] - 2026-12-19
 

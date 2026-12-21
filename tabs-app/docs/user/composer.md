@@ -97,6 +97,10 @@ Use the exact ID your provider accepts. Adding a name does not grant access
 to a model. Accounts with a managed catalog can only use the models offered
 by the service. Search the picker by name or ID to find a saved model.
 
+For an ACP agent, Tabs can send a saved model ID even if it is missing from
+the agent’s list. If the agent cannot select that model, choose another
+model or check the ID. Tabs stops before sending the prompt.
+
 ## Continue after a usage limit
 
 When an account runs out of usage, the notice names the account that

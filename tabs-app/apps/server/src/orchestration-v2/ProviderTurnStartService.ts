@@ -47,6 +47,7 @@ import {
   ContextHandoffBackgroundWorkError,
 } from "./ContextHandoffDelivery.ts";
 import {
+  ProviderAdapterOpenSessionError,
   ProviderAdapterTurnStartError,
   type ProviderAdapterV2Error,
   type ProviderAdapterV2HistoricalContext,
@@ -56,7 +57,7 @@ import * as IdAllocator from "./IdAllocator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { projectProviderComposerPrompt } from "./ProviderComposerPrompt.ts";
-import { makeProviderFailure } from "./ProviderFailure.ts";
+import { makeProviderFailure, ProviderModelSelectionError } from "./ProviderFailure.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -687,17 +688,36 @@ export const layer: Layer.Layer<
               failure: makeProviderFailure({
                 cause: failed.error,
                 message:
-                  nestedCause instanceof Error
-                    ? nestedCause.message
-                    : typeof nestedCause === "string"
-                      ? nestedCause
-                      : failed.error.message,
-                class: "provider_error",
+                  failed.error instanceof ProviderModelSelectionError
+                    ? failed.error.message
+                    : nestedCause instanceof Error
+                      ? nestedCause.message
+                      : typeof nestedCause === "string"
+                        ? nestedCause
+                        : failed.error.message,
+                class:
+                  failed.error instanceof ProviderModelSelectionError
+                    ? "validation_error"
+                    : "provider_error",
               }),
             },
           });
         });
       if (sessionResult._tag === "Failure") {
+        // Reopening cannot make an unsupported model selectable. Avoid repeated
+        // agent launches and keep raw request details out of the timeline.
+        const adapterError = sessionResult.failure.cause;
+        if (
+          adapterError instanceof ProviderAdapterOpenSessionError &&
+          adapterError.cause instanceof ProviderModelSelectionError
+        ) {
+          yield* settleStartFailure({
+            signal: "provider-model-selection-failure",
+            title: "Model unavailable",
+            error: adapterError.cause,
+          });
+          return;
+        }
         if (input.willRetry === true) return yield* sessionResult.failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",

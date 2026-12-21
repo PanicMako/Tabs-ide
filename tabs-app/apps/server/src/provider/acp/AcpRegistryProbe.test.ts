@@ -203,6 +203,23 @@ describe("ACP Registry probe", () => {
     expect(result.currentModelId).toBe("sonnet");
   });
 
+  it("discovers legacy session models when there is no model selector", () => {
+    const result = acpRegistryProbeResult(instanceId, {
+      sessionId: "probe-session",
+      initializeResult: { protocolVersion: 1 },
+      sessionSetupResult: {
+        sessionId: "probe-session",
+        models: {
+          currentModelId: "acme/Cedar",
+          availableModels: [{ modelId: "acme/Cedar", name: "Cedar Pro" }],
+        },
+      },
+      modelConfigId: undefined,
+    });
+    expect(result.models).toEqual([{ id: "acme/Cedar", name: "Cedar Pro", description: null }]);
+    expect(result.currentModelId).toBe("acme/Cedar");
+  });
+
   it("omits overlong opaque model ids instead of publishing mutated ids", () => {
     const result = acpRegistryProbeResult(instanceId, {
       sessionId: "probe-session",

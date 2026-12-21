@@ -24,6 +24,7 @@ import * as AcpRegistrySupport from "../../provider/acp/AcpRegistrySupport.ts";
 import { ACP_SESSION_MODE_OPTION_ID } from "../../provider/acp/AcpSessionConfig.ts";
 import * as AcpSessionRuntime from "../../provider/acp/AcpSessionRuntime.ts";
 import * as IdAllocator from "../IdAllocator.ts";
+import { makeProviderFailure } from "../ProviderFailure.ts";
 import {
   decodeAcpReplayTranscript,
   makeAcpReplayCompletenessAssertion,
@@ -134,7 +135,7 @@ describe("AcpRegistryAdapterV2", () => {
     });
   });
 
-  describe("the agent's own mode picker", () => {
+  describe("the agent's model and mode pickers", () => {
     type Frame = Record<string, unknown>;
     const outbound = (method: string, params: unknown = "<any>"): Frame => ({
       type: "expect_outbound",
@@ -156,10 +157,12 @@ describe("AcpRegistryAdapterV2", () => {
     // A scripted ACP v1 agent: initialize, session/new answered with `setup`,
     // then the frames T3 must send (and the agent's answers) to apply the
     // user's stored pick from the agent's mode picker.
-    const openWithStoredModePick = Effect.fn("openWithStoredModePick")(function* (input: {
+    const openWithStoredPick = Effect.fn("openWithStoredPick")(function* (input: {
       readonly setup: unknown;
-      readonly modeFrames: ReadonlyArray<Frame>;
-      readonly storedModePick: string;
+      readonly frames: ReadonlyArray<Frame>;
+      readonly storedModePick?: string;
+      readonly model?: string;
+      readonly custom?: string;
     }) {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -183,7 +186,7 @@ describe("AcpRegistryAdapterV2", () => {
             }),
             outbound("session/new"),
             answer("session/new", { sessionId: "agent-session", ...(input.setup as object) }),
-            ...input.modeFrames,
+            ...input.frames,
           ] as never,
         },
         ACP_REGISTRY_PROVIDER,
@@ -196,6 +199,7 @@ describe("AcpRegistryAdapterV2", () => {
         settings: yield* decodeAcpRegistryAdapterSettings({
           agentId: "fixture-agent",
           authMethodId: "test",
+          customModels: input.custom ? [{ slug: input.custom, name: "Cedar Pro" }] : [],
         }),
         environment: {},
         childProcessSpawner,
@@ -219,8 +223,10 @@ describe("AcpRegistryAdapterV2", () => {
           providerSessionId: ProviderSessionId.make("provider-session-mode-pick"),
           modelSelection: {
             instanceId,
-            model: "default",
-            options: [{ id: ACP_SESSION_MODE_OPTION_ID, value: input.storedModePick }],
+            model: input.model ?? "default",
+            options: input.storedModePick
+              ? [{ id: ACP_SESSION_MODE_OPTION_ID, value: input.storedModePick }]
+              : [],
           },
           runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
             runtimeMode: "approval-required",
@@ -234,15 +240,94 @@ describe("AcpRegistryAdapterV2", () => {
       yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
     });
 
+    const modelOption = (currentValue: string) => ({
+      id: "activeEngine",
+      name: "Engine",
+      category: "model",
+      type: "select",
+      currentValue,
+      options: [{ value: "oak", name: "Oak" }],
+    });
+    const legacyModels = {
+      currentModelId: "oak",
+      availableModels: [{ modelId: "oak", name: "Oak" }],
+    };
+
+    it.effect("sends a saved model by ID to the first model selector", () =>
+      openWithStoredPick({
+        setup: { configOptions: [modelOption("oak")], models: legacyModels },
+        model: "acme/Cedar",
+        custom: "acme/Cedar",
+        frames: [
+          outbound("session/set_config_option", {
+            sessionId: "agent-session",
+            configId: "activeEngine",
+            value: "acme/Cedar",
+          }),
+          answer("session/set_config_option", { configOptions: [modelOption("acme/Cedar")] }),
+        ],
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect("uses session/set_model for an agent with a legacy model list", () =>
+      openWithStoredPick({
+        setup: { models: legacyModels },
+        model: "acme/Cedar",
+        custom: "acme/Cedar",
+        frames: [
+          outbound("session/set_model", { sessionId: "agent-session", modelId: "acme/Cedar" }),
+          answer("session/set_model", {}),
+        ],
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
+    it.effect("rejects a model saved on a different account before legacy dispatch", () =>
+      openWithStoredPick({
+        setup: { models: legacyModels },
+        model: "acme/Cedar",
+        custom: "acme/Oak",
+        frames: [],
+      }).pipe(
+        Effect.flip,
+        Effect.map((error) =>
+          assert.include(
+            makeProviderFailure({ cause: error }).message,
+            "could not select this model",
+          ),
+        ),
+        Effect.provide(layerTest),
+        Effect.scoped,
+      ),
+    );
+
+    it.effect("refuses a saved model when the agent offers no model selection", () =>
+      openWithStoredPick({
+        setup: {},
+        model: "acme/Cedar",
+        custom: "acme/Cedar",
+        frames: [],
+      }).pipe(
+        Effect.flip,
+        Effect.map((error) =>
+          assert.include(
+            makeProviderFailure({ cause: error }).message,
+            "could not select this model",
+          ),
+        ),
+        Effect.provide(layerTest),
+        Effect.scoped,
+      ),
+    );
+
     it.effect("switches an agent that only advertises modes with session/set_mode", () =>
-      openWithStoredModePick({
+      openWithStoredPick({
         setup: {
           modes: {
             currentModeId: "default",
             availableModes: ["default", "autoEdit"].map((id) => ({ id, name: id })),
           },
         },
-        modeFrames: [
+        frames: [
           outbound("session/set_mode", { sessionId: "agent-session", modeId: "autoEdit" }),
           answer("session/set_mode", {}),
         ],
@@ -251,9 +336,9 @@ describe("AcpRegistryAdapterV2", () => {
     );
 
     it.effect("switches a mode config option under its own id", () =>
-      openWithStoredModePick({
+      openWithStoredPick({
         setup: { configOptions: [permissionModeOption("ask")] },
-        modeFrames: [
+        frames: [
           outbound("session/set_config_option", {
             sessionId: "agent-session",
             configId: "permission-mode",

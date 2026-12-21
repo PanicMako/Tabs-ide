@@ -4,7 +4,6 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -38,6 +37,7 @@ import {
   collectSessionConfigOptionValues,
   decideToolCallUpdateEmission,
   extractModelConfigId,
+  findModelConfigOption,
   findSessionConfigOption,
   mergeToolCallState,
   toolCallProgressLength,
@@ -94,6 +94,7 @@ export interface AcpSpawnInput {
 }
 
 export interface AcpSessionRuntimeOptions {
+  readonly customModels?: ReadonlyArray<string>;
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
@@ -1949,10 +1950,8 @@ export const make = (
       allowUnlistedValue = false,
     ): Effect.Effect<void, EffectAcpErrors.AcpError> =>
       Effect.gen(function* () {
-        const configOption = findSessionConfigOption(
-          yield* SubscriptionRef.get(configOptionsRef),
-          configId,
-        );
+        const configOptions = yield* SubscriptionRef.get(configOptionsRef);
+        const configOption = findSessionConfigOption(configOptions, configId);
         if (!configOption) {
           return;
         }
@@ -1982,7 +1981,12 @@ export const make = (
           });
         }
         const allowedValues = collectSessionConfigOptionValues(configOption);
-        if (allowUnlistedValue || allowedValues.includes(value)) {
+        if (
+          allowUnlistedValue ||
+          allowedValues.includes(value) ||
+          (configOption === findModelConfigOption(configOptions) &&
+            options.customModels?.includes(value))
+        ) {
           return;
         }
         return yield* new EffectAcpErrors.AcpRequestError({

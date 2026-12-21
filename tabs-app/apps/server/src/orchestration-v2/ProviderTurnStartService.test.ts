@@ -32,7 +32,11 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { ProviderAdapterEventStreamError } from "./ProviderAdapter.ts";
+import {
+  ProviderAdapterEventStreamError,
+  ProviderAdapterOpenSessionError,
+} from "./ProviderAdapter.ts";
+import { ProviderModelSelectionError } from "./ProviderFailure.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -591,6 +595,33 @@ effectIt.effect("terminalizes a starting run when its provider session cannot op
         failure: {
           class: "provider_error",
           message: "DESCRIPTION is not valid ACP JSON",
+        },
+      },
+    ]);
+  }),
+);
+
+effectIt.effect("stops an unsupported model before retry without exposing the agent error", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerSessionId: ProviderSessionId.make("private-id"),
+        cause: new ProviderModelSelectionError({ cause: new Error("private request contents") }),
+      }),
+    });
+    yield* harness.startWithRetry;
+    expect(harness.open).toHaveBeenCalledOnce();
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        failure: {
+          class: "validation_error",
+          message:
+            "The agent could not select this model. Choose another model or check the model ID in the account settings.",
         },
       },
     ]);
