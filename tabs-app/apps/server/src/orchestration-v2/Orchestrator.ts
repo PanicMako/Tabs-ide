@@ -815,6 +815,55 @@ function providerThreadInCurrentConversation(
   return providerThread.contextStartRunId === projection.thread.contextStartRunId;
 }
 
+// A queued message keeps its own account, even if a later turn changes the
+// thread selection. Only an automatic start must wait out that account's
+// reported reset after another account has continued the conversation.
+function usageLimitHoldsQueue(
+  projection: ConversationProjection &
+    Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "providerSessions">,
+  queuedRun: OrchestrationV2Run,
+  automaticAt?: DateTime.Utc,
+): boolean {
+  if (queuedRun.contextStartRunId === queuedRun.id) return false;
+  const runs = projection.runs.filter(
+    (run) => run.contextStartRunId === projection.thread.contextStartRunId,
+  );
+  const accountRuns = runs.filter((run) => run.providerInstanceId === queuedRun.providerInstanceId);
+  if (latestExecutedRun(accountRuns)?.status !== "failed") return false;
+
+  const sessionIds = new Set(
+    projection.providerThreads
+      .filter(
+        (thread) =>
+          thread.appThreadId === projection.thread.id &&
+          thread.ownerNodeId === null &&
+          thread.providerInstanceId === queuedRun.providerInstanceId &&
+          providerThreadInCurrentConversation(projection, thread),
+      )
+      .map((thread) => thread.providerSessionId),
+  );
+  let latest: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
+  for (const session of projection.providerSessions) {
+    if (
+      session.providerInstanceId === queuedRun.providerInstanceId &&
+      sessionIds.has(session.id) &&
+      (!latest || DateTime.isGreaterThan(session.updatedAt, latest.updatedAt))
+    ) {
+      latest = session;
+    }
+  }
+  const limited = usageLimitBlockedRun(
+    accountRuns,
+    projection.turnItems,
+    latest?.lastError ?? null,
+  );
+  if (!limited) return false;
+  if (latestExecutedRun(runs)?.id === limited.id) return true;
+  if (!automaticAt) return false;
+  const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
+  return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(automaticAt);
+}
+
 function activeConversationProviderThread(projection: ConversationProjection) {
   return projection.providerThreads.find(
     (candidate) =>
@@ -1380,6 +1429,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     options?: {
       readonly failedRunId?: RunId;
+      readonly userResumed?: boolean;
       readonly selected?: Extract<OrchestrationV2Command, { readonly type: "queued-run.start" }>;
     },
   ) =>
@@ -1492,34 +1542,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedRun =
         selected === undefined ? scheduled : { ...scheduled, scheduledFor: null, queueHeld: false };
 
-      const currentConversationRuns = projection.runs.filter(
-        (run) => run.contextStartRunId === projection.thread.contextStartRunId,
-      );
-      const currentConversationSessionIds = new Set(
-        projection.providerThreads
-          .filter((thread) => providerThreadInCurrentConversation(projection, thread))
-          .map((thread) => thread.providerSessionId),
-      );
-      // The limit already stopped this thread. Starting the queue would send
-      // every waiting message and drop it from the queue as each one fails.
-      const sessionError =
-        projection.providerSessions
-          .filter(
-            (session) =>
-              session.providerInstanceId === projection.thread.providerInstanceId &&
-              (projection.thread.contextStartRunId === undefined ||
-                currentConversationSessionIds.has(session.id)),
-          )
-          .toSorted(
-            (left, right) =>
-              DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-          )[0]?.lastError ?? null;
       const freshContext = queuedRun.contextStartRunId === queuedRun.id;
       if (
-        !freshContext &&
-        (selected === undefined ||
-          queuedRun.providerInstanceId === projection.thread.providerInstanceId) &&
-        usageLimitBlockedRun(currentConversationRuns, projection.turnItems, sessionError) !== null
+        usageLimitHoldsQueue(
+          projection,
+          queuedRun,
+          selected || options?.userResumed ? undefined : yield* DateTime.now,
+        )
       ) {
         if (selected)
           return yield* cannotStart(
@@ -1532,7 +1561,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Hold the queue so the user decides when to resume it. Validation
       // failures (setup, unsupported handoff) belong to that message alone,
       // and a message queued for another provider is how users recover.
-      const failedRun = latestExecutedRun(currentConversationRuns);
+      const failedRun = options?.failedRunId
+        ? latestExecutedRun(
+            projection.runs.filter(
+              (run) => run.contextStartRunId === projection.thread.contextStartRunId,
+            ),
+          )
+        : null;
       const failureClass =
         failedRun?.id === options?.failedRunId
           ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
@@ -2220,7 +2255,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { events, effects };
     });
 
-  const startNextQueuedRun = (threadId: ThreadId, options?: { readonly failedRunId?: RunId }) =>
+  const startNextQueuedRun = (
+    threadId: ThreadId,
+    options?: { readonly failedRunId?: RunId; readonly userResumed?: boolean },
+  ) =>
     Effect.gen(function* () {
       // A cancelled return must not strand the next user request. The thread
       // lock is held across the cancellation and selection of the next run.
@@ -11477,8 +11515,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "queue.resume": {
         const projection = yield* loadProjectionForCommand(
           command,
-          ["runs", "turnItems", "providerSessions"],
-          { turnItemTypes: ["error"] },
+          ["runs", "messages", "turnItems", "providerSessions", "providerThreads"],
+          { turnItemTypes: ["error"], messageRoles: ["user"] },
         );
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           return yield* new OrchestratorDispatchError({
@@ -11487,23 +11525,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} is not active.`,
           });
         }
-        const sessionError =
-          projection.providerSessions
-            .filter(
-              (session) => session.providerInstanceId === projection.thread.providerInstanceId,
-            )
-            .toSorted(
-              (left, right) =>
-                DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-            )[0]?.lastError ?? null;
-        if (usageLimitBlockedRun(projection.runs, projection.turnItems, sessionError) !== null) {
+        const now = yield* DateTime.now;
+        const next = nextQueuedRun(projection, now);
+        if (next && usageLimitHoldsQueue(projection, next)) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: "Continue the limited thread before resuming its queue.",
           });
         }
-        const now = yield* DateTime.now;
         const queued = projection.runs.filter((run) => run.status === "queued");
         for (const run of queued) {
           yield* emit(
@@ -11638,7 +11668,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       if (command.type === "queue.resume") {
-        yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
+        yield* mapDispatchError(command)(
+          startNextQueuedRun(command.threadId, { userResumed: true }),
+        );
       }
       return {
         sequence: receipt.resultSequence,
@@ -11765,7 +11797,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "queue.resume" ||
       (maxRuntimeMode !== undefined && command.type === "thread.runtime-mode.set")
     ) {
-      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
+      yield* mapDispatchError(command)(
+        startNextQueuedRun(command.threadId, { userResumed: command.type === "queue.resume" }),
+      );
     }
     if (command.type === "notification.delivery.accept") {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.threadId));

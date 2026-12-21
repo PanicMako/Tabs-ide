@@ -21,6 +21,8 @@ The account picker shows one ring for the tightest active allowance. Hover over 
 
 If a request stops, **Switch account** lets you choose another account. Use **Continue with** to send the continuation. When Tabs has a reliable time, you can also choose **Resume at reset** or **Snooze until reset**.
 
+Messages already queued keep the account you chose for them. If you continue with a different account, Tabs waits for the original account’s reported reset before sending its queued messages automatically. If no reset time was available, the queue can proceed after the new turn. To try earlier after switching, open **Up next → Reorder or edit** and choose **Send now** on the message.
+
 Tabs uses the provider’s reset first. If Claude or Codex omits it, Tabs can check the matching CLIProxyAPI connection on the same machine. Set the account’s public `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` to the proxy route. Tabs checks the path as well as the host. It never uses an HTTP budget to schedule a retry.
 
 For each account that serves the model, Tabs waits for all its exhausted windows to reset. The earliest account ready determines the retry time. If the route is ambiguous, a reading is unavailable, or the hub takes more than five seconds to answer, choose **Retry now** or switch accounts. Tabs leaves automatic recovery off for an unknown deadline.

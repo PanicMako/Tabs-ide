@@ -37,6 +37,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Check provider releases on connected machines, review installations shared by several accounts and follow progress per machine. A failed update postpones the desktop restart.
 - Connect CLIProxyAPI or an HTTP quota feed from Providers or Limits. Choose a machine, use a saved key or vault, and see live limits and connection errors. Search Settings for “CLI proxy” to jump straight to setup.
 - Claude and Codex keep the reset time when a proxy returns a usage limit. Tabs can check a matching CLIProxyAPI hub for a missing time, shows monthly-only Codex limits and keeps the recovery notice readable over wallpaper.
+- A queued message keeps its original account when you continue on another subscription. Tabs waits for a known reset before sending it automatically.
 
 ## [v2.16.0] - 2026-12-19
 

@@ -4158,13 +4158,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["usage_limit", "provider_error"] as const)(
-    "handles a queued message after a %s failure",
-    (failureClass) =>
+  it.effect.each([
+    ["provider_error", "resume"],
+    ["usage_limit", "queued-elsewhere"],
+    ["usage_limit", "fresh-context"],
+    ["usage_limit", "reset"],
+    ["usage_limit", "resume"],
+    ["usage_limit", "send-now"],
+    ["usage_limit", "unknown-reset"],
+  ] as const)(
+    "handles a queued message after a %s failure according to its provider instance (%s)",
+    ([failureClass, release]) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make(`runtime-layer-failed-queue-${failureClass}`);
+        const threadId = ThreadId.make(`runtime-layer-failed-queue-${failureClass}-${release}`);
+        const alternateSelection = { ...modelSelection, instanceId: alternateInstanceId };
 
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -4180,20 +4189,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           branch: null,
           worktreePath: process.cwd(),
         });
-        for (const index of [0, 1]) {
-          yield* orchestrator.dispatch({
+        const send = (
+          text: string,
+          selection: ModelSelection,
+          type: "start_immediately" | "queue_after_active",
+        ) =>
+          orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make(`${threadId}:message:${index}`),
+            commandId: CommandId.make(`${threadId}:message:${text}`),
             threadId,
-            messageId: MessageId.make(`${threadId}:message:${index}`),
-            text: index === 0 ? "Active" : "Queued",
+            messageId: MessageId.make(`${threadId}:message:${text}`),
+            text,
             attachments: [],
-            modelSelection,
-            dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+            modelSelection: selection,
+            dispatchMode: { type },
+            freshContext: type === "queue_after_active" && release === "fresh-context",
           });
-        }
+        const queuedSelection =
+          release === "queued-elsewhere" ? alternateSelection : modelSelection;
+        yield* send("Active", modelSelection, "start_immediately");
+        yield* send("Queued", queuedSelection, "queue_after_active");
 
         const before = yield* orchestrator.getThreadProjection(threadId);
         const activeRun = before.runs.find((run) => run.status === "starting");
@@ -4251,7 +4268,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   message: "Provider failed.",
                   code: "provider_failed",
                   retryable: null,
-                  ...(failureClass === "usage_limit"
+                  ...(failureClass === "usage_limit" && release !== "unknown-reset"
                     ? { resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })) }
                     : {}),
                 },
@@ -4284,6 +4301,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         }
         yield* orchestrator.resumeQueuedRuns;
         const after = yield* orchestrator.getThreadProjection(threadId);
+        if (release === "queued-elsewhere" || release === "fresh-context") {
+          const promoted = after.runs.find((run) => run.id === queuedRun.id);
+          assert.equal(promoted?.status, "starting");
+          assert.deepEqual(promoted?.modelSelection, queuedSelection);
+          if (release === "fresh-context")
+            assert.equal(after.thread.contextStartRunId, queuedRun.id);
+          return;
+        }
         assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
         assert.isFalse(after.turnItems.some((item) => item.runId === queuedRun.id));
         const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
@@ -4292,6 +4317,56 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(shell?.latestRunId, activeRun.id);
         assert.equal(shell?.status, "failed");
         assert.equal(shell?.lastErrorClass, "usage_limit");
+
+        // The other account can work ahead of the queue. Its success cannot
+        // clear a known future reset on the account the queued message chose.
+        yield* send("Switch", alternateSelection, "start_immediately");
+        const switched = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.providerInstanceId === alternateInstanceId,
+        );
+        assert.isDefined(switched);
+        assert.equal(switched.status, "starting");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:switch:completed`),
+              type: "run.updated",
+              threadId,
+              runId: switched.id,
+              providerInstanceId: switched.providerInstanceId,
+              occurredAt: now,
+              payload: { ...switched, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        if (release !== "unknown-reset") {
+          const held = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(held.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
+          assert.isFalse(held.turnItems.some((item) => item.runId === queuedRun.id));
+          if (release === "reset") {
+            yield* TestClock.adjust("1 hour");
+            yield* orchestrator.resumeQueuedRuns;
+          } else if (release === "resume") {
+            yield* orchestrator.dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make(`${threadId}:resume`),
+              threadId,
+            });
+          } else {
+            yield* orchestrator.dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make(`${threadId}:send-now`),
+              threadId,
+              runId: queuedRun.id,
+            });
+          }
+        }
+        const resumed = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === queuedRun.id,
+        );
+        assert.equal(resumed?.status, "starting");
+        assert.deepEqual(resumed?.modelSelection, modelSelection);
       }),
   );
 
