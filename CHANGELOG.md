@@ -45,6 +45,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Auto-accept edits now checks workspace paths for ACP and Pi. Approval cards identify the files involved, and Antigravity treats uploads as read-only.
 - Pi and Muse keep Plan drafts intact when you switch accounts. Choose Build or a model with Plan support before sending.
 - Start reviews from the fetched remote revision and new worktrees from the chosen branch even when a local branch or tag has the same name.
+- Keep Git branch names, review comparisons and tracking status accurate when names overlap. A stale branch selection can no longer restore a file with the same name.
 
 ## [v2.16.0] - 2026-12-19
 

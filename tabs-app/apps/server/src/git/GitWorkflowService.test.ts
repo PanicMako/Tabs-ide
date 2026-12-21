@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { ChildProcessSpawner } from "effect/unstable/process";
 
 import { VcsRepositoryDetectionError } from "@tabs/contracts";
 
@@ -26,6 +27,37 @@ function layer(input: {
 }
 
 describe("GitWorkflowService", () => {
+  it.effect("keeps live branch names exact when the picker refreshes beside a tag", () =>
+    Effect.gen(function* () {
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      assert.deepStrictEqual(yield* workflow.branchStatus("/project"), {
+        isRepo: true,
+        refName: "release-candidate",
+      });
+    }).pipe(
+      Effect.provide(
+        GitWorkflowService.layer.pipe(
+          Layer.provide(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
+          Layer.provide(
+            Layer.mock(GitVcsDriver.GitVcsDriver)({
+              execute: ({ args }) =>
+                Effect.succeed({
+                  exitCode: ChildProcessSpawner.ExitCode(0),
+                  stdout: args.includes("--short")
+                    ? "heads/release-candidate\n"
+                    : "refs/heads/release-candidate\n",
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                }),
+            }),
+          ),
+          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+        ),
+      ),
+    ),
+  );
+
   it.effect("reports a non-Git VCS repository as not a Git repository", () =>
     Effect.gen(function* () {
       const workflow = yield* GitWorkflowService.GitWorkflowService;

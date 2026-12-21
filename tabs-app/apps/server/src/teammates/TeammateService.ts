@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
                 .execute({
                   operation: "TeammateService.currentBranch",
                   cwd,
-                  args: ["symbolic-ref", "--short", "HEAD"],
+                  args: ["branch", "--show-current"],
                   allowNonZeroExit: true,
                 })
                 .pipe(

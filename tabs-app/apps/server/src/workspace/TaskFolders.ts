@@ -394,12 +394,13 @@ const make = Effect.gen(function* () {
       const currentBranch = yield* runGit(
         operation,
         cwd,
-        ["symbolic-ref", "--quiet", "--short", "HEAD"],
+        ["branch", "--show-current"],
         `Could not read the current branch of ${cwd}.`,
         true,
       );
       baseRef =
-        defaultBranch ?? (currentBranch.exitCode === 0 ? currentBranch.stdout.trim() : "HEAD");
+        defaultBranch ??
+        (currentBranch.exitCode === 0 ? currentBranch.stdout.trim() || "HEAD" : "HEAD");
       commit = yield* resolveCommit(operation, cwd, baseRef);
       if (commit === null && defaultBranch !== null) {
         baseRef = `refs/remotes/origin/${defaultBranch}`;
@@ -422,7 +423,7 @@ const make = Effect.gen(function* () {
         const currentBranch = yield* runGit(
           operation,
           cwd,
-          ["symbolic-ref", "--quiet", "--short", "HEAD"],
+          ["branch", "--show-current"],
           `Could not read the current branch of ${cwd}.`,
           true,
         );

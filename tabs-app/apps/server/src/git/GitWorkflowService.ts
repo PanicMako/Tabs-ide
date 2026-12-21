@@ -43,6 +43,7 @@ import {
 } from "@tabs/contracts";
 
 import * as GitManager from "./GitManager.ts";
+import { branchNameFromHeadRef } from "./branchRefs.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
@@ -362,10 +363,10 @@ export const make = Effect.gen(function* () {
       const result = yield* git.execute({
         operation: "GitWorkflowService.branchStatus",
         cwd,
-        args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+        args: ["symbolic-ref", "--quiet", "HEAD"],
         allowNonZeroExit: true,
       });
-      const refName = result.exitCode === 0 ? result.stdout.trim() || null : null;
+      const refName = result.exitCode === 0 ? branchNameFromHeadRef(result.stdout) : null;
       const isRepo =
         refName !== null ||
         (yield* detectGitRepositoryForStatus("GitWorkflowService.branchStatus", cwd));

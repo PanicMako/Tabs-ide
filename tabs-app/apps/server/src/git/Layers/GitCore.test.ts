@@ -175,6 +175,139 @@ it.layer(TestLayer)("git integration", (it) => {
     );
   });
 
+  describe("unambiguous Git refs", () => {
+    it.effect("never restores a modified path when the selected branch has disappeared", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const file = path.join(cwd, "README.md");
+        yield* writeTextFile(file, "local edits");
+        const core = yield* GitCore;
+        const result = yield* Effect.result(core.checkoutBranch({ cwd, branch: "README.md" }));
+        expect(yield* (yield* FileSystem.FileSystem).readFileString(file)).toBe("local edits");
+        expect(result._tag).toBe("Failure");
+      }),
+    );
+
+    it.effect("rejects an option-like branch before invoking checkout", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const delegate = yield* GitCore;
+        const core = yield* makeIsolatedGitCore((input) =>
+          input.args[0] === "checkout"
+            ? Effect.die("unexpected checkout")
+            : delegate.execute(input),
+        );
+        const result = yield* Effect.result(core.checkoutBranch({ cwd, branch: "--force" }));
+        expect(result._tag).toBe("Failure");
+      }),
+    );
+
+    it.effect("uses the tracking branch even when a tag shares the local name", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["remote", "add", "origin", cwd]);
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/release", "HEAD"]);
+        yield* git(cwd, ["branch", "--track", "release", "refs/remotes/origin/release"]);
+        yield* git(cwd, ["tag", "release"]);
+        const core = yield* GitCore;
+        yield* core.checkoutBranch({ cwd, branch: "origin/release" });
+        expect(yield* git(cwd, ["symbolic-ref", "HEAD"])).toBe("refs/heads/release");
+        expect(yield* core.listLocalBranchNames(cwd)).toContain("release");
+      }),
+    );
+
+    it.effect("creates a tracking branch at the exact remote when a tag shadows it", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["remote", "add", "origin", cwd]);
+        yield* git(cwd, ["tag", "origin/review"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "review tip"]);
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/review", "HEAD"]);
+        yield* (yield* GitCore).checkoutBranch({ cwd, branch: "origin/review" });
+        expect(yield* git(cwd, ["symbolic-ref", "HEAD"])).toBe("refs/heads/review");
+        expect(yield* git(cwd, ["rev-parse", "--symbolic-full-name", "@{upstream}"])).toBe(
+          "refs/remotes/origin/review",
+        );
+        expect(yield* git(cwd, ["log", "-1", "--format=%s"])).toBe("review tip");
+      }),
+    );
+
+    it.effect("refreshes the full remote name and reports the real tracking relationship", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["remote", "add", "team/fork", cwd]);
+        yield* git(cwd, ["update-ref", "refs/remotes/team/fork/feature", "HEAD"]);
+        yield* git(cwd, ["switch", "-c", "release", "--track", "refs/remotes/team/fork/feature"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "local change"]);
+        yield* git(cwd, ["branch", "team/fork/feature"]);
+        yield* git(cwd, ["tag", "release"]);
+        const delegate = yield* GitCore;
+        const fetches: Array<readonly string[]> = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] !== "fetch") return delegate.execute(input);
+          fetches.push(input.args);
+          return Effect.succeed({ code: 0, stdout: "", stderr: "" });
+        });
+        const details = yield* core.statusDetails(cwd);
+        expect(fetches.map((args) => args.slice(-2))).toEqual([
+          ["team/fork", "+refs/heads/feature:refs/remotes/team/fork/feature"],
+        ]);
+        expect(details).toMatchObject({
+          branch: "release",
+          upstreamRef: "team/fork/feature",
+          aheadCount: 1,
+          behindCount: 0,
+        });
+      }),
+    );
+
+    it.effect("never fetches a remote named like a local upstream", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["remote", "add", "origin", cwd]);
+        yield* git(cwd, ["branch", "origin/base"]);
+        yield* git(cwd, ["switch", "-c", "stacked", "--track", "refs/heads/origin/base"]);
+        const delegate = yield* GitCore;
+        const fetches: Array<readonly string[]> = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.args[0] !== "fetch") return delegate.execute(input);
+          fetches.push(input.args);
+          return Effect.succeed({ code: 0, stdout: "", stderr: "" });
+        });
+        expect((yield* core.statusDetails(cwd)).upstreamRef).toBe("origin/base");
+        expect(fetches).toEqual([]);
+      }),
+    );
+
+    it.effect(
+      "computes base and watched divergence from the selected branch despite a matching tag",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["tag", "release"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "base change"]);
+          yield* git(cwd, ["branch", "release"]);
+          yield* git(cwd, ["switch", "-c", "candidate"]);
+          yield* git(cwd, ["config", "branch.candidate.gh-merge-base", "release"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "new change"]);
+          const core = yield* GitCore;
+          const watched = yield* core.watchedBranchStatuses({ cwd });
+          expect(watched.branches.find((b) => b.name === "release")).toMatchObject({
+            aheadCount: 1,
+            behindCount: 0,
+          });
+          expect((yield* core.statusDetails(cwd)).aheadCount).toBe(1);
+        }),
+    );
+  });
+
   // ── watchedBranchStatuses ──
 
   describe("watchedBranchStatuses", () => {
@@ -578,6 +711,7 @@ it.layer(TestLayer)("git integration", (it) => {
           "fetch",
           "--quiet",
           "--no-tags",
+          "--",
           "origin",
           `+refs/heads/${featureBranch}:refs/remotes/origin/${featureBranch}`,
         ]);

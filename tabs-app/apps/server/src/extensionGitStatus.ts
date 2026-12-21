@@ -34,7 +34,7 @@ export async function readExtensionGitStatus(
     root,
   ];
   const [branch, status] = await Promise.all([
-    execute("git", [...fixed, "symbolic-ref", "--quiet", "--short", "HEAD"], options).catch(
+    execute("git", [...fixed, "symbolic-ref", "--quiet", "HEAD"], options).catch(
       (error: unknown) => {
         if ((error as { code?: unknown }).code === 1) return { stdout: "HEAD" };
         throw error;
@@ -46,7 +46,7 @@ export async function readExtensionGitStatus(
       options,
     ),
   ]);
-  const name = branch.stdout.trim();
+  const name = branch.stdout.trim().replace(/^refs\/heads\//u, "");
   if (!name || name.length > 200 || name.includes("\0") || name.includes("\n")) {
     throw new Error("Invalid Git branch name.");
   }

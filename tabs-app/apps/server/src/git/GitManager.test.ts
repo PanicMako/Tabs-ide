@@ -26,7 +26,6 @@ import type {
 } from "@tabs/contracts";
 
 import {
-  DEFAULT_SERVER_SETTINGS,
   EventId,
   GitCommandError,
   ProjectId,
@@ -5334,6 +5333,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const updatedHead = (yield* runGit(repoDir, ["rev-parse", "author-push"])).stdout.trim();
       yield* runGit(repoDir, ["checkout", "main"]);
 
+      // The host exposes the branch but no pull ref. The local name must
+      // never replace the fetched remote tip on the fallback path.
+      yield* runGit(repoDir, ["branch", "origin/feature/pr-reused-stale", "HEAD"]);
       const { manager } = yield* makeManager({
         ghScenario: {
           pullRequest: {

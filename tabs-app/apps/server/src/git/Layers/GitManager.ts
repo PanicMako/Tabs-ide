@@ -2718,7 +2718,7 @@ export const makeGitManager = Effect.gen(function* () {
           .execute({
             operation: "GitManager.generateReview.getBranch",
             cwd: input.cwd,
-            args: ["rev-parse", "--abbrev-ref", "HEAD"],
+            args: ["branch", "--show-current"],
             allowNonZeroExit: true,
           })
           .pipe(Effect.option);

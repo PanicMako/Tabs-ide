@@ -149,6 +149,40 @@ const initRepoWithCommit = (
     return { initialBranch };
   });
 
+// Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+// Hold a real lock across one specific write so the test never races a timer.
+const makeDriverWithConfigLock = (
+  cwd: string,
+  matches: (args: ReadonlyArray<string>) => boolean,
+  afterFirstWrite?: Effect.Effect<unknown>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const lockPath = (yield* Path.Path).join(cwd, ".git", "config.lock");
+    const release = fs.remove(lockPath, { force: true }).pipe(Effect.orDie);
+    const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+    let writes = 0;
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (!ChildProcess.isStandardCommand(command) || !matches(command.args))
+          return yield* delegate.spawn(command);
+        writes += 1;
+        if (writes !== 1) return yield* delegate.spawn(command);
+        yield* fs.writeFileString(lockPath, "").pipe(Effect.orDie);
+        const handle = yield* delegate.spawn(command);
+        return ChildProcessSpawner.makeHandle({
+          ...handle,
+          exitCode: handle.exitCode.pipe(Effect.tap(() => afterFirstWrite ?? release)),
+        });
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provide(layerServerConfig),
+    );
+    return { driver, release, writeCount: () => writes };
+  });
+
 it.effect("bounds Git bursts across drivers without timing out queued commands", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
@@ -332,7 +366,7 @@ it.effect("uses stable diagnostics for every parsed non-repository command", () 
     assert.deepStrictEqual(commands, [
       { args: ["rev-parse", "--git-path", "index"], lcAll: "C" },
       { args: ["status", "--porcelain=2", "--branch"], lcAll: "C" },
-      { args: ["rev-parse", "--abbrev-ref", "HEAD"], lcAll: "C" },
+      { args: ["rev-parse", "--symbolic-full-name", "HEAD"], lcAll: "C" },
       { args: ["rev-parse", "--git-common-dir"], lcAll: "C" },
     ]);
   }).pipe(Effect.provide(layer));
@@ -2261,6 +2295,122 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("repository status", () => {
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect("keeps branch and upstream names under ref collisions", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["update-ref", "refs/remotes/origin/release", "HEAD"]);
+        yield* git(cwd, ["checkout", "-b", "release", "--track", "refs/remotes/origin/release"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "unpushed"]);
+        yield* git(cwd, ["branch", "origin/release"]);
+        yield* git(cwd, ["tag", "release"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const status = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(status.branch, "release");
+        assert.equal(status.upstreamRef, "origin/release");
+        assert.equal(status.aheadCount, 1);
+        assert.equal(status.behindCount, 0);
+        const branches = yield* driver.listLocalBranchNames(cwd);
+        assert.includeMembers(branches, ["release", "origin/release"]);
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        assert.equal(
+          preview.sources.find((source) => source.kind === "branch-range")?.headRef,
+          "release",
+        );
+      }),
+    );
+
+    it.effect("compares to the configured branch when a tag shadows the base", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["tag", "release"]);
+        yield* writeTextFile(cwd, "base.txt", "already merged\n");
+        yield* git(cwd, ["add", "base.txt"]);
+        yield* git(cwd, ["commit", "-m", "advance the base"]);
+        yield* git(cwd, ["branch", "release"]);
+        yield* git(cwd, ["checkout", "-b", "topic"]);
+        yield* git(cwd, ["config", "branch.topic.gh-merge-base", "release"]);
+        yield* writeTextFile(cwd, "topic.txt", "new change\n");
+        yield* git(cwd, ["add", "topic.txt"]);
+        yield* git(cwd, ["commit", "-m", "topic only"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const status = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(status.aheadCount, 1);
+        assert.equal(status.aheadOfDefaultCount, 1);
+        for (const input of [{ cwd }, { cwd, baseRef: "release" }]) {
+          const preview = yield* driver.getReviewDiffPreview(input);
+          const source = preview.sources.find((entry) => entry.kind === "branch-range");
+          assert.equal(source?.baseRef, "release");
+          assert.deepStrictEqual(
+            source?.files?.map((file) => file.path),
+            ["topic.txt"],
+          );
+        }
+        const tag = yield* driver.getReviewDiffPreview({ cwd, baseRef: "refs/tags/release" });
+        const source = tag.sources.find((entry) => entry.kind === "branch-range");
+        assert.deepStrictEqual(
+          source?.files?.map((file) => file.path),
+          ["base.txt", "topic.txt"],
+        );
+      }),
+    );
+
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect("preserves a local upstream with no slash in remote status", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "baseline"]);
+        yield* git(cwd, ["checkout", "-b", "topic", "--track", "refs/heads/baseline"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "local change"]);
+        const status = yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
+        assert.deepInclude(status, {
+          branch: "topic",
+          hasUpstream: true,
+          upstreamRef: "baseline",
+          aheadCount: 1,
+          behindCount: 0,
+        });
+      }),
+    );
+
+    it.effect("does not fetch a remote that shares a local upstream prefix", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "feature", remote]);
+        yield* git(cwd, ["branch", "feature/base"]);
+        yield* git(cwd, ["checkout", "-b", "stacked", "--track", "feature/base"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "stacked work"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetches: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("fetch")) {
+            fetches.push(command.args);
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const status = yield* driver.statusDetailsRemote(cwd);
+        assert.equal(status.upstreamRef, "feature/base");
+        assert.equal(status.aheadCount, 1);
+        assert.deepStrictEqual(fetches, []);
+      }),
+    );
+
     it.effect("reads Changes totals with untracked files when requested", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -2843,6 +2993,114 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect.each([false, true])(
+      "switches to the tracking branch despite shadowing tags (already tracked: %s)",
+      (tracked) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["update-ref", "refs/remotes/origin/v1.2", "HEAD"]);
+          if (tracked) {
+            yield* git(cwd, ["branch", "--track", "v1.2", "refs/remotes/origin/v1.2"]);
+          }
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "unrelated tag target"]);
+          yield* git(cwd, ["tag", "v1.2"]);
+          yield* git(cwd, ["tag", "origin/v1.2"]);
+
+          const result = yield* (yield* GitVcsDriver.GitVcsDriver).switchRef({
+            cwd,
+            refName: "origin/v1.2",
+          });
+          assert.equal(result.refName, "v1.2");
+          assert.equal(yield* git(cwd, ["symbolic-ref", "HEAD"]), "refs/heads/v1.2");
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
+            "refs/remotes/origin/v1.2",
+          );
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "HEAD"]),
+            yield* git(cwd, ["rev-parse", "refs/remotes/origin/v1.2"]),
+          );
+        }),
+    );
+
+    it.effect("rejects an option-like ref before checkout can discard dirty files", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "local edits\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.switchRef({ cwd, refName: "--force" }).pipe(Effect.flip);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+        assert.equal(
+          yield* (yield* FileSystem.FileSystem).readFileString(
+            (yield* Path.Path).join(cwd, "README.md"),
+          ),
+          "local edits\n",
+        );
+      }),
+    );
+
+    // Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+    it.effect.each(["released", "held", "branch moved"] as const)(
+      "handles config lock contention during first remote switch (%s)",
+      (outcome) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          const refName = "origin/feature/tracked";
+          const local = "refs/heads/feature/tracked";
+          const upstream = `refs/remotes/${refName}`;
+          yield* git(cwd, ["update-ref", upstream, "HEAD"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "concurrent work"]);
+          const delegate = yield* GitVcsDriver.GitVcsDriver;
+          const move = delegate
+            .execute({
+              operation: "test.moveTrackingBranch",
+              cwd,
+              args: ["update-ref", local, "HEAD", upstream],
+            })
+            .pipe(Effect.orDie);
+          const { driver, release, writeCount } = yield* makeDriverWithConfigLock(
+            cwd,
+            (args) => args.some((arg) => arg.startsWith("--set-upstream-to")),
+            outcome === "branch moved" ? move : outcome === "held" ? Effect.void : undefined,
+          );
+          const switchBranch = TestClock.withLive(driver.switchRef({ cwd, refName }));
+          if (outcome === "released") {
+            const result = yield* switchBranch;
+            assert.equal(result.refName, "feature/tracked");
+            assert.equal(writeCount(), 2);
+          } else {
+            yield* switchBranch.pipe(Effect.flip);
+            assert.isAbove(writeCount(), 1);
+            assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+            yield* release;
+            if (outcome === "branch moved") {
+              assert.equal(
+                yield* git(cwd, ["rev-parse", local]),
+                yield* git(cwd, ["rev-parse", "HEAD"]),
+              );
+              return;
+            }
+            assert.equal(yield* git(cwd, ["branch", "--list", "feature/tracked"]), "");
+            assert.equal((yield* switchBranch).refName, "feature/tracked");
+          }
+          assert.equal(yield* git(cwd, ["symbolic-ref", "HEAD"]), local);
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
+            upstream,
+          );
+        }),
+    );
+
     it.effect("still creates and reuses remote tracking branches and allows detached refs", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -2932,32 +3190,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           const { initialBranch } = yield* initRepoWithCommit(cwd);
-          const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const lockPath = path.join(cwd, ".git", "config.lock");
           const worktree = path.join(yield* makeTmpDir("git-worktrees-"), "sibling");
           const key = "branch.feature/sibling.gh-merge-base";
-          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          let writes = 0;
-          const spawner = ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              if (!ChildProcess.isStandardCommand(command) || command.args[1] !== key)
-                return yield* delegate.spawn(command);
-              writes += 1;
-              if (writes !== 1) return yield* delegate.spawn(command);
-              yield* fs.writeFileString(lockPath, "").pipe(Effect.orDie);
-              const handle = yield* delegate.spawn(command);
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                exitCode: handle.exitCode.pipe(
-                  Effect.tap(() => fs.remove(lockPath, { force: true }).pipe(Effect.orDie)),
-                ),
-              });
-            }),
-          );
-          const driver = yield* makeGitVcsDriverCore().pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provide(layerServerConfig),
+          const { driver, writeCount } = yield* makeDriverWithConfigLock(
+            cwd,
+            (args) => args[1] === key,
           );
           yield* TestClock.withLive(
             driver.createWorktree({
@@ -2968,7 +3206,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               baseRefName: initialBranch,
             }),
           );
-          assert.equal(writes, 2);
+          assert.equal(writeCount(), 2);
           assert.equal(yield* git(cwd, ["config", key]), initialBranch);
           assert.equal(yield* git(worktree, ["branch", "--show-current"]), "feature/sibling");
         }),

@@ -100,6 +100,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { parseUpstreamMetadata, upstreamMetadataArgs } from "./branchRefs.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2740,11 +2741,13 @@ export const make = Effect.gen(function* () {
             // happened to be cut from.
             Effect.catch(() =>
               Effect.gen(function* () {
-                const details = yield* gitCore.statusDetails(worktreePath);
-                if (
-                  details.upstreamRef === null ||
-                  !details.upstreamRef.endsWith(`/${pullRequest.headBranch}`)
-                ) {
+                const tracking = yield* gitCore.execute({
+                  operation: "GitManager.preparePullRequestThread.readUpstream",
+                  cwd: worktreePath,
+                  args: upstreamMetadataArgs(`refs/heads/${checkedOutBranch}`),
+                });
+                const upstream = parseUpstreamMetadata(tracking.stdout);
+                if (!upstream?.remoteName || upstream.branchName !== pullRequest.headBranch) {
                   return yield* new GitManagerError({
                     operation: "preparePullRequestThread",
                     cwd: worktreePath,
@@ -2753,7 +2756,7 @@ export const make = Effect.gen(function* () {
                 }
                 return yield* gitCore.resolveCommit({
                   cwd: worktreePath,
-                  revision: details.upstreamRef,
+                  revision: `refs/remotes/${upstream.upstreamRef}`,
                 });
               }),
             ),
@@ -3737,7 +3740,7 @@ export const make = Effect.gen(function* () {
         .execute({
           operation: "GitManager.generateReview.getBranch",
           cwd: input.cwd,
-          args: ["rev-parse", "--abbrev-ref", "HEAD"],
+          args: ["branch", "--show-current"],
           allowNonZeroExit: true,
         })
         .pipe(Effect.option);

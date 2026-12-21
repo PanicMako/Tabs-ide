@@ -1,5 +1,4 @@
 import { githubRestGet, resolveGitHubRepository } from "../Services/GitHubDirect.ts";
-import * as Context from "effect/Context";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -42,10 +41,14 @@ import type { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
 import { runProcess } from "../../processRunner.ts";
 import { decodeJsonResult } from "@tabs/shared/schemaJson";
 import {
+  branchNameFromHeadRef,
   branchStartPoint,
   fetchTrackingBranchArgs,
+  remoteCheckoutTarget,
   materializeReviewBranchArgs,
+  parseUpstreamMetadata,
   setBranchUpstreamArgs,
+  upstreamMetadataArgs,
 } from "../branchRefs.ts";
 import { literalDiffPathArguments, parseDiffNumstat } from "../diffNumstat.ts";
 
@@ -376,35 +379,6 @@ function parseRemoteRefWithRemoteNames(
   }
 
   return null;
-}
-
-function parseTrackingBranchByUpstreamRef(stdout: string, upstreamRef: string): string | null {
-  for (const line of stdout.split("\n")) {
-    const trimmedLine = line.trim();
-    if (trimmedLine.length === 0) {
-      continue;
-    }
-    const [branchNameRaw, upstreamBranchRaw = ""] = trimmedLine.split("\t");
-    const branchName = branchNameRaw?.trim() ?? "";
-    const upstreamBranch = upstreamBranchRaw.trim();
-    if (branchName.length === 0 || upstreamBranch.length === 0) {
-      continue;
-    }
-    if (upstreamBranch === upstreamRef) {
-      return branchName;
-    }
-  }
-
-  return null;
-}
-
-function deriveLocalBranchNameFromRemoteRef(branchName: string): string | null {
-  const separatorIndex = branchName.indexOf("/");
-  if (separatorIndex <= 0 || separatorIndex === branchName.length - 1) {
-    return null;
-  }
-  const localBranch = branchName.slice(separatorIndex + 1).trim();
-  return localBranch.length > 0 ? localBranch : null;
 }
 
 function commandLabel(args: readonly string[]): string {
@@ -983,40 +957,34 @@ export const makeGitCore = (options?: {
         );
       });
 
-    const resolveCurrentUpstream = (
-      cwd: string,
-    ): Effect.Effect<
-      { upstreamRef: string; remoteName: string; upstreamBranch: string } | null,
-      GitCommandError
-    > =>
-      Effect.gen(function* () {
-        const upstreamRef = yield* runGitStdout(
-          "GitCore.resolveCurrentUpstream",
-          cwd,
-          ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-          true,
-        ).pipe(Effect.map((stdout) => stdout.trim()));
+    const readCurrentTracking = Effect.fn("GitCore.readCurrentTracking")(function* (cwd: string) {
+      const headRef = yield* runGitStdoutNullable("GitCore.resolveCurrentUpstream.head", cwd, [
+        "symbolic-ref",
+        "--quiet",
+        "HEAD",
+      ]);
+      if (!headRef) return null;
+      const branch = branchNameFromHeadRef(headRef);
+      if (!branch) return null;
+      const upstream = yield* runGitStdout(
+        "GitCore.resolveCurrentUpstream",
+        cwd,
+        upstreamMetadataArgs(headRef.trim()),
+        true,
+      ).pipe(Effect.map(parseUpstreamMetadata));
+      if (!upstream) return null;
+      const { upstreamRef, remoteName, branchName } = upstream;
+      return {
+        branch,
+        upstreamRef,
+        // An upstream may be a local branch called origin/topic.
+        remote:
+          remoteName && branchName ? { upstreamRef, remoteName, upstreamBranch: branchName } : null,
+      };
+    });
 
-        if (upstreamRef.length === 0 || upstreamRef === "@{upstream}") {
-          return null;
-        }
-
-        const separatorIndex = upstreamRef.indexOf("/");
-        if (separatorIndex <= 0) {
-          return null;
-        }
-        const remoteName = upstreamRef.slice(0, separatorIndex);
-        const upstreamBranch = upstreamRef.slice(separatorIndex + 1);
-        if (remoteName.length === 0 || upstreamBranch.length === 0) {
-          return null;
-        }
-
-        return {
-          upstreamRef,
-          remoteName,
-          upstreamBranch,
-        };
-      });
+    const resolveCurrentUpstream = (cwd: string) =>
+      readCurrentTracking(cwd).pipe(Effect.map((tracking) => tracking?.remote ?? null));
 
     const fetchUpstreamRef = (
       cwd: string,
@@ -1026,7 +994,7 @@ export const makeGitCore = (options?: {
       return runGit(
         "GitCore.fetchUpstreamRef",
         cwd,
-        ["fetch", "--quiet", "--no-tags", upstream.remoteName, refspec],
+        ["fetch", "--quiet", "--no-tags", "--", upstream.remoteName, refspec],
         true,
       );
     };
@@ -1039,7 +1007,7 @@ export const makeGitCore = (options?: {
       return executeGit(
         "GitCore.fetchUpstreamRefForStatus",
         cwd,
-        ["fetch", "--quiet", "--no-tags", upstream.remoteName, refspec],
+        ["fetch", "--quiet", "--no-tags", "--", upstream.remoteName, refspec],
         {
           allowNonZeroExit: true,
           timeoutMs: Duration.toMillis(STATUS_UPSTREAM_REFRESH_TIMEOUT),
@@ -1064,21 +1032,6 @@ export const makeGitCore = (options?: {
           Exit.isSuccess(exit) ? STATUS_UPSTREAM_REFRESH_INTERVAL : Duration.zero,
       },
     );
-
-    const refreshStatusUpstreamIfStale = (cwd: string): Effect.Effect<void, GitCommandError> =>
-      Effect.gen(function* () {
-        const upstream = yield* resolveCurrentUpstream(cwd);
-        if (!upstream) return;
-        yield* Cache.get(
-          statusUpstreamRefreshCache,
-          new StatusUpstreamRefreshCacheKey({
-            cwd,
-            upstreamRef: upstream.upstreamRef,
-            remoteName: upstream.remoteName,
-            upstreamBranch: upstream.upstreamBranch,
-          }),
-        );
-      });
 
     const refreshCheckedOutBranchUpstream = (cwd: string): Effect.Effect<void, GitCommandError> =>
       Effect.gen(function* () {
@@ -1249,14 +1202,14 @@ export const makeGitCore = (options?: {
           }
 
           if (yield* branchExists(cwd, normalizedCandidate)) {
-            return normalizedCandidate;
+            return `refs/heads/${normalizedCandidate}`;
           }
 
           if (
             primaryRemoteName &&
             (yield* remoteBranchExists(cwd, primaryRemoteName, normalizedCandidate))
           ) {
-            return `${primaryRemoteName}/${normalizedCandidate}`;
+            return `refs/remotes/${primaryRemoteName}/${normalizedCandidate}`;
           }
         }
 
@@ -1294,7 +1247,7 @@ export const makeGitCore = (options?: {
           cwd,
           [
             "for-each-ref",
-            "--format=%(refname:short)%09%(committerdate:unix)",
+            "--format=%(refname)%09%(committerdate:unix)",
             "refs/heads",
             "refs/remotes",
           ],
@@ -1326,7 +1279,13 @@ export const makeGitCore = (options?: {
 
     const statusDetails: GitCoreShape["statusDetails"] = (cwd) =>
       Effect.gen(function* () {
-        yield* refreshStatusUpstreamIfStale(cwd).pipe(Effect.ignoreCause({ log: true }));
+        const tracking = yield* readCurrentTracking(cwd).pipe(Effect.orElseSucceed(() => null));
+        if (tracking?.remote) {
+          yield* Cache.get(
+            statusUpstreamRefreshCache,
+            new StatusUpstreamRefreshCacheKey({ cwd, ...tracking.remote }),
+          ).pipe(Effect.ignoreCause({ log: true }));
+        }
 
         const [statusStdout, unstagedNumstatStdout, stagedNumstatStdout] = yield* Effect.all(
           [
@@ -1400,6 +1359,9 @@ export const makeGitCore = (options?: {
           }
         }
 
+        // Porcelain can disambiguate an upstream as heads/... or remotes/....
+        if (upstreamRef && tracking && tracking.branch === branch)
+          upstreamRef = tracking.upstreamRef;
         if (!upstreamRef && branch) {
           aheadCount = yield* computeAheadCountAgainstBase(cwd, branch).pipe(
             Effect.catch(() => Effect.succeed(0)),
@@ -2373,8 +2335,8 @@ export const makeGitCore = (options?: {
             const bPriority = b.current ? 0 : b.isDefault ? 1 : 2;
             if (aPriority !== bPriority) return aPriority - bPriority;
 
-            const aLastCommit = branchLastCommit.get(a.name) ?? 0;
-            const bLastCommit = branchLastCommit.get(b.name) ?? 0;
+            const aLastCommit = branchLastCommit.get(`refs/heads/${a.name}`) ?? 0;
+            const bLastCommit = branchLastCommit.get(`refs/heads/${b.name}`) ?? 0;
             if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
             return a.name.localeCompare(b.name);
           });
@@ -2407,8 +2369,8 @@ export const makeGitCore = (options?: {
                   return remoteBranch;
                 })
                 .toSorted((a, b) => {
-                  const aLastCommit = branchLastCommit.get(a.name) ?? 0;
-                  const bLastCommit = branchLastCommit.get(b.name) ?? 0;
+                  const aLastCommit = branchLastCommit.get(`refs/remotes/${a.name}`) ?? 0;
+                  const bLastCommit = branchLastCommit.get(`refs/remotes/${b.name}`) ?? 0;
                   if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
                   return a.name.localeCompare(b.name);
                 })
@@ -2513,7 +2475,7 @@ export const makeGitCore = (options?: {
           input.cwd,
           [
             "for-each-ref",
-            "--format=%(refname:short)\t%(ahead-behind:HEAD)",
+            "--format=%(refname)\t%(ahead-behind:HEAD)",
             "refs/heads",
             "refs/remotes",
           ],
@@ -2536,7 +2498,7 @@ export const makeGitCore = (options?: {
           boundedCandidates,
           (b) =>
             Effect.gen(function* () {
-              const targetRef = b.name;
+              const targetRef = b.isRemote ? `refs/remotes/${b.name}` : `refs/heads/${b.name}`;
               const known = divergenceByRef?.get(targetRef);
               if (known !== undefined) {
                 return {
@@ -2803,48 +2765,28 @@ export const makeGitCore = (options?: {
           { concurrency: "unbounded" },
         );
 
-        const localTrackingBranch = remoteExists
-          ? yield* executeGit(
-              "GitCore.checkoutBranch.localTrackingBranch",
-              input.cwd,
-              ["for-each-ref", "--format=%(refname:short)\t%(upstream:short)", "refs/heads"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-              },
-            ).pipe(
-              Effect.map((result) =>
-                result.code === 0
-                  ? parseTrackingBranchByUpstreamRef(result.stdout, input.branch)
-                  : null,
-              ),
-            )
-          : null;
+        const target =
+          remoteExists && !localInputExists
+            ? yield* remoteCheckoutTarget(
+                input.branch,
+                (operation, args) =>
+                  executeGit(`GitCore.checkoutBranch.${operation}`, input.cwd, args, {
+                    timeoutMs: 10_000,
+                  }),
 
-        const localTrackedBranchCandidate = deriveLocalBranchNameFromRemoteRef(input.branch);
-        const localTrackedBranchTargetExists =
-          remoteExists && localTrackedBranchCandidate
-            ? yield* executeGit(
-                "GitCore.checkoutBranch.localTrackedBranchTargetExists",
-                input.cwd,
-                ["show-ref", "--verify", "--quiet", `refs/heads/${localTrackedBranchCandidate}`],
-                {
-                  timeoutMs: 5_000,
-                  allowNonZeroExit: true,
-                },
-              ).pipe(Effect.map((result) => result.code === 0))
-            : false;
-
-        const checkoutArgs = localInputExists
-          ? ["checkout", input.branch]
-          : remoteExists && !localTrackingBranch && localTrackedBranchTargetExists
-            ? ["checkout", input.branch]
-            : remoteExists && !localTrackingBranch
-              ? ["checkout", "--track", input.branch]
-              : remoteExists && localTrackingBranch
-                ? ["checkout", localTrackingBranch]
-                : ["checkout", input.branch];
-
+                (name) => branchExists(input.cwd, name),
+              )
+            : input.branch;
+        if (target.startsWith("-") && target !== "-") {
+          return yield* createGitCommandError(
+            "GitCore.checkoutBranch.checkout",
+            input.cwd,
+            ["checkout", target],
+            "A Git branch name cannot start with a dash.",
+          );
+        }
+        // A stale ref must not turn into a path checkout that discards local edits.
+        const checkoutArgs = ["checkout", target, "--"];
         yield* executeGit("GitCore.checkoutBranch.checkout", input.cwd, checkoutArgs, {
           timeoutMs: 10_000,
           fallbackErrorMessage: "git checkout failed",
@@ -2874,7 +2816,7 @@ export const makeGitCore = (options?: {
       runGitStdout("GitCore.listLocalBranchNames", cwd, [
         "branch",
         "--list",
-        "--format=%(refname:short)",
+        "--format=%(refname:lstrip=2)",
       ]).pipe(
         Effect.map((stdout) =>
           stdout

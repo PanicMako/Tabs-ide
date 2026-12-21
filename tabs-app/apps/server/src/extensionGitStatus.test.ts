@@ -41,6 +41,15 @@ describe("extension Git status broker", () => {
     expect(await readExtensionGitStatus(root)).toEqual({ branch: clean.branch, dirty: true });
   });
 
+  it("keeps the exact branch name beside a tag and reports detached HEAD", async () => {
+    const root = repository();
+    execFileSync("git", ["-C", root, "switch", "-qc", "release-candidate"]);
+    execFileSync("git", ["-C", root, "tag", "release-candidate"]);
+    expect((await readExtensionGitStatus(root)).branch).toBe("release-candidate");
+    execFileSync("git", ["-C", root, "switch", "-q", "--detach", "HEAD"]);
+    expect((await readExtensionGitStatus(root)).branch).toBe("HEAD");
+  });
+
   it("does not treat changes outside a nested project as its own", async () => {
     const root = repository();
     FS.mkdirSync(Path.join(root, "project"));
