@@ -3,19 +3,23 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthSessionId,
   PROVIDER_SECRET_REDACTED,
+  ProviderDriverKind,
   RpcClientId,
   SecretProviderId,
   SecretProviderKind,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
+  type ServerProviderUsageWindow,
   type ServerSettings,
   type ServerSettingsPatch,
   type UsageLimitSourceConfig,
+  type UsageLimitSourceSnapshot,
 } from "@tabs/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -441,6 +445,7 @@ function hubFixture() {
     probeFailed: false,
     modelsFailed: false,
     usedPercent: 35,
+    resetAt: undefined as number | undefined,
     polls: 0,
     redemptions: 0,
     auth: [] as Array<string | undefined>,
@@ -495,13 +500,338 @@ function hubFixture() {
       return upstream({
         plan_type: "pro",
         rate_limit: {
-          secondary_window: { used_percent: state.usedPercent, limit_window_seconds: 604800 },
+          secondary_window: {
+            used_percent: state.usedPercent,
+            limit_window_seconds: 604800,
+            reset_at: state.resetAt,
+          },
         },
       });
     }),
   );
   return { state, client };
 }
+
+const now = Date.parse("2026-11-13T12:00:00.000Z");
+const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(now + hours * 3_600_000));
+const claude = ProviderDriverKind.make("claudeAgent");
+const codex = ProviderDriverKind.make("codex");
+const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
+  id,
+  kind: "weekly",
+  label: id,
+  usedPercent: 100,
+  resetsAt: at(hours),
+});
+
+function pool(
+  entries: ReadonlyArray<{
+    driver?: ProviderDriverKind;
+    models?: ReadonlyArray<string>;
+    windows?: ReadonlyArray<ServerProviderUsageWindow>;
+    unavailable?: boolean;
+    checkedAt?: string;
+  }>,
+): UsageLimitSourceSnapshot {
+  return {
+    id: hubId,
+    kind: "cliproxy",
+    label: "Test hub",
+    checkedAt: at(0),
+    accounts: entries.map((entry, index) => ({
+      id: `account-${index}`,
+      driver: entry.driver ?? claude,
+      models: entry.models,
+      usageLimits: {
+        checkedAt: entry.checkedAt ?? at(0),
+        windows: entry.windows ?? [],
+        ...(entry.unavailable ? { unavailable: { reason: "probeFailed" as const } } : {}),
+      },
+    })),
+  };
+}
+
+it.each([
+  {
+    name: "each account reopens at its last blocking window and the first account wins",
+    accounts: [
+      { windows: [spent("five_hour", 1), spent("seven_day", 3)] },
+      { windows: [spent("five_hour", 2)] },
+      { driver: codex },
+    ],
+    model: "claude-haiku",
+    expected: at(2),
+  },
+  {
+    name: "a listed model can route across drivers with thinking and context suffixes",
+    accounts: [
+      { driver: codex, models: ["gpt-5"], windows: [spent("primary", 3)] },
+      { models: ["claude-sonnet"] },
+    ],
+    model: "gpt-5(high)[1m]",
+    expected: at(3),
+  },
+  {
+    name: "a matching scoped limit blocks its model, extra spend does not",
+    accounts: [
+      {
+        windows: [spent("seven_day_fable", 5), spent("five_hour", 1), spent("monthly_spend", 7)],
+      },
+    ],
+    model: "claude-fable-5",
+    expected: at(5),
+  },
+  {
+    name: "a scoped weekly allowance does not block other models",
+    accounts: [{ windows: [spent("seven_day_fable", 5)] }],
+    model: "claude-haiku",
+    expected: null,
+  },
+  {
+    name: "a scoped weekly allowance does not block an unknown model",
+    accounts: [{ windows: [spent("seven_day_fable", 5)] }],
+    model: null,
+    expected: null,
+  },
+  {
+    name: "an unlisted account with room might also serve the model",
+    accounts: [
+      { models: ["claude-haiku"], windows: [spent("five_hour", 2)] },
+      { windows: [{ ...spent("five_hour", 1), usedPercent: 99 }] },
+    ],
+    model: "claude-haiku",
+    expected: null,
+  },
+  {
+    name: "a different model on this hub supplies no deadline for an unknown alias",
+    accounts: [{ models: ["sonnet"], windows: [spent("five_hour", 1)] }],
+    model: "orchard-alias",
+    expected: null,
+  },
+  {
+    name: "an empty route list cannot supply a reset",
+    accounts: [{ models: [], windows: [spent("five_hour", 1)] }],
+    model: "claude-haiku",
+    expected: null,
+  },
+  {
+    name: "a failed account can conceal a later reset",
+    accounts: [{ windows: [spent("five_hour", 1)] }, { unavailable: true }],
+    model: null,
+    expected: null,
+  },
+  {
+    name: "a reused account reading is too old for scheduling",
+    accounts: [{ windows: [spent("five_hour", 1)], checkedAt: at(-1) }],
+    model: null,
+    expected: null,
+  },
+])("hub pool reset when $name", ({ accounts, model, expected }) => {
+  expect(UsageLimitSources.hubPoolResetAt([pool(accounts)], claude, model, now)).toBe(expected);
+});
+
+it.each([undefined, "not-a-date", at(-1), at(0)])(
+  "keeps the deadline unknown when another spent window reports %s",
+  (resetsAt) => {
+    const hub = pool([
+      { windows: [spent("five_hour", 1), { ...spent("seven_day", 3), resetsAt }] },
+    ]);
+    expect(UsageLimitSources.hubPoolResetAt([hub], claude, null, now)).toBeNull();
+  },
+);
+
+it("requires a readable proxy and respects explicit window scopes", () => {
+  const source = pool([
+    {
+      windows: [
+        spent("five_hour", 2),
+        { ...spent("other", 4), modelIds: ["hidden"] },
+        { ...spent("org", 8), providerIds: ["external"] },
+      ],
+    },
+  ]);
+  const reset = (hub: UsageLimitSourceSnapshot) =>
+    UsageLimitSources.hubPoolResetAt([hub], claude, "claude-haiku", now);
+  expect(reset(source)).toBe(at(2));
+  expect(reset({ ...source, error: "Could not connect." })).toBeNull();
+  expect(reset({ ...source, kind: "http" })).toBeNull();
+});
+
+function lookupHub(sources: UsageLimitSources.UsageLimitSources["Service"], endpoint: string) {
+  return UsageLimitSources.UsageLimitResetFallback.pipe(
+    Effect.flatMap((fallback) => fallback.resetAt(codex, endpoint, "gpt-5")),
+    Effect.provide(
+      UsageLimitSources.layerResetFallback.pipe(
+        Layer.provide(Layer.succeed(UsageLimitSources.UsageLimitSources, sources)),
+      ),
+    ),
+  );
+}
+
+it.effect("refreshes only the exact enabled hub and publishes its fresh reading", () => {
+  const { client, state } = hubFixture();
+  const second = UsageLimitSourceId.make("second");
+  const duplicate = UsageLimitSourceId.make("duplicate");
+  const exact = { ...hub, url: "https://hub.test/team-a/v1", managementKey: "exact-key" };
+  const disabled = { ...hub, url: "https://hub.test/team-b", enabled: false };
+  return Effect.gen(function* () {
+    const settings = yield* Settings.ServerSettingsService;
+    const sources = yield* UsageLimitSources.make;
+    const initial = yield* firstSnapshot(sources);
+    expect(initial[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(35);
+    state.auth = [];
+    state.usedPercent = 100;
+    state.resetAt = Date.parse(at(3)) / 1000;
+    for (const invalid of [
+      disabled.url,
+      "https://hub.test",
+      "https://hub.test/team-c",
+      quota.url,
+      "",
+    ]) {
+      expect(yield* lookupHub(sources, invalid)).toBeNull();
+    }
+    expect(state.auth).toEqual([]);
+    expect(yield* lookupHub(sources, exact.url + "/")).toBe(at(3));
+    expect(state.auth).toHaveLength(4);
+    expect(new Set(state.auth)).toEqual(new Set(["Bearer exact-key"]));
+    const updated = yield* sources.current;
+    expect(updated[0]).toEqual(initial[0]);
+    expect(updated[1]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
+    expect(updated[2]).toEqual(initial[2]);
+    state.auth = [];
+    yield* settings.updateSettings({
+      usageLimitSources: { [duplicate]: { ...exact, managementKey: "other" } },
+    });
+    expect(yield* lookupHub(sources, exact.url)).toBeNull();
+    expect(state.auth).toEqual([]);
+    yield* settings.updateSettings({ usageLimitSources: { [second]: null, [duplicate]: null } });
+    expect(yield* lookupHub(sources, exact.url)).toBe(at(3));
+    expect(new Set(state.auth)).toEqual(new Set(["Bearer test-key"]));
+    state.probeFailed = true;
+    expect(yield* lookupHub(sources, exact.url)).toBeNull();
+    expect((yield* sources.current)[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent).toBe(100);
+  }).pipe(
+    Effect.provide(
+      testEnv(
+        {
+          [hubId]: hub,
+          [second]: exact,
+          [quotaId]: quota,
+          [UsageLimitSourceId.make("disabled")]: disabled,
+        },
+        client,
+      ),
+    ),
+  );
+});
+
+it.effect("times out a stalled recovery read without trusting a previously spent account", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(now);
+    const started = yield* Deferred.make<void>();
+    let stall = false;
+    let signal: AbortSignal | undefined;
+    const fixture = hubFixture();
+    fixture.state.usedPercent = 100;
+    fixture.state.resetAt = Date.parse(at(2)) / 1000;
+    const client = HttpClient.make((request, _url, abort) => {
+      if (!stall) return fixture.client.execute(request);
+      signal = abort;
+      return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+    });
+    const sources = yield* UsageLimitSources.make.pipe(
+      Effect.provide(testEnv({ [hubId]: hub }, client)),
+    );
+    const [initial] = yield* firstSnapshot(sources);
+    expect(initial?.accounts[0]?.usageLimits.windows[0]?.resetsAt).toBe(at(2));
+    stall = true;
+    const pending = yield* Effect.forkChild(lookupHub(sources, hub.url));
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* Fiber.join(pending)).toBeNull();
+    expect(signal?.aborted).toBe(true);
+    stall = false;
+    expect(yield* lookupHub(sources, hub.url)).toBe(at(2));
+  }),
+);
+
+// Let the startup poll through, then hold the next list request until the test releases it.
+const delayedHub = Effect.gen(function* () {
+  const started = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const fixture = hubFixture();
+  const client = HttpClient.make((request, url) =>
+    Effect.gen(function* () {
+      if (fixture.state.polls > 0 && url.pathname.endsWith("/auth-files")) {
+        yield* Deferred.succeed(started, undefined);
+        yield* Deferred.await(release);
+      }
+      return yield* fixture.client.execute(request);
+    }),
+  );
+  return { started, release, client, state: fixture.state };
+});
+
+it.effect.each(["source", "literal", "reference", "vault"])(
+  "discards a reset if the %s changes while the hub is responding",
+  (change) =>
+    Effect.gen(function* () {
+      const { started, release, client, state } = yield* delayedHub;
+      const source =
+        change === "reference" || change === "vault"
+          ? { ...hub, managementKey: keyReference }
+          : hub;
+      let key = "initial";
+      const { settings, sources } = yield* Effect.gen(function* () {
+        const settings = yield* Settings.ServerSettingsService;
+        const sources = yield* UsageLimitSources.make;
+        return { settings, sources };
+      }).pipe(Effect.provide(testEnv({ [hubId]: source }, client, () => Effect.succeed([key]))));
+      const initial = yield* firstSnapshot(sources);
+      state.usedPercent = 100;
+      state.resetAt = Date.parse(at(2)) / 1000;
+      const lookup = yield* Effect.forkChild(lookupHub(sources, hub.url));
+      yield* Deferred.await(started);
+      if (change === "source") {
+        yield* settings.updateSettings({ usageLimitSources: { [hubId]: null } });
+      } else if (change === "literal") {
+        yield* settings.updateSettings({
+          usageLimitSources: { [hubId]: { ...hub, managementKey: "changed" } },
+        });
+      } else if (change === "reference") {
+        key = "rotated";
+      } else {
+        yield* settings.updateSettings({
+          secretProviders: {
+            [providerId]: { kind: SecretProviderKind.make("vault"), label: "Other", config: {} },
+          },
+        });
+      }
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(lookup)).toBeNull();
+      expect(yield* sources.current).toEqual(initial);
+      expect(state.polls).toBe(2);
+    }),
+);
+
+it.effect("bounds a recovery lookup queued behind a slow refresh", () =>
+  Effect.gen(function* () {
+    const { started, release, client, state } = yield* delayedHub;
+    const sources = yield* UsageLimitSources.make.pipe(
+      Effect.provide(testEnv({ [hubId]: hub }, client)),
+    );
+    yield* firstSnapshot(sources);
+    const refresh = yield* Effect.forkChild(sources.refresh);
+    yield* Deferred.await(started);
+    const lookup = yield* Effect.forkChild(lookupHub(sources, hub.url));
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* Fiber.join(lookup)).toBeNull();
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(refresh);
+    expect(state.polls).toBe(2);
+  }),
+);
 
 it.effect("keeps the last successful account probe without reusing stale model routing", () => {
   const { state, client } = hubFixture();

@@ -13,6 +13,7 @@
  * @module provider/Drivers/ClaudeDriver
  */
 import { ClaudeSettings, ProviderDriverKind } from "@tabs/contracts";
+import { configuredUsageEndpoint } from "@tabs/shared/usageLimits";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Crypto from "effect/Crypto";
@@ -152,6 +153,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         (directory) => routeSettings(directory).pipe(Effect.map((settings) => settings?.key)),
         cwd,
       );
+      const usageEndpoint = configuredUsageEndpoint(DRIVER_KIND, environment, config);
       const orchestrationAdapter = yield* createClaudeAdapterV2(
         {
           instanceId,
@@ -165,6 +167,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
           scopedLimitNames,
           modelCatalog,
           routeModelCatalog: routes.route,
+          ...(usageEndpoint
+            ? {
+                usageLimitEndpoint: (directory: string | null) =>
+                  routeSettings(directory).pipe(
+                    Effect.map((route) => (route?.usesInstanceEndpoint ? usageEndpoint : null)),
+                  ),
+              }
+            : {}),
           onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         },
       ).pipe(

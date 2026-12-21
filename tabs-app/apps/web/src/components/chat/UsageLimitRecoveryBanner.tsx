@@ -133,14 +133,16 @@ export function UsageLimitRecoveryBanner({
         variant="warning"
         role="status"
         data-usage-limit-recovery=""
-        className="items-start gap-2.5 px-3.5 py-3"
+        className="items-start gap-2.5 bg-popover px-4 py-3 shadow-sm"
       >
-        <GaugeIcon className="mt-0.5" />
+        <GaugeIcon aria-hidden="true" className="mt-0.5" />
         <AlertTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="min-w-0 truncate" title={limit.error ?? undefined}>
             {t("{name} usage limit reached", { name })}
           </span>
-          <span className="text-xs font-normal text-muted-foreground">{description}</span>
+          <span className="text-xs font-normal text-foreground/80">
+            {displayAt ? <time dateTime={displayAt}>{description}</time> : description}
+          </span>
         </AlertTitle>
         {!limit.blocked && (
           <AlertDescription className="mt-1.5">

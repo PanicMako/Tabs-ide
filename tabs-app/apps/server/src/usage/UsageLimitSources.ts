@@ -13,6 +13,7 @@ import {
   PROVIDER_SECRET_REDACTED,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
+  type ProviderDriverKind,
   type ServerSettings,
   type UsageLimitSourceAccount,
   type UsageLimitSourceConfig,
@@ -21,7 +22,13 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@tabs/contracts";
 import { resolveServerBackgroundActivitySettings } from "@tabs/shared/backgroundActivitySettings";
-import { normalizeHttpQuotaEndpoint, normalizeHubEndpoint } from "@tabs/shared/usageLimits";
+import {
+  hubRoutes,
+  matchingHubs,
+  normalizeHttpQuotaEndpoint,
+  normalizeHubEndpoint,
+  windowLimitsModel,
+} from "@tabs/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -58,6 +65,10 @@ export class UsageLimitSources extends Context.Service<
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     /** Re-read every source now. Never fails; failures land on the snapshot. */
     readonly refresh: Effect.Effect<void>;
+    /** Read the routed hub without borrowing previous account usage for recovery. */
+    readonly readHubForRecovery: (
+      endpoint: string,
+    ) => Effect.Effect<UsageLimitSourceSnapshot | null>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -324,16 +335,21 @@ export const make = Effect.gen(function* () {
     settingsService
       .withSettingsSnapshot((latest) =>
         Effect.gen(function* () {
-          if (!Equal.equals(watchedSettings(settings), watchedSettings(latest))) return;
+          if (!Equal.equals(watchedSettings(settings), watchedSettings(latest))) return false;
           const previous = yield* Ref.getAndSet(stateRef, next);
           if (!Equal.equals(previous, next))
             yield* PubSub.publish(
               changes,
               next.map((row) => row.snapshot),
             );
+          return true;
         }),
       )
-      .pipe(Effect.catch(() => Effect.logDebug("Could not verify usage limit source settings.")));
+      .pipe(
+        Effect.catch(() =>
+          Effect.logDebug("Could not verify usage limit source settings.").pipe(Effect.as(false)),
+        ),
+      );
 
   // Serialize refreshes with redemptions so a slow read cannot restore a spent credit.
   const refreshLock = yield* Semaphore.make(1);
@@ -363,6 +379,57 @@ export const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
   );
   const refresh = refreshSources(false);
+
+  const readHubForRecovery = Effect.fn("UsageLimitSources.readHubForRecovery")(
+    function* (endpoint: string) {
+      const route = normalizeHubEndpoint(endpoint);
+      if (!route) return null;
+      const settings = yield* settingsService.getSettings;
+      const hubs = Object.entries(settings.usageLimitSources).flatMap(([id, config]) => {
+        if (!config.enabled || config.kind !== "cliproxy") return [];
+        const endpoint = normalizeHubEndpoint(config.url);
+        return endpoint
+          ? [{ id: id as UsageLimitSourceId, kind: config.kind, endpoint, config }]
+          : [];
+      });
+      // Two management keys on the same route can name different tenants.
+      const matches = matchingHubs(hubs, route);
+      if (matches.length !== 1) return null;
+      const { id, config } = matches[0]!;
+      const fresh = yield* readSource(id, config, settings.secretProviders);
+      if (fresh.snapshot.error) return null;
+      // A vault can rotate the key without changing the reference stored in settings.
+      if (typeof config.managementKey !== "string") {
+        const key = yield* resolveKey(id, config, settings.secretProviders);
+        if (fresh.hubCredential !== hubCredential(key)) return null;
+      }
+      // The UI may retain a last good bar on probe failure. Only the raw response
+      // can supply an automatic deadline, and only after rechecking the settings.
+      const previous = yield* Ref.get(stateRef);
+      const next = previous.map((row) => {
+        if (row.snapshot.id !== id) return row;
+        if (
+          row.hubCredential !== fresh.hubCredential ||
+          row.snapshot.endpoint !== fresh.snapshot.endpoint
+        ) {
+          return fresh;
+        }
+        return {
+          ...fresh,
+          snapshot: {
+            ...fresh.snapshot,
+            accounts: keepLastGoodReadings(row.snapshot.accounts, fresh.snapshot.accounts),
+          },
+        };
+      });
+      return (yield* publish(settings, next)) ? fresh.snapshot : null;
+    },
+    refreshLock.withPermits(1),
+    // Include secret resolution, any wait behind a credit redemption and all
+    // account probes in one deadline. Failure delivery must remain bounded.
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => null),
+  );
 
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
     input: UsageLimitSourceConsumeResetCreditInput,
@@ -456,6 +523,7 @@ export const make = Effect.gen(function* () {
   return {
     current,
     consumeResetCredit,
+    readHubForRecovery,
     refresh,
     get streamChanges() {
       return Stream.unwrap(
@@ -473,4 +541,75 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(UsageLimitSources, make).pipe(
   Layer.provide(SecretResolver.layer),
+);
+
+/** A hub can retry when one routed account has cleared every blocking window. */
+export function hubPoolResetAt(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  now: number,
+): string | null {
+  const hubs = sources.filter((source) => source.kind === "cliproxy");
+  const routes = hubRoutes(hubs, driver, model, "recovery");
+  let earliest = Infinity;
+  for (const hub of hubs) {
+    if (hub.error || duplicateIds(hub.accounts)) return null;
+    const checkedAt = Date.parse(hub.checkedAt);
+    for (const account of hub.accounts) {
+      if (!routes(account)) continue;
+      const { windows, unavailable, checkedAt: probedAt } = account.usageLimits;
+      if (unavailable || !(Date.parse(probedAt) >= checkedAt)) return null;
+      const rolling =
+        account.driver === "claudeAgent" &&
+        windows.some(({ id }) => id === "five_hour" || id === "seven_day");
+      const plan =
+        account.driver === "codex" &&
+        windows.some(({ id }) => id === "primary" || id === "secondary");
+      let latest: number | null = null;
+      for (const window of windows) {
+        if (
+          window.usedPercent < 100 ||
+          (rolling && window.id === "monthly_spend") ||
+          (plan && window.id === "individual") ||
+          !windowLimitsModel(window, model) ||
+          (window.modelIds && (!model || !window.modelIds.includes(model))) ||
+          (window.providerIds &&
+            (!model || !window.providerIds.includes(model.split("/")[0] ?? "")))
+        )
+          continue;
+        const reset = Date.parse(window.resetsAt ?? "");
+        if (!Number.isFinite(reset) || reset <= now) return null;
+        latest = latest === null ? reset : Math.max(latest, reset);
+      }
+      // An account with room is inconsistent with a pool-wide rejection.
+      if (latest === null) return null;
+      earliest = Math.min(earliest, latest);
+    }
+  }
+  return Number.isFinite(earliest) ? DateTime.formatIso(DateTime.makeUnsafe(earliest)) : null;
+}
+
+export class UsageLimitResetFallback extends Context.Reference<{
+  readonly resetAt: (
+    driver: ProviderDriverKind,
+    endpoint: string,
+    model: string | null,
+  ) => Effect.Effect<string | null>;
+}>("tabs/usage/UsageLimitResetFallback", {
+  defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
+}) {}
+
+export const layerResetFallback = Layer.effect(
+  UsageLimitResetFallback,
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources;
+    return {
+      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
+        const hub = yield* sources.readHubForRecovery(endpoint);
+        if (!hub) return null;
+        return hubPoolResetAt([hub], driver, model, DateTime.toEpochMillis(yield* DateTime.now));
+      }),
+    };
+  }),
 );

@@ -80,6 +80,36 @@ describe("Claude Code model routes", () => {
     }),
   );
 
+  it.effect("does not use a different checkout's or cloud provider's quota route", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "tabs-route-check-" });
+      const environment = { ANTHROPIC_BASE_URL: "https://proxy.invalid/team" };
+      let env: Record<string, string> = {};
+      const read = makeClaudeRouteSettingsReader({
+        fileSystem,
+        path,
+        homePath: root,
+        environment,
+        resolve: async () => ({ effective: { env }, sources: [], provenance: {} }),
+      });
+      assert.isTrue((yield* read(root))?.usesInstanceEndpoint);
+      env = { ANTHROPIC_BASE_URL: "https://proxy.invalid/other" };
+      const changed = yield* read(root);
+      assert.isFalse(changed?.usesInstanceEndpoint);
+      assert.notInclude(JSON.stringify(changed), "proxy.invalid");
+      env = { CLAUDE_CODE_USE_BEDROCK: "1" };
+      assert.isFalse((yield* read(root))?.usesInstanceEndpoint);
+      env = {};
+      yield* fileSystem.writeFileString(
+        path.join(root, "remote-settings.json"),
+        JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://proxy.invalid/remote" } }),
+      );
+      assert.isFalse((yield* read(root))?.usesInstanceEndpoint);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fingerprints the selected account privately and skips ambiguous local overrides", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

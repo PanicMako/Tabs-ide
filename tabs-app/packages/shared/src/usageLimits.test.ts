@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   type LimitAccount,
+  configuredUsageEndpoint,
+  windowLimitsModel,
   normalizeHubEndpoint,
   normalizeHttpQuotaEndpoint,
   isUsageLimitsCommand,
@@ -37,6 +39,48 @@ import {
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
+
+describe("session quota routes", () => {
+  const codex = ProviderDriverKind.make("codex");
+  const claude = ProviderDriverKind.make("claudeAgent");
+  const proxy = { name: "OPENAI_BASE_URL", value: "https://Hub.test/Team/v1/", sensitive: false };
+
+  it("resolves a public endpoint once and follows environment precedence", () => {
+    expect(configuredUsageEndpoint(codex, [proxy], {})).toBe("https://hub.test/Team/v1");
+    expect(configuredUsageEndpoint(claude, [proxy], {})).toBeUndefined();
+    expect(configuredUsageEndpoint(codex, [proxy, { ...proxy, sensitive: true }], {})).toBeNull();
+    expect(configuredUsageEndpoint(codex, [{ ...proxy, valueRedacted: true }], {})).toBeNull();
+    expect(configuredUsageEndpoint(codex, [proxy], { setupMode: "managed" })).toBeNull();
+    for (const value of [
+      "https://api.openai.com/v1",
+      "https://hub.test/?team=beta",
+      "https://account:password@hub.test/",
+    ]) {
+      expect(configuredUsageEndpoint(codex, [{ ...proxy, value }], {})).toBeNull();
+    }
+  });
+
+  it("leaves ambiguous launch overrides out of automatic recovery", () => {
+    for (const launchArgs of ["-c model_provider=custom", "--profile=other", "--config 'a.b=c'"]) {
+      expect(configuredUsageEndpoint(codex, [proxy], { launchArgs })).toBeNull();
+    }
+    const env = [{ ...proxy, name: "ANTHROPIC_BASE_URL" }];
+    expect(
+      configuredUsageEndpoint(claude, env, { launchArgs: "--settings custom.json" }),
+    ).toBeNull();
+    expect(configuredUsageEndpoint(claude, env, { launchArgs: "--verbose" })).toBe(
+      "https://hub.test/Team/v1",
+    );
+  });
+
+  it("matches a weekly family only to a known member of that family", () => {
+    const weekly = { id: "seven_day_sonnet" };
+    expect(windowLimitsModel(weekly, null)).toBe(false);
+    expect(windowLimitsModel(weekly, "Claude-Sonnet-4-6")).toBe(true);
+    expect(windowLimitsModel(weekly, "claude-opus-4-6")).toBe(false);
+    expect(windowLimitsModel({ id: "seven_day" }, null)).toBe(true);
+  });
+});
 
 describe("normalizeHubEndpoint", () => {
   it.each([
@@ -151,6 +195,9 @@ describe("pace", () => {
 
   it("phrases the reset as a countdown", () => {
     expect(formatResetsIn(window, now)).toBe("resets in 2h 0m");
+    expect(formatResetsIn({ ...window, resetsAt: new Date(now + 1).toISOString() }, now)).toBe(
+      "resets in 1m",
+    );
     expect(formatResetsIn({ ...window, resetsAt: "2026-09-06T15:30:00.000Z" }, now)).toBe(
       "resets in 3d 3h",
     );

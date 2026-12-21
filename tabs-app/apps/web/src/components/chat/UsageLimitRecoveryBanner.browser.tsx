@@ -33,6 +33,38 @@ const setup = () => ({
   onChange: vi.fn(async () => {}),
 });
 const button = (name: string) => page.getByRole("button", { name, exact: true });
+it.each(["tabs-dark", "tabs-monotone-light"])(
+  "keeps the reset time legible over chat wallpaper in %s",
+  async (theme) => {
+    const { container } = await render(
+      <div data-theme={theme} style={{ background: "linear-gradient(black, white)" }}>
+        <UsageLimitRecoveryBanner {...setup()} />
+      </div>,
+    );
+    const status = container.querySelector<HTMLElement>('[role="status"]')!;
+    const time = status.querySelector("time")!;
+    expect(time.dateTime).toBe(resetAt);
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    // Use the browser to composite any translucent text against the actual theme color.
+    const luminance = (color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const pixel = ctx.getImageData(0, 0, 1, 1).data;
+      expect(pixel[3]).toBe(255);
+      return [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const channel = pixel[index]! / 255;
+        return (
+          sum + weight * (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+        );
+      }, 0);
+    };
+    const background = luminance(getComputedStyle(status).backgroundColor);
+    const label = luminance(getComputedStyle(time).color);
+    expect(
+      (Math.max(label, background) + 0.05) / (Math.min(label, background) + 0.05),
+    ).toBeGreaterThanOrEqual(4.5);
+  },
+);
 it("targets only the stopped run and keeps switching separate from sending", async () => {
   const props = setup();
   const { rerender } = await render(<UsageLimitRecoveryBanner {...props} />);

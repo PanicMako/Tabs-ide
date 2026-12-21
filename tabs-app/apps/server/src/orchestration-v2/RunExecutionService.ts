@@ -1244,14 +1244,30 @@ export const layer: Layer.Layer<
                   isTerminalProviderTurnStatus(event.providerTurn.status)
                     ? event.providerTurn.id
                     : undefined;
+                const quotaFailure =
+                  event.type === "turn.terminal" &&
+                  event.status === "failed" &&
+                  event.failure.class === "usage_limit";
                 const preTerminalRootEvent =
                   input.shouldFinalizeRun !== undefined &&
                   !rootTerminalAlreadySeen &&
-                  ((event.type === "provider_turn.updated" &&
-                    event.providerTurn.runAttemptId === input.attempt.id) ||
+                  (quotaFailure ||
+                    (event.type === "provider_turn.updated" &&
+                      event.providerTurn.runAttemptId === input.attempt.id) ||
                     (event.type === "message.updated" && event.message.runId === input.run.id) ||
                     (event.type === "turn_item.updated" && event.turnItem.runId === input.run.id));
+                const endpoint = input.session.usageLimitEndpoint;
                 const storedEvents = yield* providerEventIngestor.ingestNormalized({
+                  ...(quotaFailure &&
+                  event.failure.resetAt == null &&
+                  endpoint &&
+                  input.session.instanceId === input.run.providerInstanceId &&
+                  input.session.driver === event.driver &&
+                  input.session.providerSessionId === input.providerSessionId
+                    ? {
+                        usageLimitEndpoint: Effect.suspend(() => endpoint(input.runtimePolicy.cwd)),
+                      }
+                    : {}),
                   analyticsContext: {
                     modelSelection: input.modelSelection,
                     runtimeMode: input.runtimePolicy.runtimeMode,

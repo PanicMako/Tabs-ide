@@ -12,6 +12,7 @@ import {
   type ServerSettings,
   ProviderDriverKind,
   type UsageLimitSourceAccount,
+  type ProviderInstanceEnvironment,
   type ProviderInstanceId,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
@@ -66,6 +67,23 @@ export function normalizeHttpQuotaEndpoint(raw: string): string | null {
   return url.href;
 }
 
+/** A model-specific weekly window cannot block a different or unidentified model. */
+export function windowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith("seven_day_")) return true;
+  const scope = window.id.slice("seven_day_".length);
+  return (
+    !!scope &&
+    !!model &&
+    model
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .includes(scope)
+  );
+}
+
 /** Usage snapshots can outlive their reset. Only current, model-matching windows count. */
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
@@ -88,11 +106,8 @@ export function exhaustedUsageWindow(
       // Extra spend only applies after plan limits. A scoped weekly limit
       // cannot block other models on the same account.
       const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
-      const modelKey = model.toLowerCase().replace(/[^a-z0-9]+/g, "_");
       return exhausted.find(
-        ({ id }) =>
-          !(rolling && id === "monthly_spend") &&
-          (!id.startsWith("seven_day_") || modelKey.includes(id.slice("seven_day_".length))),
+        (window) => !(rolling && window.id === "monthly_spend") && windowLimitsModel(window, model),
       );
     }
     case "cursor": {
@@ -1086,7 +1101,7 @@ export function formatDuration(ms: number): string {
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
   if (days > 0) return `${days}d ${hours}h`;
   if (hours > 0) return `${hours}h ${minutes}m`;
-  return `${minutes}m`;
+  return `${remaining > 0 ? Math.max(1, minutes) : 0}m`;
 }
 
 /** `resets in 2h 13m`, or null when the window has no reset. */
@@ -1114,15 +1129,12 @@ type ProviderInstances = ServerSettings["providerInstances"];
 const unreadableHub = (source: UsageLimitSourceSnapshot) =>
   source.kind === "cliproxy" && source.error !== undefined && !source.accounts.length;
 
-/** Match configured, public base URLs only. A hidden or unknown destination
- * must not be treated as a link to a similarly named hub. */
-function providerEndpoint(
-  instanceId: ProviderInstanceId | undefined,
-  driver: ServerProvider["driver"],
-  instances: ProviderInstances | undefined,
-) {
-  const instance = instanceId && instances?.[instanceId];
-  if (!instance || instance.driver !== driver) return undefined;
+/** Undefined means no override. Null means a route exists but cannot be matched safely. */
+export function configuredUsageEndpoint(
+  driver: ProviderDriverKind,
+  environment: ProviderInstanceEnvironment | undefined,
+  config: unknown,
+): string | null | undefined {
   const name =
     driver === "claudeAgent"
       ? "ANTHROPIC_BASE_URL"
@@ -1130,22 +1142,57 @@ function providerEndpoint(
         ? "OPENAI_BASE_URL"
         : undefined;
   if (!name) return undefined;
-  const entry = instance.environment?.findLast((item) => item.name === name);
+  const entry = environment?.findLast((item) => item.name.toUpperCase() === name);
   if (!entry) return undefined;
-  const config = instance.config;
   if (
-    driver === "codex" &&
-    config &&
-    typeof config === "object" &&
-    "setupMode" in config &&
-    config.setupMode === "managed"
+    entry.name !== name ||
+    entry.sensitive ||
+    entry.valueRedacted ||
+    typeof entry.value !== "string"
   )
     return null;
-  if (entry.sensitive || entry.valueRedacted || typeof entry.value !== "string") return null;
-  return normalizeHubEndpoint(entry.value);
+  if (config && typeof config === "object") {
+    if (driver === "codex" && "setupMode" in config && config.setupMode === "managed") return null;
+    // Native settings or profiles passed at launch can replace the environment's route.
+    const args =
+      "launchArgs" in config && typeof config.launchArgs === "string" ? config.launchArgs : "";
+    if (
+      driver === "codex"
+        ? /(?:^|\s)["']?(?:--profile|-p|--config|-c)(?:[\s="']|$)/.test(args)
+        : /(?:^|\s)["']?--(?:settings|setting-sources)(?:[\s="']|$)/.test(args)
+    )
+      return null;
+  }
+  const url = parseQuotaEndpoint(entry.value);
+  if (
+    !url ||
+    url.search ||
+    entry.value.includes("#") ||
+    /^(?:api\.anthropic\.com|api\.openai\.com|chatgpt\.com)\.?$/i.test(url.hostname)
+  )
+    return null;
+  return normalizeHubEndpoint(url.href);
 }
 
-function matchingHubs(sources: UsageLimitSourceSnapshots, endpoint: string | null) {
+function providerEndpoint(
+  instanceId: ProviderInstanceId | undefined,
+  driver: ServerProvider["driver"],
+  instances: ProviderInstances | undefined,
+) {
+  const instance = instanceId && instances?.[instanceId];
+  return instance && instance.driver === driver
+    ? configuredUsageEndpoint(driver, instance.environment, instance.config)
+    : undefined;
+}
+
+/** Match both stored connections and live snapshots. Prefer an exact route over a /v1 alias. */
+export function matchingHubs<
+  Source extends {
+    readonly kind: string;
+    readonly endpoint?: string | undefined;
+    readonly origin?: string | undefined;
+  },
+>(sources: readonly Source[], endpoint: string | null): Source[] {
   if (!endpoint) return [];
   const matching = (url: string) =>
     sources.filter(
@@ -1172,6 +1219,7 @@ export function hubRoutes(
   hubs: UsageLimitSourceSnapshots,
   driver: ServerProvider["driver"],
   model: string | null,
+  purpose: "display" | "recovery" = "display",
 ): (account: UsageLimitSourceAccount) => boolean {
   const full = model?.replace(/\[1m\]$/i, "");
   const base = full?.replace(/\([^)]*\)$/, "");
@@ -1180,7 +1228,15 @@ export function hubRoutes(
   const serves = (account: UsageLimitSourceAccount) =>
     !!slug && account.models?.includes(slug) === true;
   const serving = new Set(accounts.filter(serves).map((account) => account.driver));
-  if (!serving.size) return (account) => account.driver === driver && account.models?.length !== 0;
+  // An alias can still show same-driver accounts in a report. Do not schedule
+  // work against a deadline for an explicitly different model.
+  if (!serving.size) {
+    return (account) =>
+      account.driver === driver &&
+      (purpose === "recovery" && !!model
+        ? account.models === undefined
+        : account.models?.length !== 0);
+  }
   return (account) =>
     account.models ? serves(account) : serving.has(account.driver) || account.driver === driver;
 }

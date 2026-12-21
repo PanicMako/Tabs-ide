@@ -538,6 +538,8 @@ export interface ProviderMcpApps {
 }
 
 export interface ProviderAdapterV2SessionRuntime {
+  /** Resolve only an explicitly configured public quota route for this session and checkout. */
+  readonly usageLimitEndpoint?: (cwd: string | null) => Effect.Effect<string | null>;
   readonly mcpApps?: ProviderMcpApps;
   readonly mcpSignIn?: {
     readonly start: (input: {

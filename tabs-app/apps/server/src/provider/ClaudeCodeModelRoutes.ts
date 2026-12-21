@@ -120,6 +120,17 @@ export function makeClaudeRouteSettingsReader(input: {
       return {
         key: [home, remote, effective].map(fingerprint).join("."),
         customEndpoint: isCustomClaudeEndpoint(base),
+        // Keep raw project and account values private. An override may point at another pool.
+        usesInstanceEndpoint:
+          !!base &&
+          base === input.environment.ANTHROPIC_BASE_URL?.trim() &&
+          ![remote.env, effective.env, home.env, input.environment].some((env) =>
+            Object.entries(env ?? {}).some(
+              ([name, value]) =>
+                /^CLAUDE_CODE_USE_(?:BEDROCK|VERTEX|FOUNDRY)$/.test(name) &&
+                /^(?:1|true)$/i.test(value ?? ""),
+            ),
+          ),
       };
     }).pipe(Effect.orElseSucceed(() => undefined));
 }

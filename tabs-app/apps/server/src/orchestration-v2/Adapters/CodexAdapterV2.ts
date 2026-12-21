@@ -1,3 +1,4 @@
+// Quota recovery adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT.
 import {
   MCP_APP_OUTPUT_KEY,
   boundedMcpAppJson,
@@ -40,7 +41,9 @@ import type { ServerProviderShape } from "../../provider/ServerProvider.ts";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
 import { buildCodexInitializeParams } from "../../provider/CodexProvider.ts";
 import {
+  codexMessageResetAt,
   codexRateLimitsToUpdate,
+  codexTimeZone,
   mergeCodexRateLimits,
   codexUsageLimitResetAt,
   type CodexRateLimitSnapshot,
@@ -55,6 +58,7 @@ import {
 } from "@tabs/contracts";
 import { replaceComposerSkillMentions } from "@tabs/shared/composerInlineTokens";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { configuredUsageEndpoint } from "@tabs/shared/usageLimits";
 import { dynamicToolTitle } from "@tabs/shared/toolActivity";
 import { computerToolActivity } from "@tabs/shared/t3McpToolPresentation";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@tabs/shared/model";
@@ -1122,6 +1126,23 @@ function codexErrorInfoCode(value: unknown): string | null {
   return Object.keys(value)[0] ?? null;
 }
 
+type CodexErrorInfo = CodexSchema.ServerNotification__CodexErrorInfo;
+
+// Only the final exhausted request is conclusive. A stream can reconnect after a transient 429.
+function exhaustedHttpStatus(info: CodexErrorInfo | null | undefined) {
+  return typeof info === "object" && info && "responseTooManyFailedAttempts" in info
+    ? info.responseTooManyFailedAttempts.httpStatusCode
+    : undefined;
+}
+
+function isCodexUsageLimit(info: CodexErrorInfo | null | undefined) {
+  return (
+    info === "usageLimitExceeded" ||
+    info === "rateLimitExceeded" ||
+    exhaustedHttpStatus(info) === 429
+  );
+}
+
 interface ActiveCodexTurnContext {
   latestProviderFailure?: {
     readonly nativeMessage: string;
@@ -1634,6 +1655,7 @@ export const createCodexAdapterV2 = (
     const hostEnvironment = yield* HostProcessEnvironment;
     const idAllocator = yield* IdAllocatorV2;
     const serverConfig = yield* ServerConfig;
+    const endpoint = configuredUsageEndpoint(CODEX_PROVIDER, environment, config);
     const merged = mergeProviderInstanceEnvironment(environment, hostEnvironment);
     const homeLayout = yield* resolveCodexHomeLayout(
       config,
@@ -1666,6 +1688,10 @@ export const createCodexAdapterV2 = (
       instanceId,
       settings,
       environment: withCodexSqliteHome(homeLayout, merged),
+      // Resolve from public per-account settings only. A launch override can replace the route.
+      ...(endpoint && !hooks.resolveRuntime && !merged.T3CODE_CODEX_LAUNCH_ARGS?.trim()
+        ? { usageLimitEndpoint: endpoint }
+        : {}),
       clientFactory,
       fileSystem,
       idAllocator,
@@ -1713,6 +1739,7 @@ export interface CodexAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
+  readonly usageLimitEndpoint?: string;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ServerProviderShape["applyUsageLimits"];
   /**
@@ -1767,6 +1794,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
+        const managed =
+          resolvedRuntime !== undefined || adapterOptions.settings.setupMode === "managed";
+        const usageLimitEndpoint = managed ? undefined : adapterOptions.usageLimitEndpoint;
         const mcpSignIns = yield* makeCodexMcpSignIn;
         const pendingMcpNotices = new Map<string, Set<string>>();
         const additionalContextByThread = yield* Ref.make(
@@ -4293,13 +4324,16 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
 
         yield* client.handleServerNotification("account/rateLimits/updated", (payload) =>
           Effect.gen(function* () {
-            yield* Ref.update(rateLimitSnapshot, (previous) =>
+            const previousSnapshot = yield* Ref.getAndUpdate(rateLimitSnapshot, (previous) =>
               mergeCodexRateLimits(previous, payload.rateLimits),
             );
-            const resetAt = codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot));
+            const resetAt = codexUsageLimitResetAt(
+              yield* Ref.get(rateLimitSnapshot),
+              yield* DateTime.now,
+            );
             for (const item of (yield* Ref.get(limitedTurnItems)).values()) {
               // Fill late reset data once; later account windows do not change this stopped turn.
-              if (resetAt === null || item.failure.resetAt != null) continue;
+              if (managed || resetAt === null || item.failure.resetAt != null) continue;
               const updated = {
                 ...item,
                 updatedAt: yield* DateTime.now,
@@ -4314,12 +4348,30 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 turnItem: updated,
               });
             }
-            const update = codexRateLimitsToUpdate(payload.rateLimits);
+            const update = codexRateLimitsToUpdate(payload.rateLimits, previousSnapshot);
             if (update && adapterOptions.onUsageLimits) {
               const checkedAt = DateTime.formatIso(yield* DateTime.now);
               yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
             }
           }).pipe(Effect.orDie),
+        );
+
+        // The first turn can fail before the app-server has sent an allowance snapshot.
+        const readUsageLimitReset = Effect.gen(function* () {
+          const sent = yield* Ref.get(rateLimitSnapshot);
+          const response = yield* client.request("account/rateLimits/read", null);
+          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+          // A rolling update received while the request was in flight takes precedence.
+          yield* Ref.update(rateLimitSnapshot, (current) =>
+            current === sent ? mergeCodexRateLimits(current, read) : current,
+          );
+        }).pipe(
+          Effect.timeout("3 seconds"),
+          // Always deliver the original failure unless the session itself was interrupted.
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterrupts(cause),
+            () => Effect.logDebug("Codex could not confirm the usage reset."),
+          ),
         );
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
@@ -4487,11 +4539,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 failure: makeProviderFailure({
                   message: payload.error.additionalDetails?.trim() || payload.error.message,
                   code: notificationCode,
-                  class:
-                    notificationCode === "usageLimitExceeded" ||
-                    notificationCode === "rateLimitExceeded"
-                      ? "usage_limit"
-                      : "provider_error",
+                  class: isCodexUsageLimit(payload.error.codexErrorInfo)
+                    ? "usage_limit"
+                    : "provider_error",
                 }),
               };
               return;
@@ -4512,12 +4562,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                   ? payload.error.message
                   : additionalDetails,
               code,
-              class:
-                code === "usageLimitExceeded" || code === "rateLimitExceeded"
-                  ? "usage_limit"
-                  : code?.startsWith("http") === true || code?.startsWith("responseStream") === true
-                    ? "transport_error"
-                    : "provider_error",
+              class: isCodexUsageLimit(payload.error.codexErrorInfo)
+                ? "usage_limit"
+                : code?.startsWith("http") === true || code?.startsWith("responseStream") === true
+                  ? "transport_error"
+                  : "provider_error",
               retryable: true,
             });
             const itemOrdinal =
@@ -5516,29 +5565,35 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           function* (input: {
             readonly context: ActiveCodexTurnContext;
             readonly status: OrchestrationV2ProviderTurn["status"];
+            readonly completedAt: DateTime.Utc;
             readonly failureMessage?: string;
-            readonly failureCode?: string | null;
+            readonly failureErrorInfo?: CodexErrorInfo;
             readonly providerRetry?: ActiveCodexProviderRetry;
           }): Effect.fn.Return<CodexRootTerminalEvent> {
             const terminalStatus = providerTurnStatusToTerminal(input.status);
             if (terminalStatus === "failed") {
               const previousFailure = input.context.latestProviderFailure ?? input.providerRetry;
-              const failure =
+              const code =
+                input.failureErrorInfo === undefined
+                  ? undefined
+                  : codexErrorInfoCode(input.failureErrorInfo);
+              const limited = isCodexUsageLimit(input.failureErrorInfo);
+              const matchedFailure =
                 previousFailure !== undefined &&
                 (input.failureMessage === undefined ||
                   input.failureMessage === previousFailure.nativeMessage) &&
-                (input.failureCode === undefined ||
-                  input.failureCode === previousFailure.failure.code)
-                  ? previousFailure.failure
-                  : makeProviderFailure({
-                      message: input.failureMessage,
-                      code: input.failureCode,
-                      class:
-                        input.failureCode === "usageLimitExceeded" ||
-                        input.failureCode === "rateLimitExceeded"
-                          ? "usage_limit"
-                          : "provider_error",
-                    });
+                (code === undefined || code === previousFailure.failure.code) &&
+                (exhaustedHttpStatus(input.failureErrorInfo) == null ||
+                  limited === (previousFailure.failure.class === "usage_limit"))
+                  ? previousFailure
+                  : undefined;
+              const failure =
+                matchedFailure?.failure ??
+                makeProviderFailure({
+                  message: input.failureMessage,
+                  code,
+                  class: limited ? "usage_limit" : "provider_error",
+                });
               return {
                 type: "turn.terminal",
                 driver: CODEX_PROVIDER,
@@ -5554,7 +5609,23 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                   failure.class === "usage_limit"
                     ? {
                         ...failure,
-                        resetAt: codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)),
+                        resetAt:
+                          failure.resetAt ??
+                          (managed
+                            ? null
+                            : codexUsageLimitResetAt(
+                                yield* Ref.get(rateLimitSnapshot),
+                                input.completedAt,
+                              )) ??
+                          codexMessageResetAt(failure.message, input.completedAt, codexZone) ??
+                          // Additional details can replace the display text and omit its reset.
+                          (matchedFailure && matchedFailure.nativeMessage !== failure.message
+                            ? codexMessageResetAt(
+                                matchedFailure.nativeMessage,
+                                input.completedAt,
+                                codexZone,
+                              )
+                            : null),
                       }
                     : failure,
                 ...(input.providerRetry === undefined
@@ -5579,34 +5650,32 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           },
         );
 
-        const emitRootTerminal = Effect.fnUntraced(function* (
+        const publishRootTerminal = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
         ) {
           const current =
-            event.status === "failed" && event.failure.class === "usage_limit"
+            !managed && event.status === "failed" && event.failure.class === "usage_limit"
               ? {
                   ...event,
                   failure: {
                     ...event.failure,
                     resetAt:
                       event.failure.resetAt ??
-                      codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)),
+                      codexUsageLimitResetAt(
+                        yield* Ref.get(rateLimitSnapshot),
+                        yield* DateTime.now,
+                      ),
                   },
                 }
               : event;
           yield* emitProviderEvent(current);
-          for (const turn of goalRuns.get(context.providerTurnId) ?? []) {
-            goalRuns.delete(turn.providerTurnId);
-          }
-          // Later goal updates must not mark the settled thread active again.
-          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
-          const rootProviderThread =
-            nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId);
-          if (nativeThreadId != null && rootProviderThread !== undefined) {
-            rootProviderThreads.set(nativeThreadId, { ...rootProviderThread, status: "idle" });
-          }
-          if (current.status === "failed" && current.failure.class === "usage_limit") {
+          if (
+            !managed &&
+            current.status === "failed" &&
+            current.failure.class === "usage_limit" &&
+            current.failure.resetAt == null
+          ) {
             const item = makeProviderFailureTurnItem({
               idAllocator,
               driver: CODEX_PROVIDER,
@@ -5625,13 +5694,47 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           }
         });
 
+        const emitRootTerminal = Effect.fnUntraced(function* (
+          context: ActiveCodexTurnContext,
+          event: CodexRootTerminalEvent,
+        ) {
+          const needsReset =
+            !managed &&
+            event.status === "failed" &&
+            event.failure.class === "usage_limit" &&
+            event.failure.resetAt == null &&
+            codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) === null;
+          if (!needsReset) yield* publishRootTerminal(context, event);
+          for (const turn of goalRuns.get(context.providerTurnId) ?? []) {
+            goalRuns.delete(turn.providerTurnId);
+          }
+          // Later goal updates must not mark the settled thread active again.
+          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+          const rootProviderThread =
+            nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId);
+          if (nativeThreadId != null && rootProviderThread !== undefined) {
+            rootProviderThreads.set(nativeThreadId, { ...rootProviderThread, status: "idle" });
+          }
+          // This callback also routes the RPC response. Release it and the terminalization permit
+          // while the session's own app-server reads its account.
+          if (needsReset) {
+            yield* readUsageLimitReset.pipe(
+              Effect.andThen(
+                turnTerminalizationPermit.withPermits(1)(publishRootTerminal(context, event)),
+              ),
+              Effect.forkIn(scope, { startImmediately: true }),
+            );
+          }
+        });
+
         const emitOrDeferRootTerminal = Effect.fn("CodexAdapterV2.emitOrDeferRootTerminal")(
           function* (input: {
             readonly context: ActiveCodexTurnContext;
             readonly nativeTurnId: string;
             readonly status: OrchestrationV2ProviderTurn["status"];
+            readonly completedAt: DateTime.Utc;
             readonly failureMessage?: string;
-            readonly failureCode?: string | null;
+            readonly failureErrorInfo?: CodexErrorInfo;
             readonly providerRetry?: ActiveCodexProviderRetry;
             readonly goalHoldTurn?: OrchestrationV2ProviderTurn;
           }) {
@@ -5778,7 +5881,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           readonly status: OrchestrationV2ProviderTurn["status"];
           readonly completedAt: DateTime.Utc;
           readonly failureMessage?: string;
-          readonly failureCode?: string | null;
+          readonly failureErrorInfo?: CodexErrorInfo;
         }) =>
           turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
@@ -6063,7 +6166,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                     ...(payload.turn.error.codexErrorInfo == null
                       ? {}
                       : {
-                          failureCode: codexErrorInfoCode(payload.turn.error.codexErrorInfo),
+                          failureErrorInfo: payload.turn.error.codexErrorInfo,
                         }),
                   }),
             });
@@ -6484,6 +6587,9 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
         };
 
         const runtime: ProviderAdapterV2SessionRuntime = {
+          ...(usageLimitEndpoint
+            ? { usageLimitEndpoint: () => Effect.succeed(usageLimitEndpoint) }
+            : {}),
           mcpApps,
           mcpSignIn: {
             start: ({ providerThread, server }) =>

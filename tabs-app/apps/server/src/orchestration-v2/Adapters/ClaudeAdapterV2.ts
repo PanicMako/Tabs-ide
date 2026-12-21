@@ -2911,11 +2911,121 @@ function isClaudeTaskNotificationOriginResult(message: SDKMessage): message is S
   return message.type === "result" && message.origin?.kind === "task-notification";
 }
 
+// Gateway cooldown handling adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+// Claude can suppress a repeated rate_limit_event and include its details only
+// on the assistant error. The SDK doesn't declare that field.
+const isClaudeBlockedAssistantRateLimit = Schema.is(
+  Schema.Struct({
+    api_error_params: Schema.Struct({
+      rate_limit_info: Schema.Struct({
+        status: Schema.Literal("rejected"),
+        rateLimitType: Schema.optionalKey(Schema.Unknown),
+        resetsAt: Schema.optionalKey(Schema.Unknown),
+        overageStatus: Schema.optionalKey(Schema.String),
+        isUsingOverage: Schema.optionalKey(Schema.Boolean),
+        overageInUse: Schema.optionalKey(Schema.Boolean),
+      }),
+    }),
+  }),
+);
+
+function claudeOverageAllowed(info: {
+  readonly overageStatus?: string;
+  readonly isUsingOverage?: boolean;
+  readonly overageInUse?: boolean;
+}): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+function claudeUsageLimitResetAt(resetsAt: unknown): string | null {
+  const resetMs = typeof resetsAt === "number" ? resetsAt * 1000 : NaN;
+  return resetMs > 0 && resetMs < 8.64e15 ? DateTime.formatIso(DateTime.makeUnsafe(resetMs)) : null;
+}
+
+function claudeGatewayCooldown(
+  message: SDKResultMessage,
+  failureHint: string | undefined,
+): string | undefined {
+  if (message.subtype !== "success") return undefined;
+  if (message.api_error_status === 503) {
+    // Only a gateway's explicit, dated rate-limit wrapper can reclassify a 503.
+    if (!message.is_error || message.terminal_reason !== "api_error" || failureHint !== undefined) {
+      return undefined;
+    }
+    return /^API Error: 503 \[[^\]\r\n]+\] \[429\]: \{"type":"error","error":\{"type":"rate_limit_error",[^\r\n]*\} \(reset after ([^()\r\n]+)\)\.?$/.exec(
+      message.result,
+    )?.[1];
+  }
+  if (message.api_error_status !== 429 || !message.result.startsWith("API Error:"))
+    return undefined;
+  if (
+    !message.result.startsWith("API Error: Request rejected (429) · All credentials for model ")
+  ) {
+    // API-key sessions may get no rate_limit_info from the SDK.
+    return /\((?:reset|retry) after ([^()]+)\)/.exec(message.result)?.[1];
+  }
+  // CLIProxyAPI can put its own cooldown on either side of a nested upstream error.
+  // Never borrow the upstream credential's deadline for the entire pool.
+  const proxy =
+    /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? /.exec(
+      message.result,
+    );
+  if (proxy === null) return undefined;
+  const details = message.result.slice(proxy[0].length);
+  return details.startsWith("(last error: ")
+    ? /\) \((?:reset|retry) after ([^()]+)\)$/.exec(details)?.[1]
+    : /^\((?:reset|retry) after ([^()]+)\)/.exec(details)?.[1];
+}
+
+function claudeLimitResetAt(
+  context: ActiveClaudeTurnContext,
+  gatewayResetAt: string | null | undefined,
+): string | null {
+  const sdkTimes = new Map(context.rateLimitResetTimes);
+  const assistant = context.latestAssistantRateLimit;
+  if (assistant?.type != null && !sdkTimes.has(assistant.type)) {
+    sdkTimes.set(assistant.type, assistant.resetAt);
+  }
+  let latest = gatewayResetAt ?? null;
+  for (const [type, time] of sdkTimes) {
+    // An undated, untyped rejection can be the gateway's own 429. A named
+    // window is an independent limit and must also have a known reset.
+    if (time === null) {
+      if (type === "unknown" && gatewayResetAt != null) continue;
+      return null;
+    }
+    if (latest === null || Date.parse(time) > Date.parse(latest)) latest = time;
+  }
+  return latest;
+}
+
 function providerFailureFromResult(
   message: SDKResultMessage,
+  receivedAt: DateTime.Utc,
   failureHint?: string,
   usageLimited = false,
 ): OrchestrationV2ProviderFailure | null {
+  const cooldown = claudeGatewayCooldown(message, failureHint);
+  const duration = cooldown && /^(?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?$/.exec(cooldown);
+  if (duration) {
+    const seconds =
+      Number(duration[1] ?? 0) * 3600 + Number(duration[2] ?? 0) * 60 + Number(duration[3] ?? 0);
+    const resetMs = DateTime.toEpochMillis(receivedAt) + seconds * 1000;
+    if (seconds > 0 && resetMs < 8.64e15) {
+      return makeProviderFailure({
+        class: "usage_limit",
+        message: "Claude API rate limit reached. Try again later.",
+        code: "api_error_429",
+        retryable: true,
+        resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetMs)),
+      });
+    }
+  }
   const failureClass =
     message.terminal_reason === "blocking_limit" ||
     (message.subtype === "success" && message.api_error_status === 429) ||
@@ -3138,7 +3248,10 @@ interface ActiveClaudeTurnContext {
   authenticationFailureMessage: string | undefined;
   readonly rejectedRateLimitTypes: Set<string>;
   readonly rateLimitResetTimes: Map<string, string | null>;
-  latestAssistantRateLimited: boolean;
+  latestAssistantRateLimit: {
+    readonly type: string | null;
+    readonly resetAt: string | null;
+  } | null;
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
   readonly subagentsByToolUseId: Map<string, ActiveClaudeSubagent>;
   readonly subagentNodesByTaskId: Map<string, OrchestrationV2ExecutionNode["id"]>;
@@ -3414,6 +3527,7 @@ export interface ClaudeAdapterV2Options {
   readonly queryRunner: ClaudeAgentSdkQueryRunnerShape;
   readonly scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>;
   readonly onUsageLimits?: ServerProviderShape["applyUsageLimits"];
+  readonly usageLimitEndpoint?: (cwd: string | null) => Effect.Effect<string | null>;
   /** Sink for wake-turn continuation requests; defaults to dropping them. */
   readonly continuationRequests?: {
     readonly offer: (
@@ -3778,6 +3892,8 @@ export function makeClaudeAdapterV2(
         const pendingSubagentFramesByToolUseId = yield* Ref.make(
           new Map<string, ReadonlyArray<SDKMessage>>(),
         );
+        // Relative gateway deadlines start on arrival even if a wake is queued for replay.
+        const bufferedResultArrivals = new WeakMap<SDKResultMessage, DateTime.Utc>();
         const wakeBuffers = yield* Ref.make(
           new Map<
             string,
@@ -6042,6 +6158,9 @@ export function makeClaudeAdapterV2(
               childThreadId: registered?.childThreadId,
             });
           }
+          if (message.type === "result") {
+            bufferedResultArrivals.set(message, yield* DateTime.now);
+          }
           yield* Ref.update(wakeBuffers, (current) => {
             const existing = current.get(wakeInput.nativeThreadId);
             const updated = new Map(current);
@@ -6310,21 +6429,14 @@ export function makeClaudeAdapterV2(
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+            const overageAllowed = claudeOverageAllowed(rateLimitInfo);
             const blocked = rateLimitInfo.status === "rejected" && !overageAllowed;
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
-              const resetMs = (rateLimitInfo.resetsAt ?? NaN) * 1000;
               context.rateLimitResetTimes.set(
                 limitType,
-                Number.isFinite(resetMs) && resetMs > 0 && resetMs < 8.64e15
-                  ? DateTime.formatIso(DateTime.makeUnsafe(resetMs))
-                  : null,
+                claudeUsageLimitResetAt(rateLimitInfo.resetsAt),
               );
             } else if (
               rateLimitInfo.status === "allowed" ||
@@ -6476,7 +6588,17 @@ export function makeClaudeAdapterV2(
           if (message.type === "assistant" && input.replayed !== true) {
             context.nativeMessageCursor = message.uuid;
             if (message.parent_tool_use_id === null) {
-              context.latestAssistantRateLimited = message.error === "rate_limit";
+              context.latestAssistantRateLimit =
+                message.error === "rate_limit" ? { type: null, resetAt: null } : null;
+              if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
+                const info = message.api_error_params.rate_limit_info;
+                if (!claudeOverageAllowed(info)) {
+                  context.latestAssistantRateLimit = {
+                    type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
+                    resetAt: claudeUsageLimitResetAt(info.resetsAt),
+                  };
+                }
+              }
               if (message.error === "authentication_failed") {
                 context.authenticationFailureMessage = claudeSignedOutMessage({
                   configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
@@ -7289,7 +7411,8 @@ export function makeClaudeAdapterV2(
             });
             const usageLimited =
               context.authenticationFailureMessage === undefined &&
-              (context.rejectedRateLimitTypes.size > 0 || context.latestAssistantRateLimited) &&
+              (context.rejectedRateLimitTypes.size > 0 ||
+                context.latestAssistantRateLimit !== null) &&
               (message.subtype !== "success" ||
                 message.api_error_status == null ||
                 message.api_error_status === 429) &&
@@ -7301,17 +7424,20 @@ export function makeClaudeAdapterV2(
               (usageLimited
                 ? "Claude usage limit reached. Send the message again once the limit resets."
                 : undefined);
-            const resetTimes = Array.from(context.rateLimitResetTimes.values());
-            const resetAt =
-              resetTimes.length > 0 && resetTimes.every((time) => time !== null)
-                ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
-                : null;
             const resultFailure = interrupted
               ? null
-              : providerFailureFromResult(message, failureHint, usageLimited);
+              : providerFailureFromResult(
+                  message,
+                  bufferedResultArrivals.get(message) ?? completedAt,
+                  failureHint,
+                  usageLimited,
+                );
             const terminalFailure =
               resultFailure?.class === "usage_limit"
-                ? { ...resultFailure, resetAt }
+                ? {
+                    ...resultFailure,
+                    resetAt: claudeLimitResetAt(context, resultFailure.resetAt),
+                  }
                 : resultFailure;
             yield* finalizeActiveTurn({
               context,
@@ -8189,7 +8315,7 @@ export function makeClaudeAdapterV2(
               authenticationFailureMessage: undefined,
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
-              latestAssistantRateLimited: false,
+              latestAssistantRateLimit: null,
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),
               subagentNodesByTaskId: new Map(),
@@ -8657,6 +8783,9 @@ export function makeClaudeAdapterV2(
           driver: CLAUDE_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: session,
+          ...(adapterOptions.usageLimitEndpoint
+            ? { usageLimitEndpoint: adapterOptions.usageLimitEndpoint }
+            : {}),
           getModelContextWindow: (selection) =>
             resolveClaudeCatalogContextWindowTokens(BUNDLED_CLAUDE_MODEL_CATALOG, selection),
           events: Stream.fromEffectRepeat(Queue.take(events)),
@@ -9035,7 +9164,11 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterV2Options,
-      "scopedLimitNames" | "onUsageLimits" | "modelCatalog" | "routeModelCatalog"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "usageLimitEndpoint"
+      | "modelCatalog"
+      | "routeModelCatalog"
     > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;

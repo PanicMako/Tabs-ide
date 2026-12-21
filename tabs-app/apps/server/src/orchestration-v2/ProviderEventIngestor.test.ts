@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "./IdAllocator.ts";
@@ -134,6 +135,118 @@ function threadCreatedEvent(
 }
 
 const layer = it.layer(layerTest);
+
+it.effect(
+  "records only the failing session's matching hub deadline and keeps the original error",
+  () => {
+    const calls: Array<readonly [string, string, string | null]> = [];
+    const resetAt = "2030-04-01T02:00:00.000Z";
+    const fallback = Layer.succeed(UsageLimitResetFallback, {
+      resetAt: (driver, endpoint, model) =>
+        Effect.sync(() => {
+          calls.push([driver, endpoint, model]);
+          return resetAt;
+        }),
+    });
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const thread = yield* threadCreatedEvent(now);
+      yield* (yield* EventSink.EventSinkV2).write({ events: [thread] });
+      const failure = makeProviderFailure({
+        message: "The selected subscription reached its limit.",
+        class: "usage_limit",
+        code: "api_error_429",
+        retryable: true,
+      });
+      const input = {
+        providerSessionId: yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: thread.threadId,
+        }),
+        providerInstanceId: modelSelection.instanceId,
+        threadId: thread.threadId,
+        runId: RunId.make("run:quota"),
+        analyticsContext: { modelSelection: { ...modelSelection, model: "gpt-5.3-codex" } },
+        usageLimitEndpoint: Effect.succeed("https://gateway.invalid/team/v1"),
+        event: {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: idAllocator.derive.providerThread({
+            driver: CODEX_DRIVER,
+            nativeThreadId: "quota",
+          }),
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "quota",
+          }),
+          runOrdinal: 1,
+          failureItemOrdinal: 105,
+          status: "failed",
+          failure,
+          threadDisposition: "reusable",
+        },
+      } satisfies ProviderEventIngestor.ProviderEventIngestInput;
+      const normalize = (value: ProviderEventIngestor.ProviderEventIngestInput) =>
+        ingestor.normalize(value).pipe(
+          Effect.map(([event]) => {
+            assert(event?.type === "turn-item.updated" && event.payload.type === "error");
+            return event.payload.failure;
+          }),
+        );
+      const providerTime = "2030-04-04T00:00:00.000Z";
+      for (const original of [
+        { ...failure, resetAt: providerTime },
+        { ...failure, class: "provider_error" as const },
+      ]) {
+        assert.deepEqual(
+          yield* normalize({
+            ...input,
+            event: { ...input.event, failure: original },
+            usageLimitEndpoint: Effect.die("unexpected lookup"),
+          }),
+          original,
+        );
+      }
+      assert.deepEqual(
+        yield* normalize({ ...input, usageLimitEndpoint: Effect.succeed(null) }),
+        failure,
+      );
+      assert.deepEqual(
+        yield* normalize({ ...input, providerInstanceId: ProviderInstanceId.make("elsewhere") }),
+        failure,
+      );
+      assert.deepEqual(
+        yield* normalize({ ...input, usageLimitEndpoint: Effect.die("unavailable") }),
+        failure,
+      );
+      const stalled = yield* normalize({ ...input, usageLimitEndpoint: Effect.never }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(yield* Fiber.join(stalled), failure);
+      assert.isEmpty(calls);
+      let changed = false;
+      const switchingRoute = Effect.sync(() => {
+        const first = !changed;
+        changed = true;
+        return first ? "https://gateway.invalid/original" : "https://gateway.invalid/changed";
+      });
+      assert.deepEqual(yield* normalize({ ...input, usageLimitEndpoint: switchingRoute }), failure);
+      assert.deepEqual(calls.shift(), [
+        CODEX_DRIVER,
+        "https://gateway.invalid/original",
+        "gpt-5.3-codex",
+      ]);
+      const [stored] = yield* ingestor.ingestNormalized(input);
+      assert(stored?.event.type === "turn-item.updated" && stored.event.payload.type === "error");
+      assert.deepEqual(stored.event.payload.failure, { ...failure, resetAt });
+      assert.notInclude(JSON.stringify(stored.event), "gateway.invalid");
+      assert.deepEqual(calls, [[CODEX_DRIVER, "https://gateway.invalid/team/v1", "gpt-5.3-codex"]]);
+    }).pipe(Effect.provide(layerTest.pipe(Layer.provide(fallback))));
+  },
+);
 
 it.effect("records accepted billed turn usage once without billing the context window", () => {
   const recorded: Array<Readonly<Record<string, unknown>>> = [];

@@ -15,6 +15,16 @@ Choose the same machine in **Usage & Limits → Limits** to see session, weekly 
 
 Switch a connection off to pause polling. **Edit** changes its label or credential. Add another connection to change the address. Removing a connection deletes its saved key from the selected machine and leaves external vault entries and hub accounts alone. If you disconnect the machine, reconnect or select another one to continue. **Use reset** spends a Codex reset credit after confirmation.
 
+## When a request reaches a limit
+
+The account picker shows one ring for the tightest active allowance. Hover over an account or focus it with the keyboard to see each reported window and its reset. A monthly-only account has a single row. On a Codex plan with included usage, a separate monthly credit cap does not block the included allowance.
+
+If a request stops, **Switch account** lets you choose another account. Use **Continue with** to send the continuation. When Tabs has a reliable time, you can also choose **Resume at reset** or **Snooze until reset**.
+
+Tabs uses the provider’s reset first. If Claude or Codex omits it, Tabs can check the matching CLIProxyAPI connection on the same machine. Set the account’s public `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` to the proxy route. Tabs checks the path as well as the host. It never uses an HTTP budget to schedule a retry.
+
+For each account that serves the model, Tabs waits for all its exhausted windows to reset. The earliest account ready determines the retry time. If the route is ambiguous, a reading is unavailable, or the hub takes more than five seconds to answer, choose **Retry now** or switch accounts. Tabs leaves automatic recovery off for an unknown deadline.
+
 ## Connect an HTTP quota source
 
 Choose **Add HTTP source** in the same section. Enter the final GET endpoint and an optional bearer token or vault reference. Keep credentials out of the URL. Tabs rejects redirects. The endpoint should return a version 1 JSON document like this one.

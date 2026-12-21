@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import type {
   Query as ClaudeQuery,
   SDKMessage,
+  SDKRateLimitInfo,
   SDKResultMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -2174,6 +2175,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly uuid: string;
     readonly error: "authentication_failed" | "rate_limit" | "server_error" | undefined;
     readonly parentToolUseId?: string | null;
+    readonly rateLimitInfo?: SDKRateLimitInfo;
   }) =>
     claudeSdkFrame({
       type: "assistant",
@@ -2194,6 +2196,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       },
       parent_tool_use_id: input.parentToolUseId ?? null,
       ...(input.error === undefined ? {} : { error: input.error }),
+      ...(input.rateLimitInfo
+        ? { api_error_params: { rate_limit_info: input.rateLimitInfo } }
+        : {}),
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
     });
@@ -2291,6 +2296,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   const makeWakeHarnessWithOptions = (options?: {
     readonly modeLimits?: ClaudeAdapterV2.ClaudeAdapterV2Options["runtimeModeLimitsForCwd"];
+    readonly usageLimitEndpoint?: ClaudeAdapterV2.ClaudeAdapterV2Options["usageLimitEndpoint"];
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void>;
     readonly stopTask?: (taskId: string, messages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
@@ -2327,6 +2333,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: options?.environment ?? {},
         ...(options?.modeLimits ? { runtimeModeLimitsForCwd: options.modeLimits } : {}),
+        ...(options?.usageLimitEndpoint ? { usageLimitEndpoint: options.usageLimitEndpoint } : {}),
         attachmentsDir,
         fileSystem,
         path: yield* Path.Path,
@@ -3557,6 +3564,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             uuid: `00000000-0000-4000-8000-00000000062${index}`,
             error: evidence.includes("limit") ? "rate_limit" : undefined,
             parentToolUseId: evidence.startsWith("nested") ? "nested-tool" : null,
+            ...(evidence.includes("limit")
+              ? {
+                  rateLimitInfo: {
+                    status: "rejected",
+                    rateLimitType: "five_hour",
+                    resetsAt: 1790298600,
+                  },
+                }
+              : {}),
           }),
         );
       }
@@ -3574,6 +3590,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
       assert.equal(terminal.failure.class, expectedLimit ? "usage_limit" : "provider_error");
+      assert.equal(
+        terminal.failure.resetAt,
+        expectedLimit ? "2026-09-25T01:10:00.000Z" : undefined,
+      );
       assert.equal(
         terminal.failure.message,
         expectedLimit
@@ -3625,6 +3645,203 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (apiErrorStatus !== 429)
           assert.notInclude(terminal.failure.message.toLowerCase(), "usage limit");
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  it.effect("exposes the configured usage endpoint resolver without looking it up on open", () =>
+    Effect.gen(function* () {
+      const usageLimitEndpoint = (_cwd: string | null) => Effect.die("unexpected endpoint lookup");
+      const harness = yield* makeWakeHarnessWithOptions({ usageLimitEndpoint });
+      assert.strictEqual(harness.runtime.usageLimitEndpoint, usageLimitEndpoint);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+  );
+
+  // Gateway cases adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+  const coolingDown =
+    "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down";
+  const wrappedLimit =
+    'API Error: 503 [claude/claude-opus-5-5] [429]: {"type":"error","error":{"type":"rate_limit_error","message":"Private upstream details"}}';
+  it.effect.each([
+    {
+      name: "wrapped 429",
+      status: 503,
+      result: `${wrappedLimit} (reset after 4m 6s).`,
+      seconds: 246,
+    },
+    {
+      name: "wrapped 429 with request metadata",
+      status: 503,
+      result: `${wrappedLimit.slice(0, -1)},"request_id":"request-1"} (reset after 10s)`,
+      seconds: 10,
+    },
+    {
+      name: "503 without an error flag",
+      status: 503,
+      result: `${wrappedLimit} (reset after 1m)`,
+      isError: false,
+      seconds: null,
+    },
+    {
+      name: "unrelated 503",
+      status: 503,
+      result: `${wrappedLimit.replace("rate_limit_error", "overloaded_error")} (reset after 1m)`,
+      seconds: null,
+    },
+    { name: "undated 503", status: 503, result: wrappedLimit, seconds: null },
+    {
+      name: "zero cooldown on 503",
+      status: 503,
+      result: `${wrappedLimit} (reset after 0s)`,
+      seconds: null,
+    },
+    {
+      name: "direct API-key 429",
+      result: "API Error: Request rejected (429) · Account limit reached. (retry after 4m16s)",
+      seconds: 256,
+    },
+    { name: "undated API-key 429", result: coolingDown, seconds: null },
+    { name: "malformed duration", result: `${coolingDown} (retry after unknown)`, seconds: null },
+    {
+      name: "out of range date",
+      result: `${coolingDown} (reset after 999999999999h)`,
+      seconds: null,
+    },
+    { name: "unrelated text", result: "Please wait (retry after 1h)", seconds: null },
+    {
+      name: "outer reset before nested error",
+      result: `${coolingDown} via provider anthropic (reset after 1m) (last error: rate_limit_error (retry after 1h))`,
+      seconds: 60,
+    },
+    {
+      name: "outer retry after nested error",
+      result: `${coolingDown} (last error: rate_limit_error (retry after 1h)) (retry after 2h8m26s)`,
+      seconds: 7706,
+    },
+    {
+      name: "nested error alone",
+      result: `${coolingDown} (last error: rate_limit_error (retry after 1h))`,
+      seconds: null,
+    },
+    {
+      name: "longer proxy cooldown",
+      result: `${coolingDown} (reset after 1h2m3s)`,
+      sdk: { rateLimitType: "five_hour", resetsAt: 60 },
+      seconds: 3723,
+    },
+    {
+      name: "longer SDK cooldown",
+      result: `${coolingDown} (reset after 1m)`,
+      sdk: { rateLimitType: "five_hour", resetsAt: 120 },
+      seconds: 120,
+    },
+    {
+      name: "SDK window overrides a stale assistant reset for that window",
+      result: `${coolingDown} (reset after 1m)`,
+      sdk: { rateLimitType: "five_hour", resetsAt: 120 },
+      assistantReset: 180,
+      seconds: 120,
+    },
+    {
+      name: "assistant-only reset for a different window",
+      result: `${coolingDown} (reset after 1m)`,
+      sdk: { rateLimitType: "seven_day", resetsAt: 120 },
+      assistantReset: 180,
+      seconds: 180,
+    },
+    {
+      name: "overage keeps the assistant window open",
+      result: `${coolingDown} (reset after 1m)`,
+      assistantReset: 180,
+      allowOverage: true,
+      seconds: 60,
+    },
+    {
+      name: "undated named window",
+      result: `${coolingDown} (reset after 1m)`,
+      sdk: { rateLimitType: "five_hour" },
+      seconds: null,
+    },
+    {
+      name: "untyped gateway rejection",
+      result: `${coolingDown} (reset after 1m)`,
+      sdk: {},
+      seconds: 60,
+    },
+  ])("resolves Claude gateway limits for $name", (row) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-gateway-limit"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      if (row.sdk) {
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "rate_limit_event",
+            rate_limit_info: {
+              status: "rejected",
+              ...row.sdk,
+              ...(row.sdk.resetsAt === undefined
+                ? {}
+                : { resetsAt: DateTime.toEpochMillis(now) / 1000 + row.sdk.resetsAt }),
+            },
+            uuid: "00000000-0000-4000-8000-000000000652",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      if (row.assistantReset !== undefined) {
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeAssistantErrorFrame({
+            uuid: "00000000-0000-4000-8000-000000000655",
+            error: "rate_limit",
+            rateLimitInfo: {
+              status: "rejected",
+              rateLimitType: "five_hour",
+              resetsAt: DateTime.toEpochMillis(now) / 1000 + row.assistantReset,
+              ...(row.allowOverage ? { overageStatus: "allowed" } : {}),
+            },
+          }),
+        );
+      }
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000653",
+          result: row.result,
+          terminalReason: "api_error",
+          isError: row.isError ?? true,
+          apiErrorStatus: row.status ?? 429,
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      if (row.status === 503 && row.seconds === null) {
+        assert.equal(terminal.failure.class, "provider_error");
+        assert.equal(terminal.failure.code, "api_error_503");
+        assert.equal(terminal.failure.resetAt, undefined);
+        return;
+      }
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        code: "api_error_429",
+        message: "Claude API rate limit reached. Try again later.",
+        retryable: true,
+        resetAt:
+          row.seconds === null
+            ? null
+            : DateTime.formatIso(DateTime.add(now, { seconds: row.seconds })),
+      });
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
   );
 
   it.effect("surfaces a Claude safety model fallback without failing the turn", () =>
@@ -6010,6 +6227,55 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.include(pause.turnItem.message, "This turn is paused until the 5-hour limit");
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
     ),
+  );
+
+  it.effect("starts a buffered gateway cooldown at receipt even when the wake replays later", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const input = {
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now,
+        attachments: [],
+      };
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          ...input,
+          attemptId: RunAttemptId.make("attempt-claude-gateway-wake-1"),
+          text: "Run the build in the background.",
+        }),
+      );
+      yield* Queue.offerAll(harness.sdkMessages, [wakeTaskStarted, turnOneResult]);
+      yield* Queue.take(harness.terminalReceipts);
+      yield* Queue.offer(harness.sdkMessages, wakeNotification);
+      yield* harness.offerAndWait(
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000654",
+          result: `${coolingDown} (retry after 1m)`,
+          isError: true,
+          apiErrorStatus: 429,
+          terminalReason: "api_error",
+          origin: { kind: "task-notification" },
+        }),
+      );
+      yield* TestClock.adjust("20 seconds");
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          ...input,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-gateway-wake-2"),
+          text: "Background task completed.",
+          providerTurnOrdinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.resetAt, DateTime.formatIso(DateTime.add(now, { minutes: 1 })));
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
   );
 
   it.effect("leaves buffered wake messages for the continuation queued behind a user turn", () =>

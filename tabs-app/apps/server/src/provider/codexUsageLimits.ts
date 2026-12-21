@@ -1,3 +1,4 @@
+// Reset and monthly allowance handling adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT.
 /**
  * Codex subscription usage. The `account/rateLimits/read` response and the
  * `account/rateLimits/updated` notification carry the same snapshot shape, so
@@ -31,6 +32,10 @@ export interface CodexRateLimitSnapshot {
   readonly rateLimitReachedType?: string | null;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
+  readonly individualLimit?: {
+    readonly remainingPercent: number;
+    readonly resetsAt: number;
+  } | null;
 }
 
 /** Structural view of the read response's `rateLimitResetCredits`. */
@@ -94,7 +99,24 @@ function codexRateLimitsToWindows(
       ...(resetsAt ? { resetsAt } : {}),
     });
   }
+  const individual = snapshot.individualLimit;
+  if (individual && Number.isFinite(individual.remainingPercent)) {
+    const resetsAt = isoFromEpochSeconds(individual.resetsAt);
+    windows.push({
+      id: "individual",
+      kind: "monthly",
+      label: "Monthly credit limit",
+      usedPercent: clampPercent(100 - individual.remainingPercent),
+      ...(resetsAt ? { resetsAt } : {}),
+    });
+  }
   return windows;
+}
+
+/** A seat with included usage can have a zero monthly credit cap. */
+function codexPlanWindows(snapshot: CodexRateLimitSnapshot) {
+  const windows = codexRateLimitsToWindows(snapshot);
+  return windows.length > 1 ? windows.filter(({ id }) => id !== "individual") : windows;
 }
 
 export function codexResetCreditsToContract(
@@ -136,8 +158,21 @@ export function codexRateLimitsToLimits(input: {
 
 export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
+  previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
-  const windows = codexRateLimitsToWindows(snapshot);
+  // Token ticks can repeat a session's old snapshot after a newer account
+  // probe. Publish only the individual windows that actually changed.
+  const before = previous ? codexRateLimitsToWindows(previous) : [];
+  const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
+    const prior = before.find(({ id }) => id === window.id);
+    return (
+      !prior ||
+      prior.kind !== window.kind ||
+      prior.usedPercent !== window.usedPercent ||
+      prior.resetsAt !== window.resetsAt ||
+      prior.windowDurationMins !== window.windowDurationMins
+    );
+  });
   return windows.length > 0 ? { windows } : undefined;
 }
 
@@ -182,6 +217,7 @@ export function mergeCodexRateLimits(
       : {}),
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
+    ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
   };
 }
 
@@ -220,7 +256,7 @@ export function codexUsageLimitMessage(
   atIso: string,
 ): string {
   const atMs = Date.parse(atIso);
-  const windows = snapshot && Number.isFinite(atMs) ? codexRateLimitsToWindows(snapshot) : [];
+  const windows = snapshot && Number.isFinite(atMs) ? codexPlanWindows(snapshot) : [];
   let reset = "";
   let latestResetMs = Number.NEGATIVE_INFINITY;
   for (const window of windows) {
@@ -236,15 +272,70 @@ export function codexUsageLimitMessage(
 /** All exhausted windows must reset before a continuation can run. */
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
 ): string | null {
   if (!snapshot) return null;
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => window.usedPercent >= 100);
-  if (windows.length === 0 || windows.some((window) => !window.resetsAt)) return null;
-  return windows.reduce<string | null>(
-    (latest, window) =>
-      latest === null || Date.parse(window.resetsAt!) > Date.parse(latest)
-        ? window.resetsAt!
-        : latest,
-    null,
-  );
+  const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  let latest: string | null = null;
+  for (const window of codexPlanWindows(snapshot)) {
+    if (window.usedPercent < 100) continue;
+    if (!window.resetsAt) return null;
+    const resetMs = Date.parse(window.resetsAt);
+    if (nowMs !== undefined && resetMs <= nowMs) continue;
+    if (latest === null || resetMs > Date.parse(latest)) latest = window.resetsAt;
+  }
+  return latest;
+}
+
+const CODEX_RESET_TEXT =
+  /\b[Tt]ry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(0?[1-9]|1[0-2]):([0-5]\d) ([AP]M)\./;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The CLI prints its own local time. A process can set TZ independently of the server. */
+export function codexTimeZone(
+  environment: Readonly<Record<string, string | undefined>>,
+): DateTime.TimeZone {
+  const zone = environment.TZ?.trim().replace(/^:/, "");
+  return zone
+    ? Option.getOrElse(DateTime.zoneMakeNamed(zone), DateTime.zoneMakeLocal)
+    : DateTime.zoneMakeLocal();
+}
+
+/** Some proxies keep the error text but drop the structured allowance snapshot. */
+export function codexMessageResetAt(
+  message: string,
+  failedAt: DateTime.Utc,
+  zone: DateTime.TimeZone,
+): string | null {
+  const match = CODEX_RESET_TEXT.exec(message);
+  if (!match) return null;
+  const [, month, day, year, hour, minute, meridiem] = match;
+  const local = DateTime.toParts(DateTime.setZone(failedAt, zone));
+  const parts = {
+    year: year === undefined ? local.year : Number(year),
+    month: month === undefined ? local.month : MONTHS.indexOf(month) + 1,
+    day: day === undefined ? local.day : Number(day),
+    hour: (Number(hour) % 12) + (meridiem === "PM" ? 12 : 0),
+    minute: Number(minute),
+  };
+  // The later occurrence of a repeated DST hour avoids a premature retry.
+  const reset = DateTime.makeZoned(parts, {
+    timeZone: zone,
+    adjustForTimeZone: true,
+    disambiguation: "later",
+  });
+  if (Option.isNone(reset)) return null;
+  // Reject normalized invalid dates and nonexistent local times, e.g. the spring DST gap.
+  const actual = DateTime.toParts(reset.value);
+  if (
+    parts.year !== actual.year ||
+    parts.month !== actual.month ||
+    parts.day !== actual.day ||
+    parts.hour !== actual.hour ||
+    parts.minute !== actual.minute
+  )
+    return null;
+  // Codex omits seconds. The next minute is the first safe moment to resume.
+  const resetAt = DateTime.add(DateTime.toUtc(reset.value), { minutes: 1 });
+  return DateTime.isGreaterThan(resetAt, failedAt) ? DateTime.formatIso(resetAt) : null;
 }

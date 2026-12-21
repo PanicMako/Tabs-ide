@@ -19,6 +19,7 @@ import {
   RunId,
   ThreadId,
 } from "@tabs/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,7 @@ import * as Schema from "effect/Schema";
 
 import { getModelSelectionStringOptionValue } from "@tabs/shared/model";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "./IdAllocator.ts";
@@ -205,6 +207,8 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapterV2Event;
+  /** Local to the failing session. Never part of a provider event or a recorded turn. */
+  readonly usageLimitEndpoint?: Effect.Effect<string | null>;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -264,6 +268,7 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const analytics = yield* ProviderTurnAnalytics;
+    const usageLimitResets = yield* UsageLimitResetFallback;
     const completedTurnAnalytics = new Set<string>();
 
     const makeDomainEvent = (
@@ -512,6 +517,35 @@ export const layer: Layer.Layer<
               return dismissed;
             }
             const occurredAt = yield* DateTime.now;
+            const reported = input.event.failure;
+            // The picker may have moved on while this turn was running. Use only the
+            // failing turn's selection and session, and never replace a native deadline.
+            const selection = input.analyticsContext?.modelSelection;
+            const route = input.usageLimitEndpoint;
+            const resetAt =
+              reported.class === "usage_limit" &&
+              reported.resetAt == null &&
+              input.runId &&
+              selection?.instanceId === input.providerInstanceId &&
+              route
+                ? yield* Effect.gen(function* () {
+                    const endpoint = yield* route;
+                    if (!endpoint) return null;
+                    const deadline = yield* usageLimitResets.resetAt(
+                      input.event.driver,
+                      endpoint,
+                      selection.model,
+                    );
+                    // A checked-out project can change its Claude settings during a read.
+                    return deadline && (yield* route) === endpoint ? deadline : null;
+                  }).pipe(
+                    // An unavailable route must never swallow the original provider failure.
+                    Effect.timeout("5 seconds"),
+                    Effect.catchCause((cause) =>
+                      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(null),
+                    ),
+                  )
+                : null;
             return [
               ...dismissed,
               yield* makeDomainEvent(input, {
@@ -525,7 +559,10 @@ export const layer: Layer.Layer<
                   providerThreadId: input.event.providerThreadId,
                   providerTurnId: input.event.providerTurnId,
                   itemOrdinal: input.event.failureItemOrdinal,
-                  failure: input.event.failure,
+                  failure:
+                    resetAt && Date.parse(resetAt) > DateTime.toEpochMillis(occurredAt)
+                      ? { ...reported, resetAt }
+                      : reported,
                   ...(input.event.retry === undefined ? {} : { retry: input.event.retry }),
                   ...(input.event.retryStartedAt === undefined
                     ? {}
