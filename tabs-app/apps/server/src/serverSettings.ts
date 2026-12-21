@@ -14,6 +14,8 @@ import { createHash } from "node:crypto";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
   CLOUD_SPEECH_CREDENTIAL_STORED,
+  PROVIDER_SECRET_REDACTED,
+  normalizeCredentialAddress as credentialAddress,
   type CloudSpeechKeyInput,
   type CloudSpeechProvider,
   DEFAULT_TEXT_GENERATION_MODEL,
@@ -74,6 +76,13 @@ import {
 } from "@tabs/shared/serverSettings";
 import { validateBitbucketAccountEmail } from "@tabs/shared/sourceControl";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import {
+  credentialReads,
+  planProviderCredentials,
+  redactProviderConfig,
+  withProviderCredentials,
+} from "./provider/ProviderConfigSecrets.ts";
+import type { ProviderSecretName } from "./provider/ProviderSecretStore.ts";
 import { ManagedPolicy } from "./policy/ManagedPolicy.ts";
 import { disallowedDriverReason, disallowedSelectionReason } from "./policy/managedProviders.ts";
 import { applyManagedProviderLaunchSettings } from "./policy/runtimeModeLimit.ts";
@@ -189,7 +198,7 @@ function providerEnvironmentSecretName(input: {
  * real value lives in the secret store, mirroring provider environment
  * secrets. A client that sends the marker back means "keep what you have".
  */
-export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+export const SECRET_REDACTED = PROVIDER_SECRET_REDACTED;
 
 function textGeneratorSecretName(generatorId: string): string {
   return `text-generator-${Buffer.from(generatorId, "utf8").toString("base64url")}`;
@@ -348,7 +357,8 @@ function ensureSecretProviderWritesAllowed(
   return Effect.void;
 }
 
-export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
+export function redactServerSettingsForClient(input: ServerSettings): ServerSettings {
+  const settings = redactProviderConfig(input);
   const providerInstances = Object.fromEntries(
     Object.entries(settings.providerInstances).map(([instanceId, instance]) => [
       instanceId,
@@ -1085,9 +1095,21 @@ const make = Effect.gen(function* () {
       : loaded;
     // Only rewrite a file that decoded cleanly; an untrusted one stays for the user to repair.
     const migrated = settingsFileTrusted ? yield* moveInlineSourceControlTokens(folded) : folded;
-    if (migrated !== loaded) {
-      yield* writeSettingsAtomically(migrated, choices);
+    // Only migrate a trusted file. A write failure rolls back the private
+    // slots and leaves inline values recoverable in the original file.
+    const planned = settingsFileTrusted ? planProviderCredentials(migrated, migrated) : undefined;
+    if (planned && planned.changes.length > 0) {
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const rollback = yield* applyProviderEnvironmentSecretChanges(planned.changes);
+          yield* writeSettingsAtomically(planned.settings, choices).pipe(
+            Effect.tapError(() => rollback),
+          );
+        }),
+      );
+      return { settings: planned.settings, choices, trusted: true };
     }
+    if (migrated !== loaded) yield* writeSettingsAtomically(migrated, choices);
     return { settings: migrated, choices, trusted: settingsFileTrusted } satisfies StoredSettings;
   });
 
@@ -1104,6 +1126,21 @@ const make = Effect.gen(function* () {
   const { observeCommits, notifyCommit } = makeCommitObservers(
     writeSemaphore,
     getSettingsFromCache.pipe(Effect.map((stored) => effectiveSettings(stored))),
+  );
+
+  // Coalesce concurrent Keychain lookups during discovery. Cache misses briefly
+  // so an installation with no legacy entries pays no cost on a hot read.
+  const legacyCredentials = yield* Cache.makeWith<ProviderSecretName, string, never>(
+    (key) =>
+      Effect.tryPromise(async () => {
+        const { getProviderSecret } = await import("./provider/ProviderSecretStore.ts");
+        return (await getProviderSecret(key)) ?? "";
+      }).pipe(Effect.orElseSucceed(() => "")),
+    {
+      capacity: 8,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && !exit.value ? Duration.seconds(15) : Duration.zero,
+    },
   );
 
   const materializeProviderEnvironmentSecrets = (
@@ -1193,13 +1230,34 @@ const make = Effect.gen(function* () {
           );
         slot.write(sourceControl, Option.isSome(secret) ? textDecoder.decode(secret.value) : "");
       }
-      return {
-        ...settings,
-        providerInstances: providerInstances as ServerSettings["providerInstances"],
-        usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
-        textGenerators: textGenerators as ServerSettings["textGenerators"],
-        ...sourceControl,
-      };
+      const values = new Map<string, string>();
+      for (const slot of credentialReads(settings)) {
+        const stored = yield* secretStore
+          .get(slot.secretName)
+          .pipe(
+            Effect.mapError(
+              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
+            ),
+          );
+        // Only the historical default may use a legacy Keychain entry. A
+        // cleared slot contains zero bytes and suppresses this fallback.
+        const value = Option.isSome(stored)
+          ? textDecoder.decode(stored.value)
+          : slot.legacyKey && slot.value !== SECRET_REDACTED
+            ? yield* Cache.get(legacyCredentials, slot.legacyKey)
+            : "";
+        values.set(slot.secretName, value);
+      }
+      return withProviderCredentials(
+        {
+          ...settings,
+          providerInstances: providerInstances as ServerSettings["providerInstances"],
+          usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
+          textGenerators: textGenerators as ServerSettings["textGenerators"],
+          ...sourceControl,
+        },
+        values,
+      );
     });
 
   const materializeEffectiveSettings = (stored: StoredSettings) =>
@@ -1209,16 +1267,18 @@ const make = Effect.gen(function* () {
 
   const materializeChanges = (changes: Stream.Stream<StoredSettings>) =>
     changes.pipe(
-      Stream.mapEffect((stored) =>
+      // Never publish a stored redaction marker as a credential to consumers.
+      Stream.filterMapEffect((stored) =>
         materializeEffectiveSettings(stored).pipe(
-          Effect.catch((error: ServerSettingsError) =>
+          Effect.tapError((error) =>
             Effect.logWarning("failed to materialize provider environment secrets", {
               operation: error.operation,
               providerInstanceId: error.providerInstanceId,
               environmentVariable: error.environmentVariable,
               cause: error.cause,
-            }).pipe(Effect.as(effectiveSettings(stored))),
+            }),
           ),
+          Effect.result,
         ),
       ),
     );
@@ -1334,6 +1394,17 @@ const make = Effect.gen(function* () {
       const usageLimitSources: Record<string, UsageLimitSourceConfig> = {};
       for (const [sourceId, source] of Object.entries(next.usageLimitSources)) {
         const secretName = usageLimitSourceSecretName(sourceId);
+        const prior =
+          current.usageLimitSources[sourceId as keyof ServerSettings["usageLimitSources"]];
+        if (
+          source.managementKey === SECRET_REDACTED &&
+          credentialAddress(prior?.url) !== credentialAddress(source.url)
+        ) {
+          if (prior?.managementKey)
+            changes.push({ kind: "remove", secretName, operation: "remove-secret" });
+          usageLimitSources[sourceId] = { ...source, managementKey: "" };
+          continue;
+        }
         if (source.managementKey === SECRET_REDACTED) {
           usageLimitSources[sourceId] = source;
           continue;
@@ -1364,6 +1435,16 @@ const make = Effect.gen(function* () {
         const secretName = textGeneratorSecretName(generatorId);
         const previous = textGeneratorForSelection(current, ProviderInstanceId.make(generatorId));
         if (typeof generator.apiKey !== "string") {
+          if (
+            previous &&
+            typeof previous.apiKey !== "string" &&
+            previous.apiKey.provider === generator.apiKey.provider &&
+            previous.apiKey.reference === generator.apiKey.reference &&
+            credentialAddress(previous.baseUrl) !== credentialAddress(generator.baseUrl)
+          ) {
+            textGenerators[generatorId] = { ...generator, apiKey: "" };
+            continue;
+          }
           // A secret reference is not stored in the local secret store; remove any prior literal.
           const prevApiKey = previous?.apiKey;
           if (typeof prevApiKey === "string" && prevApiKey.length > 0) {
@@ -1374,8 +1455,15 @@ const make = Effect.gen(function* () {
         }
         let value = generator.apiKey;
         if (value === SECRET_REDACTED) {
-          const savedKey = previous?.baseUrl === generator.baseUrl ? previous.apiKey : "";
-          value = typeof savedKey === "string" && savedKey !== SECRET_REDACTED ? savedKey : "";
+          const savedKey =
+            credentialAddress(previous?.baseUrl) === credentialAddress(generator.baseUrl)
+              ? previous?.apiKey
+              : "";
+          if (savedKey === SECRET_REDACTED) {
+            textGenerators[generatorId] = generator;
+            continue;
+          }
+          value = typeof savedKey === "string" ? savedKey : "";
         }
         if (value.length === 0) {
           changes.push({ kind: "remove", secretName, operation: "remove-secret" });
@@ -1609,7 +1697,12 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        const persisted = yield* persistProviderEnvironmentSecrets(current, updated);
+        const accountCredentials = planProviderCredentials(current, updated, patch);
+        const persisted = yield* persistProviderEnvironmentSecrets(
+          current,
+          accountCredentials.settings,
+        );
+        persisted.changes.push(...accountCredentials.changes);
         const next = yield* normalizeServerSettings(persisted.settings);
         if (cloudSpeechKey !== undefined) {
           const { provider, key } = cloudSpeechKey;

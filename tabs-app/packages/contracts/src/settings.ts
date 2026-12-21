@@ -1099,7 +1099,7 @@ export const CodexSettings = makeProviderSettingsSchema(
         description:
           "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
         providerSettingsForm: {
-          placeholder: "~/.codex-t3/personal",
+          placeholder: "~/.codex-tabs/personal",
           clearWhenEmpty: "omit",
         },
       }),
@@ -1358,7 +1358,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "API key",
-        description: "Gemini or Vertex AI express key. Stored in plain text.",
+        description: "Gemini or Vertex AI express key. Stored separately on this machine.",
         providerSettingsForm: {
           control: "password",
           placeholder: "Optional",
@@ -1556,7 +1556,7 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Server password",
-        description: "Stored in plain text on disk.",
+        description: "Stored separately on this machine.",
         providerSettingsForm: {
           control: "password",
           placeholder: "Optional",
@@ -1605,6 +1605,7 @@ export const CopilotSettings = makeProviderSettingsSchema(
         title: "GitHub token",
         description: "Optional personal access token (PAT v2 with Copilot Requests permission).",
         providerSettingsForm: {
+          control: "password",
           placeholder: "github_pat_...",
           clearWhenEmpty: "omit",
         },
@@ -1627,6 +1628,7 @@ export const CopilotSettings = makeProviderSettingsSchema(
         title: "BYOK API key",
         description: "Optional API key for the configured BYOK provider.",
         providerSettingsForm: {
+          control: "password",
           placeholder: "sk-...",
           clearWhenEmpty: "omit",
         },
@@ -1674,7 +1676,7 @@ export const KiloSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Server password",
-        description: "Stored securely in the operating system credential store.",
+        description: "Stored separately on this machine.",
         providerSettingsForm: {
           control: "password",
           placeholder: "Optional",
@@ -1704,7 +1706,7 @@ export const DroidSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Factory API key",
-        description: "Stored securely in the operating system credential store.",
+        description: "Stored separately on this machine.",
         providerSettingsForm: {
           control: "password",
           placeholder: "fk-...",
@@ -1781,6 +1783,56 @@ export const OpenRouterSettings = makeProviderSettingsSchema(
   { order: ["apiKey", "baseUrl", "deepseekBinaryPath"] },
 );
 export type OpenRouterSettings = typeof OpenRouterSettings.Type;
+
+/** Client and disk marker. An unchanged marker can only retain an existing
+ * credential in the same slot on the same machine. */
+export const PROVIDER_SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+export interface ProviderCredentialField {
+  readonly key: string;
+  /** A saved credential is invalidated when this endpoint or service changes. */
+  readonly destination?: string;
+  readonly defaultDestination?: string;
+}
+
+/** Known config credentials for both built-in and additional accounts. Keep
+ * unknown drivers opaque. References use the SettingsSecretValue annotation. */
+export const providerCredentialFields = new Map<string, readonly ProviderCredentialField[]>([
+  ["antigravity", [{ key: "apiKey" }]],
+  ["droid", [{ key: "apiKey" }]],
+  [
+    "openrouter",
+    [{ key: "apiKey", destination: "baseUrl", defaultDestination: "https://openrouter.ai/api/v1" }],
+  ],
+  ["opencode", [{ key: "serverPassword", destination: "serverUrl" }]],
+  ["kilo", [{ key: "serverPassword", destination: "serverUrl" }]],
+  [
+    "copilot",
+    [
+      { key: "token", destination: "gheHost" },
+      { key: "byokApiKey", destination: "byokProvider" },
+    ],
+  ],
+]);
+
+export function providerCredentialDestination(
+  field: ProviderCredentialField,
+  config: Readonly<Record<string, unknown>>,
+): string {
+  if (!field.destination) return "";
+  const value = config[field.destination];
+  return normalizeCredentialAddress(
+    (typeof value === "string" ? value.trim() : "") || field.defaultDestination,
+  );
+}
+
+export function normalizeCredentialAddress(address: string | undefined) {
+  const raw = address?.trim() ?? "";
+  if (!URL.canParse(raw)) return raw;
+  const url = new URL(raw);
+  url.pathname = url.pathname.replace(/\/+$/u, "");
+  return url.href;
+}
 
 /**
  * A read-only quota source outside this environment's provider CLIs. The

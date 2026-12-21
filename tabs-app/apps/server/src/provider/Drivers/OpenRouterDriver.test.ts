@@ -5,9 +5,21 @@ import { describe, expect, it, vi } from "vitest";
 import { discoverOpenRouterModels } from "./OpenRouterDriver.ts";
 
 const settings = (apiKey: string) =>
-  Schema.decodeSync(OpenRouterSettings)({ apiKey, baseUrl: "https://openrouter.test/api/v1" });
+  Schema.decodeSync(OpenRouterSettings)({
+    enabled: true,
+    apiKey,
+    baseUrl: "https://openrouter.test/api/v1",
+  });
 
 describe("discoverOpenRouterModels", () => {
+  it("never checks a saved key while the account is disabled", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(
+      discoverOpenRouterModels({ ...settings("saved"), enabled: false }, fetchImpl),
+    ).resolves.toEqual({ kind: "disabled", models: [] });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("classifies an absent key as unauthenticated without making a request", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(discoverOpenRouterModels(settings(""), fetchImpl)).resolves.toEqual({
@@ -35,7 +47,10 @@ describe("discoverOpenRouterModels", () => {
     });
     expect(fetchImpl).toHaveBeenCalledWith(
       "https://openrouter.test/api/v1/models/user",
-      expect.objectContaining({ headers: { Authorization: "Bearer valid-key" } }),
+      expect.objectContaining({
+        headers: { Authorization: "Bearer valid-key" },
+        redirect: "error",
+      }),
     );
   });
 

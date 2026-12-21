@@ -12,13 +12,12 @@ import {
   type AcpSessionRuntimeShape,
   type AcpSpawnInput,
 } from "./AcpSessionRuntime.ts";
-import { getCopilotToken } from "../CopilotCredentialStore.ts";
 
 export const COPILOT_DEFAULT_AUTH_METHOD_ID = "copilot-login";
 export const COPILOT_DRIVER_KIND = "copilot" as ProviderDriverKind;
 
 export type CopilotAcpRuntimeCopilotSettings = Partial<
-  Pick<CopilotSettings, "binaryPath" | "gheHost" | "byokProvider" | "byokApiKey">
+  Pick<CopilotSettings, "token" | "binaryPath" | "gheHost" | "byokProvider" | "byokApiKey">
 >;
 
 export interface CopilotAcpRuntimeInput extends Omit<
@@ -47,8 +46,8 @@ export function buildCopilotEnvironment(
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
 
-  // Explicit token injection from the OS credential store (no settings-file or parent leakage).
-  const configuredToken = secureToken?.trim();
+  // Only the selected account can supply the token.
+  const configuredToken = copilotSettings?.token?.trim() || secureToken?.trim();
   if (configuredToken) {
     env.COPILOT_GITHUB_TOKEN = configuredToken;
     env.GH_TOKEN = configuredToken;
@@ -146,24 +145,10 @@ export const makeCopilotAcpRuntime = (
   input: CopilotAcpRuntimeInput,
 ): Effect.Effect<AcpSessionRuntimeShape, EffectAcpErrors.AcpError, Scope.Scope> =>
   Effect.gen(function* () {
-    const secureToken = yield* Effect.tryPromise(() => getCopilotToken()).pipe(
-      Effect.mapError(
-        (cause) =>
-          new EffectAcpErrors.AcpTransportError({
-            detail: "Failed to read the GitHub Copilot token from secure storage.",
-            cause,
-          }),
-      ),
-    );
     const acpContext = yield* Layer.build(
       AcpSessionRuntime.layer({
         ...input,
-        spawn: buildCopilotAcpSpawnInput(
-          input.copilotSettings,
-          input.cwd,
-          input.environment,
-          secureToken,
-        ),
+        spawn: buildCopilotAcpSpawnInput(input.copilotSettings, input.cwd, input.environment),
         authMethodId: resolveCopilotAuthMethodId(undefined, input.copilotSettings),
       }).pipe(
         Layer.provide(

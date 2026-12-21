@@ -1,5 +1,5 @@
 import { SettingsDivider, SettingsPageTitle } from "./SettingsLayout";
-import { isSecretReference, ProviderInstanceId, settingsSecretLiteral } from "@tabs/contracts";
+import { ProviderInstanceId } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
@@ -65,7 +65,7 @@ import { Switch } from "~/components/ui/switch";
 import { Badge } from "~/components/ui/badge";
 import { Collapsible, CollapsibleContent } from "~/components/ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { ProviderCredential } from "./ProviderCredential";
 import { toastManager } from "~/components/ui/toast";
 import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import {
@@ -113,7 +113,6 @@ interface InstallProviderSettings {
   binaryPlaceholder: string;
   binaryDescription: ReactNode;
   hasBinaryPath?: boolean;
-  hasApiKey?: boolean;
   installCommand?: string;
   homePathKey?: "codexHomePath";
   homePlaceholder?: string;
@@ -187,7 +186,6 @@ export const PROVIDER_SETTINGS: readonly InstallProviderSettings[] = [
     binaryPlaceholder: "droid",
     binaryDescription: "Path to the Factory Droid binary",
     installCommand: "curl -fsSL https://app.factory.ai/cli | sh",
-    hasApiKey: true,
   },
   {
     provider: "antigravity",
@@ -205,7 +203,6 @@ export const PROVIDER_SETTINGS: readonly InstallProviderSettings[] = [
     binaryDescription:
       "OpenRouter supplies models; the selected harness runs agent sessions. Git writing runs locally.",
     hasBinaryPath: false,
-    hasApiKey: true,
   },
   {
     provider: "pi",
@@ -697,7 +694,6 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         binaryDescription: providerSettings.binaryDescription,
         usesManagedCodex,
         hasBinaryPath: !usesManagedCodex && providerSettings.hasBinaryPath !== false,
-        hasApiKey: providerSettings.hasApiKey === true,
         homePathKey: usesManagedCodex ? undefined : providerSettings.homePathKey,
         homePlaceholder: providerSettings.homePlaceholder,
         homeDescription: providerSettings.homeDescription,
@@ -1360,59 +1356,15 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           </div>
                         ) : null}
 
-                        {providerCard.hasApiKey ? (
-                          <div className="border-t border-border/60 px-4 py-3 sm:px-5">
-                            <label className="block">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-medium text-foreground">API key</span>
-                                {"apiKey" in providerCard.providerConfig &&
-                                isSecretReference(providerCard.providerConfig.apiKey) ? (
-                                  <span className="max-w-[60%] truncate text-xs text-muted-foreground">
-                                    Read from {providerCard.providerConfig.apiKey.reference}
-                                  </span>
-                                ) : "apiKey" in providerCard.providerConfig &&
-                                  settingsSecretLiteral(providerCard.providerConfig.apiKey) ? (
-                                  <RedactedSensitiveText
-                                    value={settingsSecretLiteral(
-                                      providerCard.providerConfig.apiKey,
-                                    )}
-                                    ariaLabel={`Toggle ${providerDisplayName} API key visibility`}
-                                    revealTooltip="Click to reveal API key"
-                                    hideTooltip="Click to hide API key"
-                                  />
-                                ) : null}
-                              </div>
-                              <DebouncedSettingsInput
-                                aria-label={`${providerDisplayName} API key`}
-                                className="mt-1.5"
-                                type="password"
-                                value={
-                                  "apiKey" in providerCard.providerConfig
-                                    ? settingsSecretLiteral(providerCard.providerConfig.apiKey)
-                                    : ""
-                                }
-                                onPersist={(val) =>
-                                  updateSettings({
-                                    providers: {
-                                      [providerCard.provider]: {
-                                        apiKey: val,
-                                      },
-                                    },
-                                  })
-                                }
-                                placeholder={
-                                  providerCard.provider === "openrouter"
-                                    ? "sk-or-v1-..."
-                                    : "FACTORY_API_KEY"
-                                }
-                                spellCheck={false}
-                              />
-                              <span className="mt-1 block text-xs text-muted-foreground">
-                                Stored in the operating system credential store and never written to
-                                settings.json.
-                              </span>
-                            </label>
-                          </div>
+                        {providerCard.provider === "droid" ||
+                        providerCard.provider === "openrouter" ? (
+                          <ProviderCredential
+                            key={serverConfig?.environment.environmentId}
+                            driver={providerCard.provider}
+                            name={providerDisplayName}
+                            config={serverConfig}
+                            onConfig={setServerConfig}
+                          />
                         ) : null}
 
                         {/* Home path (Codex only) */}
@@ -1481,38 +1433,18 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                                   spellCheck={false}
                                 />
                                 <span className="mt-1 block text-xs text-muted-foreground">
-                                  Leave blank for github.com. Appends --host to terminal sign-in
-                                  automatically.
+                                  Leave blank for github.com. Changing hosts clears the saved GitHub
+                                  token.
                                 </span>
                               </label>
                             </div>
-                            <div className="border-t border-border/60 px-4 py-3 sm:px-5">
-                              <label htmlFor="provider-copilot-token" className="block">
-                                <span className="text-xs font-medium text-foreground">
-                                  GitHub Token (optional)
-                                </span>
-                                <DebouncedSettingsInput
-                                  id="provider-copilot-token"
-                                  type="password"
-                                  className="mt-1.5"
-                                  value={settings.providers.copilot?.token ?? ""}
-                                  onPersist={(val) =>
-                                    updateSettings({
-                                      providers: {
-                                        copilot: {
-                                          token: val,
-                                        },
-                                      },
-                                    })
-                                  }
-                                  placeholder="ghp_... or gho_... token"
-                                  spellCheck={false}
-                                />
-                                <span className="mt-1 block text-xs text-muted-foreground">
-                                  For token-based authentication instead of interactive web login.
-                                </span>
-                              </label>
-                            </div>
+                            <ProviderCredential
+                              key={serverConfig?.environment.environmentId}
+                              driver="copilot"
+                              name={providerDisplayName}
+                              config={serverConfig}
+                              onConfig={setServerConfig}
+                            />
                           </>
                         ) : null}
 

@@ -13,7 +13,6 @@ import {
   type AcpSessionRuntimeShape,
   type AcpSpawnInput,
 } from "./AcpSessionRuntime.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 
 export const DROID_DEFAULT_AUTH_METHOD_ID = "droid-login";
 export const DROID_DRIVER_KIND = "droid" as ProviderDriverKind;
@@ -38,9 +37,9 @@ export function buildDroidEnvironment(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...(baseEnv ?? process.env) };
 
-  // Explicit token injection from the OS credential store (no settings-file or parent leakage).
+  // Only the selected account can supply the key.
   const configuredToken =
-    secureToken?.trim() || settingsSecretLiteral(droidSettings?.apiKey).trim();
+    settingsSecretLiteral(droidSettings?.apiKey).trim() || secureToken?.trim();
   if (configuredToken) {
     env.FACTORY_API_KEY = configuredToken;
   } else {
@@ -119,24 +118,10 @@ export const makeDroidAcpRuntime = (
   input: DroidAcpRuntimeInput,
 ): Effect.Effect<AcpSessionRuntimeShape, EffectAcpErrors.AcpError, Scope.Scope> =>
   Effect.gen(function* () {
-    const secureToken = yield* Effect.tryPromise(() => getProviderSecret("droid.api-key")).pipe(
-      Effect.mapError(
-        (cause) =>
-          new EffectAcpErrors.AcpTransportError({
-            detail: "Failed to read the Factory API key from secure storage.",
-            cause,
-          }),
-      ),
-    );
     const acpContext = yield* Layer.build(
       AcpSessionRuntime.layer({
         ...input,
-        spawn: buildDroidAcpSpawnInput(
-          input.droidSettings,
-          input.cwd,
-          input.environment,
-          secureToken,
-        ),
+        spawn: buildDroidAcpSpawnInput(input.droidSettings, input.cwd, input.environment),
         authMethodId: resolveDroidAuthMethodId(undefined, input.droidSettings),
       }).pipe(
         Layer.provide(

@@ -49,7 +49,6 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   enrichProviderSnapshotWithVersionAdvisory,
@@ -139,13 +138,9 @@ const LegacyOpenCodeDriver: ProviderDriver<OpenCodeSettings, any> = {
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
-      const secureServerPassword = yield* Effect.tryPromise(() =>
-        getProviderSecret("opencode.server-password"),
-      ).pipe(Effect.orElseSucceed(() => null));
       const effectiveConfig = {
         ...config,
         enabled,
-        serverPassword: secureServerPassword ?? config.serverPassword,
       } satisfies OpenCodeSettings;
       const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
         ...(effectiveConfig.binaryPath ? { binaryPath: effectiveConfig.binaryPath } : {}),

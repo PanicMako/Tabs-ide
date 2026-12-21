@@ -36,3 +36,21 @@ Tabs checks the provider again after sign-in. Use **Check again** if the account
 or its models are still loading. In the composer, **Choose model** returns you
 to the picker. Your draft stays in place. **Manage sign-in** lets you change
 accounts or disconnect when the provider supports it.
+
+## Save or remove a coding key
+
+In **Connection**, choose **Add key** for OpenRouter or Droid, or **Add token**
+for GitHub Copilot. Enter the value and choose **Save**. A disabled account
+stays disabled. **Replace key** or **Replace token** opens a blank field.
+**Remove** asks for confirmation. Closing the form discards an unsaved value.
+
+Tabs keeps these keys in the selected server’s private files, separate from
+its settings file. The settings screen can show that a key is saved without
+reading it back. Changing the server address clears the saved key or vault
+reference. Re-enter it only after checking the destination. Older desktop
+Keychain entries can still supply an enabled default account at its original
+service. Removing a key in Tabs stops that fallback and leaves the original
+Keychain entry intact.
+
+OpenRouter for coding and [OpenRouter for dictation](voice-input.md) have
+separate credentials.

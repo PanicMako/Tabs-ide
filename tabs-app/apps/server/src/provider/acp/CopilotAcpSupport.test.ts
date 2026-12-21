@@ -223,3 +223,9 @@ describe("applyCopilotAcpModelSelection", () => {
     }),
   );
 });
+
+it("prefers this Copilot account over an older machine token", () => {
+  const env = buildCopilotEnvironment({ token: "this-account" }, { GH_TOKEN: "ambient" }, "old");
+  expect(env.COPILOT_GITHUB_TOKEN).toBe("this-account");
+  expect(env.GH_TOKEN).toBe("this-account");
+});

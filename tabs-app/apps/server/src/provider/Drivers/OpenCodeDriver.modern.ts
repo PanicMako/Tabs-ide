@@ -62,7 +62,6 @@ import {
 } from "../ProviderDriver.ts";
 import { withInstanceIdentity } from "./instanceIdentity.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
@@ -224,13 +223,9 @@ export const OpenCodeDriver: ProviderDriver<OpenCodeSettings, OpenCodeDriverEnv>
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
-      const secureServerPassword = yield* Effect.tryPromise(() =>
-        getProviderSecret("opencode.server-password"),
-      ).pipe(Effect.orElseSucceed(() => null));
       const effectiveConfig = {
         ...config,
         enabled,
-        serverPassword: secureServerPassword ?? config.serverPassword,
       } satisfies OpenCodeSettings;
       const runtimeProbe = yield* makeOpenCodeRuntimeProbe(
         probeOpenCodeRuntime(effectiveConfig, processEnv).pipe(

@@ -32,7 +32,6 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 import {
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
@@ -108,13 +107,9 @@ export const DroidDriver: ProviderDriver<DroidSettings, any> = {
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
-      const secureApiKey = yield* Effect.tryPromise(() => getProviderSecret("droid.api-key")).pipe(
-        Effect.orElseSucceed(() => null),
-      );
       const effectiveConfig = {
         ...config,
         enabled,
-        apiKey: secureApiKey ?? config.apiKey,
       } satisfies DroidSettings;
       const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
         DROID_MAINTENANCE,

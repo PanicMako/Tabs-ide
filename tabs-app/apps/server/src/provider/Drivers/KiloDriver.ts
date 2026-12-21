@@ -34,7 +34,6 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makePackageManagedProviderMaintenanceResolver,
@@ -114,13 +113,9 @@ export const KiloDriver: ProviderDriver<KiloSettings, any> = {
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
-      const secureServerPassword = yield* Effect.tryPromise(() =>
-        getProviderSecret("kilo.server-password"),
-      ).pipe(Effect.orElseSucceed(() => null));
       const effectiveConfig = {
         ...config,
         enabled,
-        serverPassword: secureServerPassword ?? config.serverPassword,
       } satisfies KiloSettings;
       const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
         binaryPath: effectiveConfig.binaryPath,

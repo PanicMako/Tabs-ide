@@ -25,7 +25,6 @@ import {
 } from "../ProviderDriver.ts";
 import { buildServerProvider } from "../providerSnapshot.ts";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "../providerMaintenance.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import { ProviderAdapterOpenSessionError } from "../../orchestration-v2/ProviderAdapter.ts";
 import { ProviderRuntimeGeneration } from "../ProviderRuntimeGeneration.ts";
@@ -39,6 +38,7 @@ export async function discoverOpenRouterModels(
   settings: OpenRouterSettings,
   fetchImpl: typeof fetch = fetch,
 ) {
+  if (!settings.enabled) return { kind: "disabled" as const, models: [] };
   const apiKey = settingsSecretLiteral(settings.apiKey).trim();
   if (!apiKey) return { kind: "missing" as const, models: [] };
   const baseUrl = (settings.baseUrl.trim() || "https://openrouter.ai/api/v1").replace(/\/+$/u, "");
@@ -46,6 +46,7 @@ export async function discoverOpenRouterModels(
   // privacy policy, and routing restrictions before Tabs filters capabilities.
   const response = await fetchImpl(`${baseUrl}/models/user`, {
     headers: { Authorization: `Bearer ${apiKey}` },
+    redirect: "error",
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
@@ -134,14 +135,10 @@ export const OpenRouterDriver: ProviderDriver<OpenRouterSettings, any> = {
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
-      const secureApiKey = yield* Effect.tryPromise(() =>
-        getProviderSecret("openrouter.api-key"),
-      ).pipe(Effect.orElseSucceed(() => null));
       const effectiveConfig = {
         ...config,
         harness: "deepseek" as const,
         enabled,
-        apiKey: secureApiKey ?? config.apiKey,
       } satisfies OpenRouterSettings;
       const generation = yield* ProviderRuntimeGeneration;
       const processEnv = mergeProviderInstanceEnvironment(environment);
@@ -243,7 +240,11 @@ export const OpenRouterDriver: ProviderDriver<OpenRouterSettings, any> = {
               presentation: { displayName: displayName || "OpenRouter" },
               enabled: effectiveConfig.enabled,
               checkedAt: new Date().toISOString(),
-              catalogStatus: discovery.kind === "authenticated" ? "ready" : "failed",
+              catalogStatus: !effectiveConfig.enabled
+                ? "empty"
+                : discovery.kind === "authenticated"
+                  ? "ready"
+                  : "failed",
               catalogSource: "openrouter-api",
               catalogCheckedAt: new Date().toISOString(),
               models: discovery.models,
@@ -257,26 +258,33 @@ export const OpenRouterDriver: ProviderDriver<OpenRouterSettings, any> = {
                       ? "warning"
                       : "error",
                 auth: {
-                  status: discovery.kind === "authenticated" ? "authenticated" : "unauthenticated",
+                  status:
+                    discovery.kind === "disabled"
+                      ? "unknown"
+                      : discovery.kind === "authenticated"
+                        ? "authenticated"
+                        : "unauthenticated",
                   ...(discovery.kind === "authenticated"
                     ? { type: "apiKey", label: "OpenRouter API Key (usage-based)" }
                     : {}),
                 },
-                ...(discovery.kind === "missing"
-                  ? { message: "OpenRouter API key is not configured." }
-                  : discovery.kind === "rejected"
-                    ? {
-                        message: `OpenRouter rejected the configured API key (HTTP ${discovery.status}).`,
-                      }
-                    : !engineIsReady(engine)
+                ...(discovery.kind === "disabled"
+                  ? { message: "Enable this account to check the connection." }
+                  : discovery.kind === "missing"
+                    ? { message: "OpenRouter API key is not configured." }
+                    : discovery.kind === "rejected"
                       ? {
-                          message:
-                            "Install DeepSeek Harness with npm install -g @deepseek-ai/dsh@0.2.1-rc.2, then set its executable path. Node.js 24.9 or newer is required.",
+                          message: `OpenRouter rejected the configured API key (HTTP ${discovery.status}).`,
                         }
-                      : {
-                          message:
-                            "Agent sessions use DeepSeek Harness with your OpenRouter API key.",
-                        }),
+                      : !engineIsReady(engine)
+                        ? {
+                            message:
+                              "Install DeepSeek Harness with npm install -g @deepseek-ai/dsh@0.2.1-rc.2, then set its executable path. Node.js 24.9 or newer is required.",
+                          }
+                        : {
+                            message:
+                              "Agent sessions use DeepSeek Harness with your OpenRouter API key.",
+                          }),
               },
             }),
           ),

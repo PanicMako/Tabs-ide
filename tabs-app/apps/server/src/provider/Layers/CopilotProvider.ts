@@ -31,7 +31,6 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "../providerMaintenance.ts";
 import { buildCopilotEnvironment } from "../acp/CopilotAcpSupport.ts";
-import { getCopilotToken } from "../CopilotCredentialStore.ts";
 
 export const COPILOT_PRESENTATION = {
   displayName: "GitHub Copilot",
@@ -184,7 +183,7 @@ export const discoverCopilotModelsViaAcp = (
 > =>
   Effect.gen(function* () {
     const executable = resolveCopilotExecutable(copilotSettings.binaryPath, environment);
-    const secureToken = yield* Effect.tryPromise(() => getCopilotToken());
+    const secureToken = copilotSettings.token?.trim();
     const client = new CopilotClient({
       connection: RuntimeConnection.forStdio({ path: executable }),
       workingDirectory: process.cwd(),

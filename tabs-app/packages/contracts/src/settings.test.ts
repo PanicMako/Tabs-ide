@@ -4,12 +4,20 @@ import * as Schema from "effect/Schema";
 import type { ProjectId } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
+  AntigravitySettings,
+  CopilotSettings,
+  DroidSettings,
+  OpenCodeSettings,
+  KiloSettings,
+  OpenRouterSettings,
   ClientSettingsSchema,
   ClientSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   resolveClaudeIdleCompaction,
+  providerCredentialFields,
+  providerCredentialDestination,
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
@@ -1334,4 +1342,29 @@ describe("Claude idle compaction settings", () => {
       }),
     ).toEqual({ providers: { claudeAgent: { idleCompaction: "default" } } });
   });
+});
+
+it("marks all provider credential inputs as passwords and binds them to their destination", () => {
+  const schemas: Record<string, { fields: Readonly<Record<string, Schema.Top>> }> = {
+    antigravity: AntigravitySettings,
+    droid: DroidSettings,
+    copilot: CopilotSettings,
+    opencode: OpenCodeSettings,
+    kilo: KiloSettings,
+    openrouter: OpenRouterSettings,
+  };
+  for (const [driver, fields] of providerCredentialFields) {
+    const schema = schemas[driver]!;
+    for (const { key } of fields) {
+      const field = schema.fields[key]!;
+      expect(Schema.resolveAnnotationsKey(field)?.providerSettingsForm?.control).toBe("password");
+    }
+  }
+  const field = providerCredentialFields.get("openrouter")![0]!;
+  expect(providerCredentialDestination(field, {})).toBe(
+    providerCredentialDestination(field, { baseUrl: "https://OPENROUTER.ai:443/api/v1/" }),
+  );
+  expect(providerCredentialDestination(field, {})).not.toBe(
+    providerCredentialDestination(field, { baseUrl: "https://openrouter.ai/another" }),
+  );
 });

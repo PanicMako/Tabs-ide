@@ -68,3 +68,12 @@ describe("buildDroidEnvironment", () => {
     }),
   );
 });
+
+it("prefers this Factory account over an older machine token", () => {
+  const env = buildDroidEnvironment(
+    { apiKey: "this-account" },
+    { FACTORY_API_KEY: "ambient" },
+    "old",
+  );
+  expect(env.FACTORY_API_KEY).toBe("this-account");
+});

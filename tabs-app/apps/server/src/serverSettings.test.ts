@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
   SecretProviderId,
+  UsageLimitSourceId,
   ServerSettingsPatch,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -9,6 +10,7 @@ import {
 import { assert, it } from "@effect/vitest";
 import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
 import { Effect, Exit, FileSystem, Layer, Option, Schema } from "effect";
+import * as PlatformError from "effect/PlatformError";
 import { vi } from "vitest";
 import { ServerConfig } from "./config";
 import {
@@ -21,7 +23,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 
 const keytarMock = vi.hoisted(() => ({
   deletePassword: vi.fn(async () => true),
-  getPassword: vi.fn(async () => null),
+  getPassword: vi.fn(async (): Promise<string | null> => null),
   setPassword: vi.fn(async () => undefined),
 }));
 
@@ -666,5 +668,343 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       assert.deepEqual(settings.sourceControlHosts.github.tokens, { [host]: "inline-secret" });
       assert.notInclude(yield* fs.readFileString(settingsPath), "inline-secret");
     }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+});
+
+// Adapted from T3 Code's settings regression tests. Copyright (c) 2026 T3 Tools Inc. MIT license.
+it.layer(NodeServices.layer)("provider configuration credentials", (it) => {
+  it.effect(
+    "restores the previous account and environment secrets after a failed replace or delete",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        let target: string | undefined;
+        const failing = FileSystem.FileSystem.of({
+          ...fs,
+          rename: (from, to) =>
+            target === to
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: to,
+                  }),
+                )
+              : fs.rename(from, to),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsService;
+          const id = ProviderInstanceId.make("write_failure");
+          const account = (key: string) => ({
+            driver: ProviderDriverKind.make("antigravity"),
+            config: { apiKey: "config-" + key },
+            environment: [{ name: "API_KEY", sensitive: true, value: "env-" + key }],
+          });
+          yield* service.updateProviderInstance({
+            operation: "create",
+            instanceId: id,
+            instance: account("kept"),
+          });
+          target = (yield* ServerConfig).settingsPath;
+          for (const mutation of [
+            { operation: "upsert", instanceId: id, instance: account("new") },
+            { operation: "remove", instanceId: id },
+          ] as const) {
+            const result = yield* service.updateProviderInstance(mutation).pipe(Effect.result);
+            assert.equal(result._tag, "Failure");
+            const saved = (yield* service.getSettings).providerInstances[id];
+            assert.deepEqual(saved?.config, { apiKey: "config-kept" });
+            assert.equal(saved?.environment?.[0]?.value, "env-kept");
+            assert.notInclude(yield* fs.readFileString(target), "-kept");
+          }
+        }).pipe(
+          Effect.provide(
+            makeServerSettingsLayer().pipe(
+              Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, failing)),
+            ),
+          ),
+        );
+      }),
+  );
+
+  it.effect.each([
+    ["preserves", true, "", "last-inline-test-token"],
+    ["replaces", false, "replacement-test-token", "replacement-test-token"],
+    ["clears", false, "", ""],
+  ] as const)(
+    "%s the effective inline secret when environment names repeat",
+    ([, redacted, value, expected]) =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const instanceId = ProviderInstanceId.make("personal");
+        const variable = (value: string) => ({ name: "API_TOKEN", sensitive: true, value });
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            providerInstances: {
+              personal: {
+                driver: "codex",
+                environment: [variable("first-test-token"), variable("last-inline-test-token")],
+                config: {},
+              },
+            },
+          }),
+        );
+        const view = redactServerSettingsForClient(yield* service.getSettings).providerInstances[
+          instanceId
+        ]!;
+        const next = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: {
+            ...view,
+            displayName: "Renamed",
+            environment: redacted ? view.environment! : [variable(value)],
+          },
+        });
+        assert.equal(next.providerInstances[instanceId]?.environment?.[0]?.value, expected);
+        assert.notInclude(yield* fs.readFileString(settingsPath), "-test-token");
+        const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+        const after = yield* ServerSettingsService.use((s) => s.getSettings).pipe(
+          Effect.provideContext(reloaded),
+        );
+        assert.equal(after.providerInstances[instanceId]?.environment?.[0]?.value, expected);
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("only returns public reference fields from generic configuration", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const instanceId = ProviderInstanceId.make("lab");
+      const reference = { provider: SecretProviderId.make("vault"), reference: "op://v/i/f" };
+      for (const [input, expected] of [
+        [{ ...reference, password: "never-show" }, reference],
+        [{ literal: "never-show" }, ""],
+      ] as const) {
+        const next = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: { driver: ProviderDriverKind.make("droid"), config: { apiKey: input } },
+        });
+        assert.deepEqual(
+          redactServerSettingsForClient(next).providerInstances[instanceId]?.config,
+          { apiKey: expected },
+        );
+        const fs = yield* FileSystem.FileSystem;
+        assert.notInclude(
+          yield* fs.readFileString((yield* ServerConfig).settingsPath),
+          "never-show",
+        );
+      }
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+  it.effect(
+    "isolates the default and named accounts, keeping the key out of files and client snapshots",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const { settingsPath, secretsDir } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const id = ProviderInstanceId.make("antigravity");
+        const work = ProviderInstanceId.make("work");
+        const driver = ProviderDriverKind.make("antigravity");
+        const initial = yield* service.updateSettings({
+          providers: {
+            antigravity: { apiKey: "default-token" },
+            copilot: { token: "github-token", byokApiKey: "byok-token" },
+            droid: { apiKey: "factory-token" },
+            kilo: { serverPassword: "kilo-token" },
+            openrouter: { apiKey: "router-token" },
+            opencode: { serverPassword: "server-token" },
+          },
+          providerInstances: {
+            [id]: { driver, config: { apiKey: "explicit-token" } },
+            [work]: { driver, config: { apiKey: "work-token", future: 42 } },
+          },
+        });
+        const client = redactServerSettingsForClient(initial);
+        const raw = yield* fs.readFileString(settingsPath);
+        for (const secret of [
+          "default",
+          "github",
+          "byok",
+          "factory",
+          "kilo",
+          "router",
+          "server",
+          "explicit",
+          "work",
+        ]) {
+          assert.include(JSON.stringify(initial), secret + "-token");
+          assert.notInclude(JSON.stringify(client), secret + "-token");
+          assert.notInclude(raw, secret + "-token");
+        }
+        assert.equal(client.providers.antigravity.apiKey, SECRET_REDACTED);
+        assert.deepEqual(client.providerInstances[work]?.config, {
+          apiKey: SECRET_REDACTED,
+          future: 42,
+        });
+        const renamed = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: work,
+          instance: { ...client.providerInstances[work]!, displayName: "Studio" },
+        });
+        assert.deepEqual(renamed.providerInstances[work]?.config, {
+          apiKey: "work-token",
+          future: 42,
+        });
+        const previous = yield* fs.readDirectory(secretsDir);
+        const reference = { provider: SecretProviderId.make("work"), reference: "op://V/I/F" };
+        const linked = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: work,
+          instance: { driver, config: { apiKey: reference } },
+        });
+        assert.deepEqual(redactServerSettingsForClient(linked).providerInstances[work]?.config, {
+          apiKey: reference,
+        });
+        assert.lengthOf(yield* fs.readDirectory(secretsDir), previous.length - 1);
+        yield* service.updateProviderInstance({ operation: "remove", instanceId: id });
+        assert.lengthOf(yield* fs.readDirectory(secretsDir), previous.length - 2);
+        const after = yield* service.getSettings;
+        assert.equal(after.providers.antigravity.apiKey, "default-token");
+        assert.deepEqual(after.providerInstances[work]?.config, { apiKey: reference });
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "migrates literal credentials from a trusted file, keeps a masked echo and clears it explicitly",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const id = ProviderInstanceId.make("lab");
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            projectSettingsFolded: true,
+            providers: { openrouter: { apiKey: "first-literal" } },
+            providerInstances: {
+              lab: { driver: "droid", config: { apiKey: "second-literal", extra: "retained" } },
+            },
+          }),
+        );
+        const loaded = yield* service.getSettings;
+        assert.equal(loaded.providers.openrouter.apiKey, "first-literal");
+        assert.deepEqual(loaded.providerInstances[id]?.config, {
+          apiKey: "second-literal",
+          extra: "retained",
+        });
+        assert.notInclude(yield* fs.readFileString(settingsPath), "-literal");
+        const echoed = yield* service.updateSettings({
+          providers: { openrouter: { apiKey: SECRET_REDACTED } },
+          providerInstances: redactServerSettingsForClient(loaded).providerInstances,
+        });
+        assert.equal(echoed.providers.openrouter.apiKey, "first-literal");
+        assert.deepEqual(echoed.providerInstances[id]?.config, {
+          apiKey: "second-literal",
+          extra: "retained",
+        });
+        const cleared = yield* service.updateSettings({
+          providers: { openrouter: { apiKey: "" } },
+        });
+        assert.equal(cleared.providers.openrouter.apiKey, "");
+        const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+        const after = yield* ServerSettingsService.use((s) => s.getSettings).pipe(
+          Effect.provideContext(reloaded),
+        );
+        assert.deepEqual(after.providerInstances[id]?.config, {
+          apiKey: "second-literal",
+          extra: "retained",
+        });
+        assert.equal(after.providers.openrouter.apiKey, "");
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "does not transfer a retained credential, reference, quota key or generator key to a different destination",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const url = "https://one.test/api",
+          changed = "https://two.test/api";
+        const hub = UsageLimitSourceId.make("hub"),
+          id = ProviderInstanceId.make("studio");
+        const ref = { provider: SecretProviderId.make("main"), reference: "op://v/i/f" };
+        const driver = ProviderDriverKind.make("openrouter");
+        const generator = {
+          kind: "anthropic" as const,
+          baseUrl: url,
+          enabled: true,
+          apiKey: "text-token",
+        };
+        const initial = yield* service.updateSettings({
+          providers: { opencode: { serverUrl: url, serverPassword: "first-token" } },
+          providerInstances: { [id]: { driver, config: { apiKey: ref, baseUrl: url } } },
+          usageLimitSources: {
+            [hub]: { kind: "cliproxy", url, managementKey: "hub-token", enabled: true },
+          },
+          textGenerators: { [id]: generator },
+        });
+        const echo = redactServerSettingsForClient(initial);
+        const same = yield* service.updateSettings({
+          providers: { opencode: { serverUrl: "https://ONE.test:443/api/" } },
+          textGenerators: { [id]: { ...echo.textGenerators[id]!, baseUrl: url + "/" } },
+          usageLimitSources: { [hub]: { ...echo.usageLimitSources[hub]!, url: url + "/" } },
+        });
+        assert.equal(same.providers.opencode.serverPassword, "first-token");
+        assert.equal(same.textGenerators[id]?.apiKey, "text-token");
+        assert.equal(same.usageLimitSources[hub]?.managementKey, "hub-token");
+        const moved = yield* service.updateSettings({
+          providers: { opencode: { serverUrl: changed } },
+          providerInstances: { [id]: { driver, config: { apiKey: ref, baseUrl: changed } } },
+          usageLimitSources: { [hub]: { ...echo.usageLimitSources[hub]!, url: changed } },
+          textGenerators: { [id]: { ...echo.textGenerators[id]!, baseUrl: changed } },
+        });
+        assert.equal(moved.providers.opencode.serverPassword, "");
+        assert.deepEqual(moved.providerInstances[id]?.config, { apiKey: "", baseUrl: changed });
+        assert.equal(moved.usageLimitSources[hub]?.managementKey, "");
+        assert.equal(moved.textGenerators[id]?.apiKey, "");
+        const replaced = yield* service.updateSettings({
+          providers: { opencode: { serverUrl: url, serverPassword: "new-token" } },
+        });
+        assert.equal(replaced.providers.opencode.serverPassword, "new-token");
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "only consults a legacy default credential for that enabled default and respects a clear",
+    () =>
+      Effect.gen(function* () {
+        keytarMock.getPassword.mockResolvedValue("legacy-key");
+        const service = yield* ServerSettingsService;
+        const id = ProviderInstanceId.make("studio");
+        const named = yield* service.updateProviderInstance({
+          operation: "create",
+          instanceId: id,
+          instance: { driver: ProviderDriverKind.make("droid"), enabled: true, config: {} },
+        });
+        assert.deepEqual(named.providerInstances[id]?.config, {});
+        const loaded = yield* service.updateSettings({ providers: { droid: { enabled: true } } });
+        assert.equal(loaded.providers.droid.apiKey, "legacy-key");
+        const cleared = yield* service.updateSettings({ providers: { droid: { apiKey: "" } } });
+        assert.equal(cleared.providers.droid.apiKey, "");
+        const changed = yield* service.updateSettings({
+          providers: { openrouter: { enabled: true, baseUrl: "https://different.test/v1" } },
+        });
+        assert.equal(changed.providers.openrouter.apiKey, "");
+        assert.equal(changed.providers.droid.apiKey, "");
+        const restored = yield* service.updateSettings({
+          providers: { openrouter: { baseUrl: "https://openrouter.ai/api/v1" } },
+        });
+        assert.equal(restored.providers.openrouter.apiKey, "");
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => keytarMock.getPassword.mockResolvedValue(null))),
+        Effect.provide(makeServerSettingsLayer()),
+      ),
   );
 });

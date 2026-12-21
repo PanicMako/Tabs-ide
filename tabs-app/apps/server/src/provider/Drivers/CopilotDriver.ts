@@ -34,7 +34,6 @@ import {
 } from "../ProviderDriver.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
-import { getProviderSecret } from "../ProviderSecretStore.ts";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   makeStaticProviderMaintenanceResolver,
@@ -100,13 +99,9 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, any> = {
         accentColor,
         continuationGroupKey: continuationIdentity.continuationKey,
       });
-      const secureByokApiKey = yield* Effect.tryPromise(() =>
-        getProviderSecret("copilot.byok-api-key"),
-      ).pipe(Effect.orElseSucceed(() => null));
       const effectiveConfig = {
         ...config,
         enabled,
-        byokApiKey: secureByokApiKey ?? config.byokApiKey,
       } satisfies CopilotSettings;
       const maintenanceCapabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
         binaryPath: effectiveConfig.binaryPath,
