@@ -772,6 +772,8 @@ export const ServerConfig = Schema.Struct({
   canStopClaudeWorkflow: Schema.optionalKey(Schema.Boolean),
   /** Whether the connected client may stop individual subagents. Absent on older servers. */
   canStopSubagent: Schema.optionalKey(Schema.Boolean),
+  /** Account setup may change executable paths, credentials and the provider environment. */
+  canManageProviders: Schema.optionalKey(Schema.Boolean),
   /** Whether the authenticated session can prepare triage on this environment. */
   canPrepareTriage: Schema.optionalKey(Schema.Boolean),
   /** Whether the server supports older-settled shell paging and exact counts. */

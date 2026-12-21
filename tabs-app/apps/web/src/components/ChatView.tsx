@@ -176,6 +176,8 @@ import { ChatFindBar, type ChatFindHistory } from "./ChatFindBar";
 import { useAtomValue } from "@effect/atom-react";
 import { useShallow } from "zustand/react/shallow";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -514,6 +516,7 @@ import {
 } from "./chat/multipleModelDraft";
 import { MultipleModelStrip, modelTargetName } from "./chat/MultipleModelStrip";
 import { AVAILABLE_PROVIDER_OPTIONS } from "./chat/ProviderModelPicker";
+import { canSetUpProvider } from "./settings/providerSetupConnection";
 import { CompactModelPicker } from "./chat/CompactModelPicker";
 import { ModeAccessPicker } from "./chat/ModeAccessPicker";
 import { FusedModelPicker } from "./chat/FusedModelPicker";
@@ -623,6 +626,12 @@ import {
   claimsMachineMention,
   resolveMentionAtSend,
 } from "./remoteMachines/agents/mentionRegistry";
+
+const ComposerAddProviderDialog = lazy(() =>
+  import("./chat/ComposerAddProviderDialog").then(({ ComposerAddProviderDialog }) => ({
+    default: ComposerAddProviderDialog,
+  })),
+);
 
 const noop = () => {};
 
@@ -1054,6 +1063,8 @@ export default function ChatView({
   );
   const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const [providerSetupFor, setProviderSetupFor] = useState<string | null>(null);
+  const [browseAccount, setBrowseAccount] = useState<ProviderPickerKind | null>(null);
   // Tracks whether the user explicitly dismissed the sidebar for the active turn.
   const planSidebarDismissedForTurnRef = useRef<string | null>(null);
   // When set, the thread-change reset effect will open the sidebar instead of closing it.
@@ -1839,6 +1850,10 @@ export default function ChatView({
     null,
   );
   const projectionKey = JSON.stringify([environmentId, activeThreadId]);
+  useEffect(() => {
+    setProviderSetupFor(null);
+    setBrowseAccount(null);
+  }, [projectionKey]);
   const streamingAssistantText = useMemo(createStreamingAssistantText, [projectionKey]);
   const [cachedHistory, setCachedHistory] = useState<{
     key: string;
@@ -8758,11 +8773,21 @@ export default function ChatView({
     composerProviderState.ultrathinkActive && <UltrathinkComposerBanner />
   );
   // A narrow composer (side chat, split panes) takes the compact picker; otherwise the full one.
+  const accountSetupProps = {
+    onOpenChange: (open: boolean) => {
+      if (!open) setBrowseAccount(null);
+      setIsComposerModelPickerOpen(open);
+    },
+    browseAccount,
+    ...(canSetUpProvider(serverConfigQuery.data, environmentId)
+      ? { onAddProvider: () => setProviderSetupFor(projectionKey) }
+      : {}),
+  };
   const composerModelSlot = isComposerFooterCompact ? (
     <CompactModelPicker
       environmentId={environmentId}
       open={isComposerModelPickerOpen}
-      onOpenChange={setIsComposerModelPickerOpen}
+      {...accountSetupProps}
       provider={selectedProvider}
       model={selectedModelForPickerWithCustomFallback}
       lockedProvider={null}
@@ -8782,7 +8807,7 @@ export default function ChatView({
     <FusedModelPicker
       environmentId={environmentId}
       open={isComposerModelPickerOpen}
-      onOpenChange={setIsComposerModelPickerOpen}
+      {...accountSetupProps}
       provider={selectedProvider}
       model={selectedModelForPickerWithCustomFallback}
       lockedProvider={null}
@@ -9766,6 +9791,21 @@ export default function ChatView({
       data-issue-project={activeProject?.id}
       className="chat-workspace-root relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
+      {providerSetupFor === projectionKey && serverConfigQuery.data ? (
+        <Suspense fallback={null}>
+          <ComposerAddProviderDialog
+            key={projectionKey}
+            config={serverConfigQuery.data}
+            environmentId={environmentId}
+            onClose={() => setProviderSetupFor(null)}
+            onBrowse={(instanceId) => {
+              setProviderSetupFor(null);
+              setBrowseAccount(String(instanceId) as ProviderPickerKind);
+              setIsComposerModelPickerOpen(true);
+            }}
+          />
+        </Suspense>
+      ) : null}
       {/* Top bar — hidden in the compact side-chat embed (the Code tab provides
           its own chrome; the branch/github/terminal/diff tools live in Agents). */}
       {compact ? null : (

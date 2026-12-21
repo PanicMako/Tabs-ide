@@ -3151,6 +3151,7 @@ const layerWsRpc = (
               shellThreadFamilies: true,
               canStopClaudeWorkflow: currentSession.scopes.includes(AuthOrchestrationOperateScope),
               canStopSubagent: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+              canManageProviders: RpcAuthorization.canManageProviders(currentSession.scopes),
               canPrepareTriage:
                 Option.isSome(scratchWorkspaceRoot) &&
                 currentSession.scopes.includes(AuthOrchestrationOperateScope),

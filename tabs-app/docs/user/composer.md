@@ -38,6 +38,27 @@ even when you change the selection for your next message.
 See [What carries over when you switch](portable-handoffs.md) for details on
 history, context limits and starting fresh with `/clear`.
 
+## Add an account from a draft
+
+Open the model picker and choose **+ Add provider** at the end of the
+account list. With the keyboard, move to the accounts, press **End**, then
+**Enter**. Check the machine name at the top. Adding an account requires
+permission to manage settings on that machine and to operate its threads.
+Older servers may offer setup only from their own Settings.
+
+1. Choose a provider, name the account and optionally pick a colour.
+2. For Codex or Claude, use a separate login folder. The suggested folder
+   follows the account ID until you edit the path. **Advanced** lets you
+   change the ID or point to a specific CLI.
+3. Choose **Add**. If the account is ready, **Choose model** opens its
+   catalog. Closing it keeps your current account and draft. You can sign
+   in from **Settings → Providers** on the machine that owns the account.
+
+**Browse ACP registry** contacts the registry through the chosen machine.
+**Use your own command** runs an installed ACP agent on that machine.
+Only add commands you trust. If the connection changes during setup, reopen
+the picker and check the account list before trying again.
+
 ## Organize your models
 
 In **Settings → Providers**, open **Models** for a provider. You can hide

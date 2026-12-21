@@ -27,6 +27,7 @@ import {
   ChevronDownIcon,
   LayersIcon,
   PinIcon,
+  PlusIcon,
   SearchIcon,
   StarIcon,
   XIcon,
@@ -126,6 +127,8 @@ const TRACK_PADDING_PX = 20;
 
 interface FusedModelPickerProps extends MultipleModelPickerProps {
   environmentId?: string | undefined;
+  onAddProvider?: () => void;
+  browseAccount?: ProviderPickerKind | null;
   provider: ProviderPickerKind;
   model: ModelSlug;
   lockedProvider: ProviderPickerKind | null;
@@ -325,11 +328,14 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     if (selectedTab && providerOptions.some((o) => o.value === selectedTab)) {
       return selectedTab;
     }
+    if (props.browseAccount && providerOptions.some((o) => o.value === props.browseAccount)) {
+      return props.browseAccount;
+    }
     if (providerOptions.some((o) => o.value === props.provider)) {
       return props.provider;
     }
     return providerOptions[0]?.value ?? props.provider;
-  }, [selectedTab, props.lockedProvider, props.provider, providerOptions]);
+  }, [selectedTab, props.lockedProvider, props.provider, props.browseAccount, providerOptions]);
   const activeProvider = props.lockedProvider ?? props.provider;
 
   const collisionPadding = useMemo(() => ({ top: 12, right: 16, bottom: 12, left: 16 }), []);
@@ -999,6 +1005,14 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                         )}
                       >
                         <OptionIcon aria-hidden="true" className="size-5" />
+                        {account?.accent && (
+                          <span
+                            aria-hidden
+                            data-account-accent
+                            className="absolute -left-0.5 top-0.5 size-2 rounded-full ring-2 ring-popover"
+                            style={{ backgroundColor: account.accent }}
+                          />
+                        )}
                         {account && account.total > 1 ? (
                           <span
                             aria-hidden="true"
@@ -1022,6 +1036,27 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                   </Tooltip>
                 );
               })}
+              {props.onAddProvider && !props.lockedProvider ? (
+                <Tooltip>
+                  <TooltipTrigger className="inline-flex shrink-0" render={<span />}>
+                    <button
+                      type="button"
+                      data-picker-account=""
+                      aria-label="Add provider"
+                      onClick={() => {
+                        setIsOpen(false);
+                        props.onAddProvider?.();
+                      }}
+                      className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring"
+                    >
+                      <PlusIcon aria-hidden className="size-4" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipPopup side="right" className="text-xs">
+                    Add provider
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
             </div>
           )}
 

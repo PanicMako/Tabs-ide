@@ -130,6 +130,27 @@ afterEach(() => {
 });
 
 describe("wsNativeApi", () => {
+  it("never queues account writes or agent preparation for the next socket", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const providerInstanceMutation = {
+      operation: "remove" as const,
+      instanceId: ProviderInstanceId.make("codex_work"),
+    };
+    await api.server.mutateProviderInstance(providerInstanceMutation);
+    await api.server.prepareAcpRegistryAgent({ agentId: "fixture" });
+    expect(requestMock).toHaveBeenCalledWith(
+      WS_METHODS.serverUpdateSettings,
+      { patch: {}, providerInstanceMutation },
+      { connectedOnly: true },
+    );
+    expect(requestMock).toHaveBeenCalledWith(
+      WS_METHODS.serverPrepareAcpRegistryAgent,
+      { agentId: "fixture" },
+      { connectedOnly: true },
+    );
+  });
+
   it("sends publish through the selected transport with time for the initial push", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();

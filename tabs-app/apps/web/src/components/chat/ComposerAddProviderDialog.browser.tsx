@@ -1,0 +1,238 @@
+import "../../index.css";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, type ServerConfig } from "@tabs/contracts";
+import { expect, test, vi, beforeEach } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { serverQueryKeys } from "../../lib/serverReactQuery";
+import { makeTestServerProvider } from "../../test/serverProviderFixture";
+import { ComposerAddProviderDialog } from "./ComposerAddProviderDialog";
+import { canSetUpProvider } from "../settings/providerSetupConnection";
+
+const host = vi.hoisted(() => ({
+  api: {
+    server: {
+      getConfig: vi.fn(),
+      mutateProviderInstance: vi.fn(),
+      searchAcpRegistry: vi.fn(),
+      prepareAcpRegistryAgent: vi.fn(),
+    },
+  },
+  generation: 0,
+  disconnected: null as (() => void) | null,
+}));
+vi.mock("../../connection/environmentApiRegistry", async (original) => ({
+  ...(await original<typeof import("../../connection/environmentApiRegistry")>()),
+  getPrimaryEnvironmentId: () => "desktop",
+  connectedEnvironmentApi: (id: string) => (id === "office" ? host.api : null),
+  bindConnectedRemoteEnvironment: (id: string) => {
+    const generation = host.generation;
+    return id !== "office"
+      ? null
+      : {
+          isCurrent: () => host.generation === generation,
+          onDisconnect: (fn: () => void) => {
+            host.disconnected = fn;
+            return () => {
+              host.disconnected = null;
+            };
+          },
+        };
+  },
+}));
+
+const config = {
+  environment: { environmentId: EnvironmentId.make("office"), label: "Office Mac" },
+  canManageProviders: true,
+  settings: {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      codex_studio: { driver: "codex", displayName: "Studio", enabled: false },
+    },
+  },
+  providers: [makeTestServerProvider({ displayName: "Personal" })],
+} as unknown as ServerConfig;
+
+const button = (name: string | RegExp) =>
+  page.getByRole("button", { name, exact: typeof name === "string" });
+const nameField = () => page.getByRole("textbox", { name: "Name", exact: true });
+const folder = () => page.getByRole("textbox", { name: "Account folder" });
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  host.api.server.getConfig.mockResolvedValue(config);
+  host.api.server.mutateProviderInstance.mockResolvedValue(DEFAULT_SERVER_SETTINGS);
+});
+
+async function setup() {
+  const client = new QueryClient();
+  const onClose = vi.fn();
+  const onBrowse = vi.fn();
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <ComposerAddProviderDialog
+        config={config}
+        environmentId="office"
+        onClose={onClose}
+        onBrowse={onBrowse}
+      />
+    </QueryClientProvider>,
+  );
+  await expect.element(page.getByText("Office Mac")).toBeVisible();
+  return { client, onClose, onBrowse, view };
+}
+
+test("adds a named account to the verified machine, restores edits and browses only on request", async () => {
+  const { client, onBrowse } = await setup();
+  expect(canSetUpProvider(config, "desktop")).toBe(false);
+  expect(canSetUpProvider(config, "office")).toBe(true);
+  expect(canSetUpProvider({ ...config, canManageProviders: false }, "office")).toBe(false);
+  await button(/^Codex/).click();
+  await nameField().fill("المكتب Studio");
+  expect(getComputedStyle(nameField().element()).direction).toBe("rtl");
+  await expect.element(folder()).toHaveValue("~/.codex-tabs/codex_studio-2");
+  await button(/Violet for/).click();
+  await button("Advanced").click();
+  const id = page.getByRole("textbox", { name: "Instance ID" });
+  await id.fill("codex_studio");
+  await expect.element(button("Add")).toBeDisabled();
+  await id.fill("codex_new");
+  await expect.element(folder()).toHaveValue("~/.codex-tabs/codex_new");
+  await folder().fill("~/separate");
+  await nameField().fill("Studio");
+  await button("Back").click();
+  await button(/^Claude/).click();
+  await expect.element(folder()).toHaveValue("~/.claude-tabs/claudeAgent_claude");
+  await button("Back").click();
+  await button(/^Codex/).click();
+  await expect.element(button("Violet for Studio")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(folder()).toHaveValue("~/separate");
+  const after = {
+    ...config,
+    providers: [
+      ...config.providers,
+      makeTestServerProvider({
+        instanceId: "codex_new",
+        driver: "codex",
+        displayName: "Studio",
+        models: [{ slug: "fixture", name: "Fixture", capabilities: null, isCustom: false }],
+      }),
+    ],
+  };
+  host.api.server.getConfig.mockResolvedValueOnce(config).mockResolvedValueOnce(after);
+  await button("Add").click();
+  await expect.element(button("Choose model")).toBeVisible();
+  expect(host.api.server.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
+    operation: "create",
+    instanceId: "codex_new",
+    instance: expect.objectContaining({
+      driver: "codex",
+      displayName: "Studio",
+      accentColor: "#8465d6",
+      config: expect.objectContaining({ shadowHomePath: "~/separate" }),
+    }),
+  });
+  expect(host.api.server.searchAcpRegistry).not.toHaveBeenCalled();
+  expect(client.getQueryData(serverQueryKeys.config("desktop"))).toBeUndefined();
+  expect(client.getQueryData(serverQueryKeys.config("office"))).toEqual(after);
+  expect(onBrowse).not.toHaveBeenCalled();
+  await button("Choose model").click();
+  expect(onBrowse).toHaveBeenCalledExactlyOnceWith("codex_new");
+});
+
+test("rejects replacement connections, revoked access, and an owner mismatch before creating", async () => {
+  const { onBrowse } = await setup();
+  await button(/^Codex/).click();
+  host.api.server.getConfig.mockResolvedValueOnce({ ...config, canManageProviders: false });
+  await button("Add").click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("no longer available");
+  host.api.server.getConfig.mockResolvedValueOnce({
+    ...config,
+    environment: { environmentId: "desktop" },
+  });
+  await button("Add").click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("no longer available");
+  host.generation++;
+  host.disconnected?.();
+  await expect.element(page.getByText("Account setup unavailable")).toBeVisible();
+  expect(host.api.server.mutateProviderInstance).not.toHaveBeenCalled();
+  expect(onBrowse).not.toHaveBeenCalled();
+});
+
+test("drops a late preflight result after leaving the initiating composer", async () => {
+  const { view, onBrowse } = await setup();
+  await button(/^Claude/).click();
+  let resolve!: (value: ServerConfig) => void;
+  const preflight = new Promise<ServerConfig>((done) => {
+    resolve = done;
+  });
+  host.api.server.getConfig.mockReturnValueOnce(preflight);
+  await button("Add").click();
+  await expect.element(button(/Adding/)).toBeDisabled();
+  await view.unmount();
+  resolve(config);
+  await preflight;
+  await Promise.resolve();
+  expect(host.api.server.mutateProviderInstance).not.toHaveBeenCalled();
+  expect(onBrowse).not.toHaveBeenCalled();
+});
+
+test("keeps long registry queries bounded, clears with Escape and ignores IME Enter", async () => {
+  const { onClose } = await setup();
+  host.api.server.searchAcpRegistry.mockResolvedValue({ agents: [] });
+  await button("Browse ACP registry").click();
+  const query = page.getByRole("textbox", { name: "Find a provider or agent" });
+  await query.fill("a".repeat(150));
+  await expect.element(query).toHaveValue("a".repeat(120));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(query).toHaveValue("");
+  expect(onClose).not.toHaveBeenCalled();
+  await button(/^Claude/).click();
+  await nameField().fill("المكتب");
+  await expect.element(folder()).toHaveValue("~/.claude-tabs/claudeAgent_account");
+  nameField()
+    .element()
+    .dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      }),
+    );
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(host.api.server.getConfig).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(/provider is starting/)).toBeVisible();
+  expect(host.api.server.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ instanceId: "claudeAgent_account" }),
+  );
+});
+
+test("scopes ACP preparation to the same owner and never loads untrusted registry artwork", async () => {
+  await setup();
+  const agent = {
+    id: "orchard",
+    name: "Orchard",
+    version: "1",
+    description: "Local agent",
+    icon: "https://untrusted.invalid/pixel",
+  };
+  host.api.server.searchAcpRegistry.mockResolvedValue({ agents: [agent] });
+  host.api.server.prepareAcpRegistryAgent.mockResolvedValue({ ...agent, distribution: "binary" });
+  await button("Browse ACP registry").click();
+  await expect.element(page.getByText("Local agent")).toBeVisible();
+  expect(document.querySelector('img[src*="untrusted"]')).toBeNull();
+  await button("Add").click();
+  await expect.element(nameField()).toHaveValue("Orchard");
+  expect(host.api.server.prepareAcpRegistryAgent).toHaveBeenCalledWith({ agentId: "orchard" });
+  await button("Add").click();
+  await expect.element(page.getByText(/provider is starting/)).toBeVisible();
+  expect(host.api.server.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
+    operation: "create",
+    instanceId: "acpRegistry_orchard",
+    instance: expect.objectContaining({
+      config: { source: "registry", agentId: "orchard", distribution: "auto" },
+    }),
+  });
+});

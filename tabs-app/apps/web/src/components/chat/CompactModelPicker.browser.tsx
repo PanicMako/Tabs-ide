@@ -69,6 +69,30 @@ function mount(onModel = vi.fn(), onOptions = vi.fn()) {
 }
 
 describe("CompactModelPicker", () => {
+  it("opens setup from the end of the account rail without selecting a model", async () => {
+    const add = vi.fn();
+    const choose = vi.fn();
+    await render(
+      <CompactModelPicker
+        provider="claudeAgent"
+        model="claude-opus-4-6"
+        lockedProvider={null}
+        providers={PROVIDERS}
+        modelOptionsByProvider={OPTIONS}
+        onProviderModelChange={choose}
+        onAddProvider={add}
+      />,
+    );
+    await page.getByRole("button", { name: /Claude Opus/ }).click();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{End}");
+    const action = page.getByRole("button", { name: "Add provider" });
+    await expect.element(action).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(add).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
+    await expect.element(action).not.toBeInTheDocument();
+  });
+
   it("finds the only account by its saved name and keeps the full label accessible", async () => {
     await render(
       <CompactModelPicker

@@ -1133,13 +1133,17 @@ export function createWsNativeApi(options?: {
         transport.request(WS_METHODS.serverListTextGeneratorModels, input),
       checkOtlpEndpoint: (input) => transport.request(WS_METHODS.serverCheckOtlpEndpoint, input),
       mutateProviderInstance: (providerInstanceMutation) =>
-        transport.request(WS_METHODS.serverUpdateSettings, {
-          patch: {},
-          providerInstanceMutation,
-        }),
+        transport.request(
+          WS_METHODS.serverUpdateSettings,
+          {
+            patch: {},
+            providerInstanceMutation,
+          },
+          { connectedOnly: true },
+        ),
       searchAcpRegistry: (input) => transport.request(WS_METHODS.serverSearchAcpRegistry, input),
       prepareAcpRegistryAgent: (input) =>
-        transport.request(WS_METHODS.serverPrepareAcpRegistryAgent, input),
+        transport.request(WS_METHODS.serverPrepareAcpRegistryAgent, input, { connectedOnly: true }),
       discoverSourceControl: () => transport.request(WS_METHODS.serverDiscoverSourceControl),
       checkSecretSource: (source) =>
         transport.request(WS_METHODS.serverCheckSecretSource, { source }),

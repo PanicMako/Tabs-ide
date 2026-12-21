@@ -28,7 +28,7 @@ import { toastManager } from "../ui/toast";
 import { AddProviderDialog } from "./AddProviderDialog";
 import { ProviderAccentPicker } from "./ProviderAccentPicker";
 import { withProviderAccent } from "./providerAccent";
-import { instanceLoginCommand } from "./addProvider.logic";
+import { instanceLoginCommand, providerSetupAccounts } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
 import { AntigravityAccount } from "./AntigravityAccount";
 import { CodexSavedSignIns } from "./CodexSavedSignIns";
@@ -36,6 +36,8 @@ import { getDriverOption } from "./providerDriverMeta";
 import { managedProviderFields, managedProviderFieldLabels } from "./providerSettings.shared";
 import { ProviderEnvironmentDialog } from "./ProviderEnvironmentDialog";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
+
+const primaryProviderRegistry = () => ensureNativeApi().server;
 
 const ACP_DRIVER = ProviderDriverKind.make("acpRegistry");
 
@@ -134,15 +136,6 @@ export function CustomAgentProviders(props: {
     ([instanceId, instance]) =>
       instance.driver === ACP_DRIVER || instanceId !== defaultInstanceIdForDriver(instance.driver),
   );
-  const labelsByDriver: Record<string, string[]> = {};
-  for (const provider of props.serverProviders) {
-    if (provider.displayName) (labelsByDriver[provider.driver] ??= []).push(provider.displayName);
-  }
-  const hasSignedInAccount = (driver: string) =>
-    props.serverProviders.some(
-      (provider) => provider.driver === driver && provider.auth.status === "authenticated",
-    );
-
   const run = (action: () => Promise<void>, failure: string) =>
     action().catch((error) =>
       toastManager.add({
@@ -313,36 +306,31 @@ export function CustomAgentProviders(props: {
           onClose={() => setEditingEnvironment(null)}
         />
       ) : null}
-      <AddProviderDialog
-        open={dialogOpen}
-        managedPolicy={props.managedPolicy}
-        onOpenChange={setDialogOpen}
-        instances={props.instances}
-        labelsByDriver={labelsByDriver}
-        hasSignedInAccount={hasSignedInAccount}
-        takenIds={
-          new Set([
-            ...Object.keys(props.instances),
-            ...props.serverProviders.map((provider) => provider.instanceId),
-          ])
-        }
-        onCreate={async (instanceId, instance) => {
-          let created = false;
-          await run(
-            () =>
-              mutate({
-                operation: "create",
-                instanceId: ProviderInstanceId.make(instanceId),
-                instance,
-              }).then(() => {
-                created = true;
-                setDialogOpen(false);
-              }),
-            "Could not add provider",
-          );
-          return created;
-        }}
-      />
+      {dialogOpen ? (
+        <AddProviderDialog
+          open
+          getRegistry={primaryProviderRegistry}
+          managedPolicy={props.managedPolicy}
+          onOpenChange={setDialogOpen}
+          {...providerSetupAccounts(props.instances, props.serverProviders)}
+          onCreate={async (instanceId, instance) => {
+            let created = false;
+            await run(
+              () =>
+                mutate({
+                  operation: "create",
+                  instanceId: ProviderInstanceId.make(instanceId),
+                  instance,
+                }).then(() => {
+                  created = true;
+                  setDialogOpen(false);
+                }),
+              "Could not add provider",
+            );
+            return created;
+          }}
+        />
+      ) : null}
       <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
         <DialogPopup className="max-w-sm">
           <DialogHeader>

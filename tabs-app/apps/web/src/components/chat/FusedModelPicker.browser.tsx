@@ -449,6 +449,50 @@ test("shows all ten providers, permits a live retry after a status error, and la
   await screen.unmount();
 });
 
+test("previews a newly added account with its accent and closes before setup", async () => {
+  const add = vi.fn();
+  const choose = vi.fn();
+  const models = [{ slug: "local", name: "Local", isCustom: false, capabilities: null }];
+  const view = await render(
+    <FusedModelPicker
+      provider="codex"
+      lockedProvider={null}
+      model="local"
+      providers={[
+        makeTestServerProvider({ models }),
+        makeTestServerProvider({
+          instanceId: "team",
+          driver: "codex",
+          displayName: "Studio",
+          accentColor: "#8465d6",
+          models,
+        }),
+      ]}
+      browseAccount={"team" as import("../../session-logic").ProviderPickerKind}
+      onAddProvider={add}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={choose}
+      onModelOptionsChange={vi.fn()}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: /Local/ }).click();
+    await expect.element(page.getByRole("heading", { name: "Studio 2" })).toBeVisible();
+    const item = page.getByRole("button", { name: "Studio 2", exact: true });
+    expect(
+      getComputedStyle(item.element().querySelector("[data-account-accent]")!).backgroundColor,
+    ).toBe("rgb(132, 101, 214)");
+    const action = page.getByRole("button", { name: "Add provider" });
+    await action.click();
+    expect(add).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
+    await expect.element(action).not.toBeInTheDocument();
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("keeps a long, right-to-left default account name within the heading", async () => {
   const displayName = "فريق العمل " + "Studio ".repeat(24).trim();
   const view = await render(

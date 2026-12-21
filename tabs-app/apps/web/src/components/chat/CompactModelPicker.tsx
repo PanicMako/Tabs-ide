@@ -14,7 +14,7 @@ import {
 } from "@tabs/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import type { VariantProps } from "class-variance-authority";
-import { BotIcon, CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
+import { BotIcon, CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { memo, useId, useMemo, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { goToSettings } from "~/lib/settingsLayerStore";
@@ -57,6 +57,8 @@ interface ModelRow {
 export const CompactModelPicker = memo(function CompactModelPicker(
   props: MultipleModelPickerProps & {
     environmentId?: string | undefined;
+    onAddProvider?: () => void;
+    browseAccount?: ProviderPickerKind | null;
     provider: ProviderPickerKind;
     model: ModelSlug;
     lockedProvider: ProviderPickerKind | null;
@@ -98,7 +100,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(
   };
 
   const activeProvider = props.lockedProvider ?? props.provider;
-  const shownProvider = props.lockedProvider ?? tab ?? activeProvider;
+  const shownProvider = props.lockedProvider ?? tab ?? props.browseAccount ?? activeProvider;
   const accounts = useMemo(() => providerAccounts(props.providers), [props.providers]);
   const tabs = useMemo(
     () =>
@@ -113,6 +115,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(
           ),
           driver: account.driver as ProviderPickerKind,
           ordinal: account.total > 1 ? account.ordinal : null,
+          accent: account.accent,
         })),
     [accounts, props.lockedProvider],
   );
@@ -327,43 +330,70 @@ export const CompactModelPicker = memo(function CompactModelPicker(
         viewportClassName="!p-0"
       >
         <div onKeyDownCapture={onPickerKeyDown} className="cmp" data-testid="compact-model-picker">
-          {tabs.length > 1 ? (
-            <div className="cmp-rail" role="tablist" aria-label="Provider">
-              {tabs.map((option) => {
-                const Icon = PROVIDER_ICON_BY_PROVIDER[option.driver] ?? BotIcon;
-                const reason = modelAccountBlock(
-                  getProviderSnapshot(props.providers, option.value),
-                );
-                const selected = !query && option.value === shownProvider;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="tab"
-                    data-picker-account={option.value}
-                    disabled={reason !== null && reason !== "Sign in"}
-                    aria-selected={selected}
-                    aria-label={reason ? `${option.label}, ${reason}` : option.label}
-                    title={reason ? `${option.label}: ${reason}` : option.label}
-                    data-unavailable={reason !== null}
-                    className="cmp-tab no-drag"
-                    onClick={() => {
-                      if (reason === "Sign in") openSignIn(option.value);
-                      else if (!reason) showAccount(option.value);
-                    }}
-                  >
-                    <Icon
-                      aria-hidden="true"
-                      className={cn("size-4", providerIconClassName(option.driver, ""))}
-                    />
-                    {option.ordinal && (
-                      <span aria-hidden="true" className="text-2xs tabular-nums">
-                        {option.ordinal}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+          {tabs.length > 1 || (props.onAddProvider && !props.lockedProvider) ? (
+            <div className="flex min-w-0 items-center gap-1">
+              <div className="cmp-rail min-w-0 flex-1" role="tablist" aria-label="Provider">
+                {tabs.map((option) => {
+                  const Icon = PROVIDER_ICON_BY_PROVIDER[option.driver] ?? BotIcon;
+                  const reason = modelAccountBlock(
+                    getProviderSnapshot(props.providers, option.value),
+                  );
+                  const selected = !query && option.value === shownProvider;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="tab"
+                      data-picker-account={option.value}
+                      disabled={reason !== null && reason !== "Sign in"}
+                      aria-selected={selected}
+                      aria-label={reason ? `${option.label}, ${reason}` : option.label}
+                      title={reason ? `${option.label}: ${reason}` : option.label}
+                      data-unavailable={reason !== null}
+                      className="cmp-tab no-drag relative"
+                      onClick={() => {
+                        if (reason === "Sign in") openSignIn(option.value);
+                        else if (!reason) showAccount(option.value);
+                      }}
+                    >
+                      <Icon
+                        aria-hidden="true"
+                        className={cn("size-4", providerIconClassName(option.driver, ""))}
+                      />
+                      {option.accent && (
+                        <span
+                          aria-hidden
+                          data-account-accent
+                          className="absolute top-1 left-1 size-1.5 rounded-full"
+                          style={{ backgroundColor: option.accent }}
+                        />
+                      )}
+                      {option.ordinal && (
+                        <span aria-hidden="true" className="text-2xs tabular-nums">
+                          {option.ordinal}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {props.onAddProvider && !props.lockedProvider ? (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  data-picker-account=""
+                  className="no-drag shrink-0 text-muted-foreground"
+                  aria-label="Add provider"
+                  title="Add provider"
+                  onClick={() => {
+                    setOpen(false);
+                    props.onAddProvider?.();
+                  }}
+                >
+                  <PlusIcon aria-hidden className="size-4" />
+                </Button>
+              ) : null}
             </div>
           ) : null}
           <label className="cmp-search">

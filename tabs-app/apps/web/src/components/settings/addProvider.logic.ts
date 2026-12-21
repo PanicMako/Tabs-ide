@@ -1,4 +1,32 @@
-import type { ProviderInstanceConfig } from "@tabs/contracts";
+import {
+  resolveOfficialAcpRegistryIconUrl,
+  type ProviderInstanceConfig,
+  type ServerProvider,
+} from "@tabs/contracts";
+
+export function providerSetupAccounts(
+  instances: Readonly<Record<string, ProviderInstanceConfig>>,
+  providers: ReadonlyArray<ServerProvider>,
+) {
+  const labelsByDriver: Record<string, string[]> = Object.create(null);
+  const takenIds = new Set(Object.keys(instances));
+  const signedIn = new Set<string>();
+  for (const provider of providers) {
+    takenIds.add(provider.instanceId);
+    if (provider.auth.status === "authenticated") signedIn.add(provider.driver);
+    if (Object.hasOwn(instances, provider.instanceId) || !provider.enabled) continue;
+    (labelsByDriver[provider.driver] ??= []).push(provider.displayName ?? provider.instanceId);
+  }
+  for (const [id, instance] of Object.entries(instances)) {
+    (labelsByDriver[instance.driver] ??= []).push(instance.displayName ?? id);
+  }
+  return {
+    instances,
+    labelsByDriver,
+    takenIds,
+    hasSignedInAccount: (driver: string) => signedIn.has(driver),
+  };
+}
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const INSTANCE_ID_MAX = 64;
@@ -16,7 +44,7 @@ const ACCOUNT_FOLDER_FIELDS: Readonly<Record<string, AccountFolderField>> = {
   codex: {
     configKey: "shadowHomePath",
     label: "Account folder",
-    hint: "Where this account keeps its Codex login. Settings and history are shared with your main Codex.",
+    hint: "This folder keeps the Codex login and model cache for this account.",
     suggest: (instanceId) => `~/.codex-tabs/${instanceId}`,
   },
   claudeAgent: {
@@ -29,6 +57,35 @@ const ACCOUNT_FOLDER_FIELDS: Readonly<Record<string, AccountFolderField>> = {
 
 export function accountFolderFieldFor(driver: string): AccountFolderField | undefined {
   return ACCOUNT_FOLDER_FIELDS[driver];
+}
+
+/** Check obvious duplicates without trying to resolve another machine's home or symlinks. */
+export function accountFolderError(
+  field: AccountFolderField,
+  folder: string,
+  instances: Readonly<Record<string, ProviderInstanceConfig>>,
+) {
+  const clean = (path: string) => path.trim().replace(/[\\/]+$/u, "");
+  const value = clean(folder);
+  if (!value) return "Choose a login folder for this account.";
+  for (const instance of Object.values(instances)) {
+    const config = instance.config;
+    if (!config || typeof config !== "object") continue;
+    const otherField = accountFolderFieldFor(instance.driver);
+    if (!otherField) continue;
+    const path = (config as Record<string, unknown>)[otherField.configKey];
+    if (typeof path === "string" && clean(path) === value)
+      return "Another account uses this login folder. Choose a different folder.";
+    if (
+      field.configKey === "shadowHomePath" &&
+      instance.driver === "codex" &&
+      "homePath" in config &&
+      typeof config.homePath === "string" &&
+      clean(config.homePath) === value
+    )
+      return "Choose a login folder separate from the shared Codex home.";
+  }
+  return null;
 }
 
 /** Environment variable each driver reads its login folder from. */
@@ -73,10 +130,11 @@ function slug(value: string): string {
 }
 
 export function validateInstanceId(id: string, taken: ReadonlySet<string>): string | null {
-  if (id.length === 0) return "Give this account a name.";
-  if (id.length > INSTANCE_ID_MAX) return "That name is too long.";
-  if (!INSTANCE_ID_PATTERN.test(id)) return "Start the name with a letter.";
-  if (taken.has(id)) return "An account with that name already exists.";
+  if (id.length === 0) return "Enter an instance ID.";
+  if (id.length > INSTANCE_ID_MAX) return "Use at most 64 characters for the ID.";
+  if (!INSTANCE_ID_PATTERN.test(id))
+    return "Start the ID with a letter and use only letters, numbers, hyphens and underscores.";
+  if (taken.has(id)) return "An account with that ID already exists.";
   return null;
 }
 
@@ -129,6 +187,7 @@ export function buildRegistryInstance(input: {
   readonly label: string;
   readonly iconUrl?: string | null;
 }): ProviderInstanceConfig {
+  const icon = resolveOfficialAcpRegistryIconUrl(input.iconUrl);
   return {
     driver: "acpRegistry",
     displayName: input.label.trim(),
@@ -137,7 +196,7 @@ export function buildRegistryInstance(input: {
       source: "registry",
       agentId: input.agentId,
       distribution: "auto",
-      ...(input.iconUrl ? { registryIconUrl: input.iconUrl } : {}),
+      ...(icon ? { registryIconUrl: icon } : {}),
     },
   } as ProviderInstanceConfig;
 }

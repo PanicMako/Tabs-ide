@@ -1,4 +1,5 @@
 import type { ServerProvider } from "@tabs/contracts";
+import { normalizeProviderAccentColor } from "../../providerInstances";
 
 export interface ProviderAccountInfo {
   readonly instanceId: string;
@@ -10,6 +11,7 @@ export interface ProviderAccountInfo {
   readonly isDefault: boolean;
   readonly label: string;
   readonly email: string | undefined;
+  readonly accent: string | undefined;
 }
 
 /**
@@ -42,6 +44,7 @@ export function providerAccounts(
         isDefault: provider.instanceId === driver,
         label: provider.displayName?.trim() || provider.instanceId,
         email: provider.auth.email,
+        accent: normalizeProviderAccentColor(provider.accentColor),
       });
     });
   }

@@ -4,6 +4,10 @@ import {
   AuthOrchestrationReadScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  AuthSettingsWriteScope,
+  AuthStandardClientScopes,
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
   AuthTerminalOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
   TerminalInputReviewRpcGroup,
@@ -188,6 +192,59 @@ describe("RPC authorization scopes", () => {
     }
   });
 });
+
+it.effect(
+  "reserves account setup for settings editors while leaving operator preferences available",
+  () =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.serverUpdateSettings;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      let handled = 0;
+      const handlers = group.toLayerHandler(method, () =>
+        Effect.sync(() => {
+          handled++;
+          return DEFAULT_SERVER_SETTINGS;
+        }),
+      );
+      const operator = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(AuthStandardClientScopes))),
+      );
+      const scopes = [...AuthStandardClientScopes, AuthSettingsWriteScope] as const;
+      const manager = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+      expect(RpcAuthorization.canManageProviders(scopes)).toBe(true);
+      expect(RpcAuthorization.canManageProviders(AuthStandardClientScopes)).toBe(false);
+      expect(RpcAuthorization.canManageProviders([AuthSettingsWriteScope])).toBe(false);
+      const providerInstanceMutation = {
+        operation: "remove" as const,
+        instanceId: ProviderInstanceId.make("codex_work"),
+      };
+      for (const update of [
+        { patch: {}, providerInstanceMutation },
+        { patch: { providerInstances: {} } },
+        { patch: { providers: { codex: { binaryPath: "/custom" } } } },
+        { patch: { continueThreadsAfterServerUpdate: false }, providerInstanceMutation },
+      ]) {
+        expect(yield* operator[method](update).pipe(Effect.flip)).toMatchObject({
+          requiredScope: AuthSettingsWriteScope,
+        });
+        yield* manager[method](update);
+      }
+      yield* operator[method]({
+        patch: {
+          setModelFavorites: [
+            { provider: ProviderInstanceId.make("codex"), model: "example", favorite: true },
+          ],
+        },
+      });
+      expect(handled).toBe(5);
+    }).pipe(Effect.scoped),
+);
 
 it("requires operate permission for host retry while preserving read-only listing", () => {
   expect(requiredScopeForDeviceList({})).toBe(AuthOrchestrationReadScope);

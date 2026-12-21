@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   accountFolderFieldFor,
+  accountFolderError,
   availableInstanceId,
   buildBuiltInInstance,
   buildLocalAcpInstance,
@@ -54,6 +55,25 @@ describe("add provider logic", () => {
     expect(accountFolderFieldFor("opencode")).toBeUndefined();
     expect(sharesLoginAcrossInstances("fx")).toBe(true);
     expect(sharesLoginAcrossInstances("codex")).toBe(false);
+  });
+
+  it("keeps login folders separate from other accounts and the shared Codex home", () => {
+    const field = accountFolderFieldFor("codex")!;
+    const instances = {
+      work: {
+        ...buildBuiltInInstance({
+          driver: "codex",
+          label: "Work",
+          binaryPath: "",
+          accountFolder: "/work",
+        }),
+        config: { shadowHomePath: "/work", homePath: "/shared" },
+      },
+    };
+    expect(accountFolderError(field, " ", instances)).toContain("Choose");
+    expect(accountFolderError(field, " /work/ ", instances)).toContain("Another account");
+    expect(accountFolderError(field, "/shared", instances)).toContain("shared Codex home");
+    expect(accountFolderError(field, "/personal", instances)).toBeNull();
   });
 
   it("builds registry and local ACP instances", () => {

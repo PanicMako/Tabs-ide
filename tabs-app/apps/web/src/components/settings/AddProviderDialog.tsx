@@ -13,9 +13,12 @@ import {
   SearchIcon,
   TerminalSquareIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 
-import { ensureNativeApi } from "~/nativeApi";
+import { RegistryAgentIcon } from "./RegistryAgentIcon";
+import { ProviderAccentPicker } from "./ProviderAccentPicker";
+import { withProviderAccent } from "./providerAccent";
+import type { ProviderRegistryServer } from "./providerSetupConnection";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
@@ -32,6 +35,7 @@ import { Label } from "../ui/label";
 import { MuseIcon, PiIcon } from "../Icons";
 import {
   accountFolderFieldFor,
+  accountFolderError,
   availableInstanceId,
   buildBuiltInInstance,
   buildLocalAcpInstance,
@@ -75,26 +79,14 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim() ? error.message : fallback;
 }
 
-function RegistryIcon(props: { readonly url: string | null; readonly className?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!props.url || failed) return <TerminalSquareIcon className={props.className} />;
-  return (
-    <img
-      src={props.url}
-      alt=""
-      className={`${props.className ?? ""} rounded-[5px] bg-white/90 p-[2px] dark:bg-white`}
-      onError={() => setFailed(true)}
-      referrerPolicy="no-referrer"
-    />
-  );
-}
-
 /**
  * One place to add anything an agent can run on: another account of Codex or Claude,
  * any other built-in provider, an agent from the ACP registry, or your own command.
  */
 export function AddProviderDialog(props: {
   readonly open: boolean;
+  readonly environmentLabel?: string | undefined;
+  readonly getRegistry: () => ProviderRegistryServer;
   readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
@@ -111,7 +103,6 @@ export function AddProviderDialog(props: {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [preparingId, setPreparingId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [accountFolder, setAccountFolder] = useState("");
   const [binaryPath, setBinaryPath] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
@@ -122,26 +113,64 @@ export function AddProviderDialog(props: {
   const acpAllowed = allowedDrivers?.some((driver) => driver === "acpRegistry") ?? true;
   const added = useMemo(() => configuredRegistryAgentIds(props.instances), [props.instances]);
 
-  const reset = () => {
+  const [accent, setAccent] = useState<string | null>(null);
+  const [registryOpen, setRegistryOpen] = useState(false);
+  const [idOverride, setIdOverride] = useState<string | null>(null);
+  const [folderOverride, setFolderOverride] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<
+    Record<
+      string,
+      {
+        name: string;
+        accent: string | null;
+        binaryPath: string;
+        folder: string | null;
+        id: string | null;
+      }
+    >
+  >({});
+  const requestId = useRef(0);
+  const busy = saving || preparingId !== null;
+  const getRegistry = props.getRegistry;
+  const back = () => {
+    if (busy) return;
+    if (choice?.kind === "builtIn") {
+      setDrafts((previous) => ({
+        ...previous,
+        [choice.choice.driver]: {
+          name,
+          accent,
+          binaryPath,
+          folder: folderOverride,
+          id: idOverride,
+        },
+      }));
+    }
     setChoice(null);
-    setQuery("");
     setName("");
-    setAccountFolder("");
+    setAccent(null);
+    setIdOverride(null);
+    setFolderOverride(null);
     setBinaryPath("");
-    setCommand("");
-    setArgs("");
     setError(null);
-    setPreparingId(null);
   };
+  useEffect(
+    () => () => {
+      requestId.current++;
+    },
+    [],
+  );
 
-  // Searches the registry as the user types; an empty box lists what is available.
+  // Opening account setup alone must not contact a third-party registry.
   useEffect(() => {
-    if (!props.open || choice !== null || !acpAllowed) return;
+    if (!props.open || choice !== null || !acpAllowed || !registryOpen) return;
     let cancelled = false;
     setSearching(true);
     const timer = window.setTimeout(() => {
-      ensureNativeApi()
-        .server.searchAcpRegistry({ query: query.trim() })
+      Promise.resolve()
+        .then(() =>
+          cancelled ? { agents: [] } : getRegistry().searchAcpRegistry({ query: query.trim() }),
+        )
         .then((result) => {
           if (cancelled) return;
           setAgents(result.agents);
@@ -160,7 +189,7 @@ export function AddProviderDialog(props: {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [props.open, choice, query, acpAllowed]);
+  }, [props.open, choice, query, acpAllowed, registryOpen, getRegistry]);
 
   const needle = query.trim().toLowerCase();
   const builtIns = BUILT_IN_CHOICES.filter(
@@ -175,45 +204,56 @@ export function AddProviderDialog(props: {
   const startBuiltIn = (entry: BuiltInChoice) => {
     const existing = props.labelsByDriver[entry.driver] ?? [];
     const label = existing.length === 0 ? entry.label : suggestAccountLabel(entry.label, existing);
-    const instanceId = availableInstanceId(entry.driver, label, props.takenIds);
-    setName(label);
-    setAccountFolder(accountFolderFieldFor(entry.driver)?.suggest(instanceId) ?? "");
+    const draft = drafts[entry.driver];
+    setName(draft?.name ?? label);
+    setAccent(draft?.accent ?? null);
+    setIdOverride(draft?.id ?? null);
+    setBinaryPath(draft?.binaryPath ?? "");
+    setFolderOverride(draft?.folder ?? null);
     setChoice({ kind: "builtIn", choice: entry });
     setError(null);
   };
 
   const startRegistry = async (agent: AcpRegistrySearchAgent) => {
+    const request = ++requestId.current;
     setPreparingId(agent.id);
     setError(null);
     try {
-      const prepared = await ensureNativeApi().server.prepareAcpRegistryAgent({
+      const prepared = await getRegistry().prepareAcpRegistryAgent({
         agentId: agent.id,
       });
+      if (requestId.current !== request) return;
       setName(agent.name);
       setChoice({
         kind: "registry",
         agent: { ...agent, version: prepared.version, distribution: prepared.distribution },
       });
     } catch (cause) {
+      if (requestId.current !== request) return;
       setError(errorText(cause, `Could not prepare ${agent.name}.`));
     } finally {
-      setPreparingId(null);
+      if (requestId.current === request) setPreparingId(null);
     }
   };
 
   const driver = choice?.kind === "builtIn" ? choice.choice.driver : "acpRegistry";
-  const instanceId = availableInstanceId(driver, name, props.takenIds);
+  const instanceId = idOverride ?? availableInstanceId(driver, name, props.takenIds);
   const fields = managedProviderFields(props.managedPolicy, driver);
   const binaryManaged = fields.includes("config.binaryPath");
   const folderField = choice?.kind === "builtIn" ? accountFolderFieldFor(driver) : undefined;
   const folderManaged =
     folderField !== undefined && fields.includes(`config.${folderField.configKey}`);
+  const accountFolder = folderOverride ?? folderField?.suggest(instanceId) ?? "";
+  const folderError =
+    folderField && !folderManaged
+      ? accountFolderError(folderField, accountFolder, props.instances)
+      : null;
   const nameError = name.trim().length === 0 ? "Give this account a name." : null;
-  const idError = nameError ?? validateInstanceId(instanceId, new Set());
+  const idError = nameError ?? validateInstanceId(instanceId, props.takenIds);
   const localInvalid = choice?.kind === "local" && command.trim().length === 0;
 
-  const create = () => {
-    if (!choice || idError || localInvalid) return;
+  const create = async () => {
+    if (!choice || busy || idError || localInvalid || folderError) return;
     const instance =
       choice.kind === "builtIn"
         ? buildBuiltInInstance({
@@ -230,21 +270,40 @@ export function AddProviderDialog(props: {
             })
           : buildLocalAcpInstance({ label: name, command, args });
     setSaving(true);
-    void props
-      .onCreate(instanceId, instance)
-      .then((created) => {
-        if (created) reset();
-      })
-      .finally(() => setSaving(false));
+    setError(null);
+    try {
+      await props.onCreate(instanceId, withProviderAccent(instance, accent));
+    } catch (cause) {
+      setError(errorText(cause, "Could not add the account. Try again."));
+    } finally {
+      setSaving(false);
+    }
   };
 
+  const identityKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (
+      event.key !== "Enter" ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey
+    )
+      return;
+    event.preventDefault();
+    void create();
+  };
   const hasAccount = choice?.kind === "builtIn" && props.hasSignedInAccount(driver);
 
   return (
     <Dialog
       open={props.open}
       onOpenChange={(open) => {
-        if (!open) reset();
+        if (saving) return;
+        if (!open) requestId.current++;
         props.onOpenChange(open);
       }}
     >
@@ -260,11 +319,17 @@ export function AddProviderDialog(props: {
                   : "Add a local agent"}
           </DialogTitle>
           <DialogDescription>
+            {props.environmentLabel && (
+              <>
+                <bdi className="font-medium text-foreground">{props.environmentLabel}</bdi>
+                {" · "}
+              </>
+            )}
             {choice === null
               ? allowedDrivers === undefined
-                ? "Pick a provider, add another account, or find any agent in the ACP registry."
+                ? "Choose a provider or add another account."
                 : `${props.managedPolicy?.organization} limits which providers you can add.`
-              : "Choose a name. You can change or remove it later."}
+              : "Choose how this account appears in the model picker."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">
@@ -274,11 +339,18 @@ export function AddProviderDialog(props: {
                 <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <input
                   autoFocus
+                  maxLength={120}
                   aria-label="Find a provider or agent"
                   placeholder="Search providers and agents…"
                   className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => setQuery(event.target.value.slice(0, 120))}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || !query || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setQuery("");
+                  }}
                 />
               </label>
               {builtIns.length > 0 ? (
@@ -292,6 +364,7 @@ export function AddProviderDialog(props: {
                         <button
                           key={entry.driver}
                           type="button"
+                          disabled={busy}
                           onClick={() => startBuiltIn(entry)}
                           className="flex items-center gap-2.5 rounded-md border border-border/70 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/60"
                         >
@@ -312,7 +385,16 @@ export function AddProviderDialog(props: {
                   </div>
                 </section>
               ) : null}
-              <section hidden={!acpAllowed} className="space-y-2">
+              {acpAllowed && !registryOpen ? (
+                <Button
+                  variant="outline"
+                  className="w-full justify-between"
+                  onClick={() => setRegistryOpen(true)}
+                >
+                  Browse ACP registry <ChevronRightIcon aria-hidden className="size-4" />
+                </Button>
+              ) : null}
+              <section hidden={!acpAllowed || !registryOpen} className="space-y-2">
                 <h3 className="text-xs font-medium text-muted-foreground">
                   ACP registry
                   {searching ? (
@@ -338,7 +420,7 @@ export function AddProviderDialog(props: {
                       const isAdded = added.has(agent.id);
                       return (
                         <li key={agent.id} className="flex items-center gap-3 px-3 py-2.5">
-                          <RegistryIcon url={agent.icon} className="size-5 shrink-0" />
+                          <RegistryAgentIcon url={agent.icon} />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-sm font-medium">{agent.name}</div>
                             <div className="truncate text-xs text-muted-foreground">
@@ -369,6 +451,7 @@ export function AddProviderDialog(props: {
                 <>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => {
                       setName("");
                       setChoice({ kind: "local" });
@@ -393,31 +476,38 @@ export function AddProviderDialog(props: {
                 <Label htmlFor="provider-name">Name</Label>
                 <Input
                   id="provider-name"
+                  onKeyDown={identityKeyDown}
+                  dir="auto"
+                  aria-describedby="provider-name-help"
+                  aria-invalid={Boolean(nameError)}
                   autoFocus
                   value={name}
                   placeholder={choice.kind === "local" ? "My agent" : undefined}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <p className="text-xs text-muted-foreground">
-                  This is how it appears in the model picker.
+                <p
+                  id="provider-name-help"
+                  role={nameError ? "alert" : undefined}
+                  className={nameError ? "text-xs text-destructive-foreground" : "sr-only"}
+                >
+                  {nameError ?? "Shown in the model picker."}
                 </p>
               </div>
-              {hasAccount && (driver === "codex" || driver === "claudeAgent") ? (
-                <Alert variant="warning" role="note">
-                  <InfoIcon aria-hidden />
-                  <AlertDescription>
-                    {driver === "codex" ? "Codex" : "Claude Code"} does not fully support multiple
-                    accounts — the CLI manages a single login per machine and routing between
-                    accounts may be unpredictable. Consider using one account or separate machines
-                    instead.
-                  </AlertDescription>
-                </Alert>
-              ) : hasAccount ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm font-medium">Account colour</span>
+                <ProviderAccentPicker
+                  name={name.trim() || "this account"}
+                  value={accent ?? undefined}
+                  onChange={setAccent}
+                />
+              </div>
+              {hasAccount && folderField ? (
                 <Alert variant="info" role="note">
                   <InfoIcon aria-hidden />
                   <AlertDescription>
-                    You already have a signed-in account. Each extra account signs in separately and
-                    keeps its own login folder.
+                    {driver === "codex"
+                      ? "Use a separate login folder for each Codex account. Accounts that share a Codex home can continue the same session."
+                      : "Use a separate configuration folder to keep this Claude login and its settings independent."}
                   </AlertDescription>
                 </Alert>
               ) : null}
@@ -431,12 +521,22 @@ export function AddProviderDialog(props: {
                       folderManaged ? `Managed by ${props.managedPolicy?.organization}` : undefined
                     }
                     disabled={folderManaged}
-                    onChange={(event) => setAccountFolder(event.target.value)}
+                    aria-describedby="provider-folder-help"
+                    aria-invalid={Boolean(folderError)}
+                    onChange={(event) => setFolderOverride(event.target.value)}
                   />
-                  <p className="text-xs text-muted-foreground">
+                  <p
+                    id="provider-folder-help"
+                    role={folderError ? "alert" : undefined}
+                    className={
+                      folderError
+                        ? "text-xs text-destructive-foreground"
+                        : "text-xs text-muted-foreground"
+                    }
+                  >
                     {folderManaged
                       ? `Managed by ${props.managedPolicy?.organization}.`
-                      : folderField.hint}
+                      : (folderError ?? folderField.hint)}
                   </p>
                 </div>
               ) : null}
@@ -456,7 +556,23 @@ export function AddProviderDialog(props: {
                 <Details className="text-xs">
                   <Summary className="cursor-pointer text-muted-foreground">Advanced</Summary>
                   <div className="mt-2 space-y-1.5">
-                    <Label htmlFor="provider-binary">Binary path</Label>
+                    <Label htmlFor="provider-instance-id">Instance ID</Label>
+                    <Input
+                      id="provider-instance-id"
+                      onKeyDown={identityKeyDown}
+                      aria-describedby={idError && !nameError ? "provider-id-error" : undefined}
+                      value={instanceId}
+                      spellCheck={false}
+                      autoComplete="off"
+                      aria-invalid={Boolean(idError && !nameError)}
+                      onChange={(event) => setIdOverride(event.target.value)}
+                    />
+                    <p className="text-muted-foreground">
+                      A unique ID on this machine. Use letters, numbers, hyphens or underscores.
+                    </p>
+                    <Label className="mt-3" htmlFor="provider-binary">
+                      Binary path
+                    </Label>
                     <Input
                       id="provider-binary"
                       placeholder="Detected automatically"
@@ -484,10 +600,21 @@ export function AddProviderDialog(props: {
                     <Label htmlFor="local-command">Command</Label>
                     <Input
                       id="local-command"
+                      aria-invalid={localInvalid}
+                      aria-describedby={localInvalid ? "provider-command-error" : undefined}
                       placeholder="my-agent"
                       value={command}
                       onChange={(event) => setCommand(event.target.value)}
                     />
+                    {localInvalid && (
+                      <p
+                        role="alert"
+                        id="provider-command-error"
+                        className="text-xs text-muted-foreground"
+                      >
+                        Enter the executable to run on this machine.
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="local-args">Arguments</Label>
@@ -502,21 +629,40 @@ export function AddProviderDialog(props: {
               ) : null}
             </div>
           )}
+          {choice && (error || (!nameError && idError)) ? (
+            <p role="alert" id="provider-id-error" className="text-xs text-destructive-foreground">
+              {error ?? idError}
+            </p>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
           {choice !== null ? (
-            <Button variant="ghost" className="mr-auto" onClick={() => setChoice(null)}>
+            <Button variant="ghost" className="mr-auto" disabled={busy} onClick={back}>
               <ArrowLeftIcon className="mr-1.5 size-3.5" />
               Back
             </Button>
           ) : null}
-          <Button variant="outline" onClick={() => props.onOpenChange(false)}>
+          <Button
+            variant="outline"
+            disabled={saving}
+            onClick={() => {
+              requestId.current++;
+              props.onOpenChange(false);
+            }}
+          >
             Cancel
           </Button>
           {choice !== null ? (
-            <Button disabled={saving || idError !== null || localInvalid} onClick={create}>
-              <CheckIcon className="mr-1.5 size-3.5" />
-              Add
+            <Button
+              disabled={busy || idError !== null || localInvalid || Boolean(folderError)}
+              onClick={() => void create()}
+            >
+              {saving ? (
+                <LoaderCircleIcon aria-hidden className="mr-1.5 size-3.5 animate-spin" />
+              ) : (
+                <CheckIcon aria-hidden className="mr-1.5 size-3.5" />
+              )}
+              {saving ? "Adding…" : "Add"}
             </Button>
           ) : null}
         </DialogFooter>

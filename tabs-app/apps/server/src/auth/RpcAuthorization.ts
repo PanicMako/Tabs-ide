@@ -498,14 +498,38 @@ export const rpcAuthorizationError = (requiredScope: AuthEnvironmentScope) =>
     requiredScope,
   });
 
+/** Thread operators may pick accounts, but configuring executable paths and login
+ * directories also requires the machine's settings grant. Keep legacy bulk writes
+ * and per-instance mutations behind the same check. The RPC payload is decoded. */
+export function canManageProviders(scopes: ReadonlyArray<AuthEnvironmentScope>): boolean {
+  return scopes.includes(AuthOrchestrationOperateScope) && scopes.includes(AuthSettingsWriteScope);
+}
+
+function writesProviderConfiguration(method: string, payload: unknown): boolean {
+  if (method === WS_METHODS.serverPrepareAcpRegistryAgent) return true;
+  if (method !== WS_METHODS.serverUpdateSettings || !payload || typeof payload !== "object")
+    return false;
+  if ("providerInstanceMutation" in payload && payload.providerInstanceMutation !== undefined)
+    return true;
+  if (!("patch" in payload) || !payload.patch || typeof payload.patch !== "object") return false;
+  return (
+    ("providerInstances" in payload.patch && payload.patch.providerInstances !== undefined) ||
+    ("providers" in payload.patch && payload.patch.providers !== undefined)
+  );
+}
+
 /** Authorizes every RPC on one connection against that connection's session scopes. */
 export const layer = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
-  Layer.succeed(RpcScopeAuthorization)((effect, { rpc }) => {
+  Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
     const requiredScope = requiredScopeForRpcMethod(rpc._tag);
     const allowed =
       scopes.includes(requiredScope) ||
       (requiredScope === AuthTerminalReadScope && scopes.includes(AuthTerminalOperateScope));
-    return allowed ? effect : Effect.fail(rpcAuthorizationError(requiredScope));
+    if (!allowed) return Effect.fail(rpcAuthorizationError(requiredScope));
+    if (!canManageProviders(scopes) && writesProviderConfiguration(rpc._tag, payload)) {
+      return Effect.fail(rpcAuthorizationError(AuthSettingsWriteScope));
+    }
+    return effect;
   });
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */
