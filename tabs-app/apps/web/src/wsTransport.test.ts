@@ -393,6 +393,34 @@ describe("stock T3 worker transport", () => {
     }
   });
 
+  it("negotiates quota feeds on the initial socket and after renewing its ticket", async () => {
+    vi.useFakeTimers();
+    const transport = new WsTransport({
+      clientCapabilities: ["httpUsageLimitSources"],
+      url: "wss://machine.example/ws?wsTicket=first",
+      environmentId: "machine",
+      refreshUrl: async () => "wss://machine.example/ws?wsTicket=second",
+    });
+    try {
+      const first = getSocket();
+      const params = (url: string) => Object.fromEntries(new URL(url).searchParams);
+      expect(params(first.url)).toMatchObject({
+        wsTicket: "first",
+        clientCapabilities: "httpUsageLimitSources",
+      });
+      first.open();
+      first.close();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(params(getSocket().url)).toMatchObject({
+        wsTicket: "second",
+        clientCapabilities: "httpUsageLimitSources",
+      });
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("reports a rejected T3 socket upgrade after refreshing its ticket", async () => {
     vi.useFakeTimers();
     const onHandshakeError = vi.fn();
@@ -400,6 +428,7 @@ describe("stock T3 worker transport", () => {
       url: "ws://localhost:3020/ws?wsTicket=first",
       environmentId: "stock-t3",
       environmentKind: "t3",
+      clientCapabilities: ["httpUsageLimitSources"],
       refreshUrl: async () => "ws://localhost:3020/ws?wsTicket=reconnect",
       onHandshakeError,
     });
@@ -408,6 +437,7 @@ describe("stock T3 worker transport", () => {
       const firstUrl = new URL(socket.url);
       expect(firstUrl.searchParams.get("orchestrationProtocol")).toBe("2");
       expect(firstUrl.searchParams.get("wsTicket")).toBe("first");
+      expect(firstUrl.searchParams.has("clientCapabilities")).toBe(false);
       socket.open();
       socket.close();
       expect(onHandshakeError).not.toHaveBeenCalled();
@@ -417,6 +447,7 @@ describe("stock T3 worker transport", () => {
       const replacementUrl = new URL(replacement.url);
       expect(replacementUrl.searchParams.get("orchestrationProtocol")).toBe("2");
       expect(replacementUrl.searchParams.get("wsTicket")).toBe("reconnect");
+      expect(replacementUrl.searchParams.has("clientCapabilities")).toBe(false);
       replacement.close();
       expect(onHandshakeError).toHaveBeenCalledExactlyOnceWith(
         new Error("Could not open the authenticated T3 Code connection. Reconnect and try again."),

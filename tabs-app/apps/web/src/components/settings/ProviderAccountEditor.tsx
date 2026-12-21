@@ -146,14 +146,14 @@ export function ProviderAccountEditButton({
   );
 }
 
-function CredentialControl({
+export function CredentialControl({
   field,
   value,
   original,
   vaults,
   update,
 }: {
-  field: AccountField;
+  field: Pick<AccountField, "references" | "title">;
   value: unknown;
   original: unknown;
   vaults: ServerConfig["settings"]["secretProviders"];

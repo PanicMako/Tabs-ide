@@ -92,6 +92,13 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     keywords:
       "ChatGPT account OpenAI Codex Claude subscription reconnect login sign in add provider ACP authentication edit account environment variables vault credential Antigravity Gemini Enterprise Vertex AI",
   },
+  {
+    id: "usage-providers",
+    section: "providers",
+    title: "CLIProxyAPI and HTTP quotas",
+    keywords:
+      "cli proxy api easycliproxyapi add hub connect usage limits pool subscription management key bearer token quota source",
+  },
   { id: "archive-confirmation", section: "general", title: "Archive confirmation" },
   { id: "terminal-close-confirmation", section: "general", title: "Terminal close confirmation" },
   { id: "unpin-confirmation", section: "general", title: "Unpin confirmation" },

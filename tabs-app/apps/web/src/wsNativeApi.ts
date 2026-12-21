@@ -23,6 +23,7 @@ import {
 } from "@tabs/shared/orchestrationV2DedupedBodies";
 import {
   GitActionProgressEvent,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   type GitRunStackedActionResult,
   type ReviewProgressEvent,
   ORCHESTRATION_WS_CHANNELS,
@@ -334,6 +335,14 @@ export function getWsTransport(): WsTransport | null {
 export function createWsNativeApi(options?: {
   readonly transport?: WsTransport;
   readonly singleton?: boolean;
+  readonly onUsageProvidersUpdated?: (
+    providers: ServerConfig["providers"],
+    environmentId: string,
+  ) => void;
+  readonly onUsageSourcesUpdated?: (
+    sources: NonNullable<ServerConfig["usageLimitSources"]>,
+    environmentId: string,
+  ) => void;
   readonly onServerSettingsUpdated?: (
     settings: NonNullable<ServerConfigUpdatedPayload["settings"]>,
     environmentId?: string,
@@ -342,7 +351,11 @@ export function createWsNativeApi(options?: {
   const singleton = options?.singleton !== false;
   if (singleton && instance) return instance.api;
 
-  const transport = options?.transport ?? new WsTransport();
+  const transport =
+    options?.transport ??
+    new WsTransport({
+      clientCapabilities: [HTTP_USAGE_LIMIT_SOURCES_CAPABILITY],
+    });
   const stockT3 = transport.environmentKind === "t3";
 
   let verifiedTransferConnection: {
@@ -500,7 +513,7 @@ export function createWsNativeApi(options?: {
   let workspaceProviders = singleton ? (latestV2Providers?.providers ?? []) : [];
   transport.subscribeRpc<ServerConfigStreamEvent>(
     WS_METHODS.subscribeServerConfig,
-    () => (stockT3 ? {} : { workspaceSnapshotsOnDemand: true }),
+    () => (stockT3 ? {} : { workspaceSnapshotsOnDemand: true, usageLimitSources: true }),
     stockT3 ? decodeT3ServerConfigStreamEvent : Schema.decodeUnknownSync(ServerConfigStreamEvent),
     (event) => {
       if (event.type === "snapshot") {
@@ -540,6 +553,13 @@ export function createWsNativeApi(options?: {
       }
       if (!streamConfig) return;
       if (
+        (event.type === "snapshot" || event.type === "usageLimitSourcesUpdated") &&
+        streamConfigEnvironmentId &&
+        streamConfig.usageLimitSources
+      ) {
+        options?.onUsageSourcesUpdated?.(streamConfig.usageLimitSources, streamConfigEnvironmentId);
+      }
+      if (
         (event.type === "snapshot" || event.type === "settingsUpdated") &&
         streamConfig.settings
       ) {
@@ -552,6 +572,9 @@ export function createWsNativeApi(options?: {
       const notification = event.type === "keybindingsUpdated" ? keybindingsUpdate : streamConfig;
       for (const listener of activeServerConfigUpdatedListeners) listener(notification);
       if (event.type === "snapshot" || event.type === "providerStatuses") {
+        if (streamConfigEnvironmentId) {
+          options?.onUsageProvidersUpdated?.(streamConfig.providers, streamConfigEnvironmentId);
+        }
         const payload = { providers: streamConfig.providers };
         if (singleton) latestV2Providers = payload;
         for (const listener of activeProvidersUpdatedListeners) listener(payload);
@@ -1187,6 +1210,7 @@ export function createWsNativeApi(options?: {
           patch.autoUpdateProviders !== undefined ||
           patch.enableProviderUpdateChecks !== undefined ||
           patch.usagePriceOverrides !== undefined ||
+          patch.usageLimitSources !== undefined ||
           patch.usageModelAliases !== undefined
             ? await transport.request<ServerSettings>(
                 WS_METHODS.serverUpdateSettings,
@@ -1290,7 +1314,7 @@ export function createWsNativeApi(options?: {
         return providerUsageSnapshots(config.providers);
       },
       consumeResetCredit: (input) =>
-        transport.request(WS_METHODS.providerConsumeResetCredit, input),
+        transport.request(WS_METHODS.providerConsumeResetCredit, input, { connectedOnly: true }),
     },
     sessionSearch: {
       query: (input) => transport.request(WS_METHODS.sessionSearchQuery, input),

@@ -1,7 +1,9 @@
-import { UsageLimitSourceId } from "@tabs/contracts";
-import { useState } from "react";
-
-import { useUpdateSettings } from "../../hooks/useSettings";
+import {
+  type ServerConfig,
+  type SettingsSecretValue,
+  type UsageLimitSourceId,
+} from "@tabs/contracts";
+import { useId, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -14,139 +16,209 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { CredentialControl } from "./ProviderAccountEditor";
+import type { ProviderSetupBinding } from "./providerSetupConnection";
+import {
+  saveUsageSource,
+  sourceEndpoint,
+  sourceIdFromUrl,
+  validSourceKey,
+  type SourceKind,
+} from "./usageSourceSetup";
 
-/**
- * Stable per hub and readable in settings.json. Dots and dashes in the host
- * are kept so `foo-bar.com` and `foo.bar.com` do not collide; anything else
- * (a port's colon, a path) is folded to a dash.
- */
-function sourceIdFromUrl(url: string): UsageLimitSourceId {
-  let host = url;
-  try {
-    host = new URL(url).host;
-  } catch {
-    // Keep the raw text; the server reports the bad URL on its row.
-  }
-  const slug = host
-    .toLowerCase()
-    .replace(/[^a-z0-9.-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return UsageLimitSourceId.make(`cliproxy-${slug || "hub"}`);
-}
+export type SourceEditor = {
+  owner: ProviderSetupBinding;
+  config: ServerConfig;
+  kind: SourceKind;
+  id?: UsageLimitSourceId;
+};
 
-/**
- * Adds a CLIProxyAPI hub from provider settings on one environment. The
- * management key is sent once and kept in that server's secret store;
- * settings only ever carry a redaction marker for it afterwards.
- */
+const localHub = "http://127.0.0.1:8317";
+
 export function AddUsageLimitSourceDialog({
-  open,
-  onOpenChange,
-  environmentLabel = "Local",
-}: {
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
-  readonly environmentId?: string;
-  readonly environmentLabel?: string;
-}) {
-  const { updateSettings } = useUpdateSettings();
-  const [label, setLabel] = useState("");
-  const [url, setUrl] = useState("");
-  const [managementKey, setManagementKey] = useState("");
-  const trimmedUrl = url.trim();
-  const canSave = trimmedUrl.length > 0 && managementKey.trim().length > 0;
+  owner,
+  config,
+  kind,
+  id,
+  onClose,
+}: SourceEditor & { onClose: () => void }) {
+  const formId = useId();
+  const sources = config.settings.usageLimitSources;
+  const saved = id ? sources[id] : undefined;
+  const http = kind === "http";
+  const machine = owner.primary ? "this machine" : config.environment.label;
+  const [label, setLabel] = useState(saved?.label ?? "");
+  const [url, setUrl] = useState(saved?.url ?? "");
+  const [keyDraft, setKeyDraft] = useState<SettingsSecretValue | null>(saved?.managementKey ?? "");
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const endpoint = sourceEndpoint(kind, url);
+  const sourceId = id ?? (endpoint && sourceIdFromUrl(endpoint, sources, kind));
+  const duplicate = !id && sourceId && sources[sourceId];
+  const key = typeof keyDraft === "string" ? keyDraft.trim() : (keyDraft ?? "");
+  const validKey = validSourceKey(key, config.settings.secretProviders);
+  const canSave = !busy && !!endpoint && !duplicate && validKey && (http || !!key);
+  const keyLabel = http ? "Bearer token (optional)" : "Management key";
+  const endpointError = duplicate
+    ? "Already connected. Edit the existing connection to change its key or label."
+    : url.trim() && !endpoint
+      ? "Enter an HTTP or HTTPS address without credentials."
+      : null;
+  const remoteHttp =
+    endpoint?.startsWith("http://") &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(new URL(endpoint).hostname);
 
-  const reset = () => {
-    setLabel("");
-    setUrl("");
-    setManagementKey("");
-  };
-
-  const save = () => {
-    if (!canSave) return;
-    const id = sourceIdFromUrl(trimmedUrl);
-    // The patch names only this entry; the server merges it into its map.
-    updateSettings({
-      usageLimitSources: {
-        [id]: {
-          kind: "cliproxy",
-          ...(label.trim() ? { label: label.trim() } : {}),
-          url: trimmedUrl,
-          managementKey: managementKey.trim(),
-          enabled: true,
-        },
-      },
-    });
-    reset();
-    onOpenChange(false);
-  };
+  async function submit() {
+    if (!canSave || !endpoint || !sourceId || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await saveUsageSource(owner, config, sourceId, {
+        kind,
+        ...(label.trim() ? { label: label.trim() } : {}),
+        url: saved?.url ?? endpoint,
+        managementKey: key,
+        enabled: saved?.enabled ?? true,
+      });
+      setKeyDraft("");
+      onClose();
+    } catch {
+      setFailed(true);
+      setBusy(false);
+      submitting.current = false;
+    }
+  }
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) reset();
-        onOpenChange(next);
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
       }}
     >
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Add a CLIProxyAPI hub</DialogTitle>
+          <DialogTitle>
+            {saved
+              ? http
+                ? "Edit HTTP quota source"
+                : "Edit CLIProxyAPI"
+              : http
+                ? "Add HTTP quota source"
+                : "Connect CLIProxyAPI"}
+          </DialogTitle>
           <DialogDescription>
-            Show hub account quotas on {environmentLabel}. The key stays on that server.
+            {http ? (
+              <>Read a version 1 quota feed from {machine}. Use a token for private endpoints.</>
+            ) : (
+              <>
+                Show Codex, Claude and Grok limits on {machine}. Routing chats through the hub uses
+                a separate API key in the agent’s settings.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <form
-            className="grid gap-4"
+            id={formId}
             onSubmit={(event) => {
               event.preventDefault();
-              save();
+              void submit();
             }}
           >
-            <div className="grid gap-1.5">
-              <Label htmlFor="usage-source-url">Hub URL</Label>
-              <Input
-                id="usage-source-url"
-                placeholder="https://hub.example.ts.net:8318"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="usage-source-key">Management key</Label>
-              <Input
-                id="usage-source-key"
-                type="password"
-                autoComplete="off"
-                value={managementKey}
-                onChange={(event) => setManagementKey(event.target.value)}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="usage-source-label">Label (optional)</Label>
-              <Input
-                id="usage-source-label"
-                placeholder="Defaults to the hub's host name"
-                value={label}
-                onChange={(event) => setLabel(event.target.value)}
-              />
-            </div>
+            <fieldset disabled={busy} className="grid min-w-0 gap-4">
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={formId + "-url"}>{http ? "Endpoint URL" : "Hub URL"}</Label>
+                  {!http && !saved && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setUrl(localHub)}
+                    >
+                      Use local address
+                    </Button>
+                  )}
+                </div>
+                <Input
+                  id={formId + "-url"}
+                  autoFocus={!saved}
+                  inputMode="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={http ? "https://team.example/quotas" : localHub}
+                  value={url}
+                  readOnly={!!saved}
+                  aria-invalid={!!endpointError}
+                  aria-describedby={formId + "-url-hint"}
+                  onChange={(event) => setUrl(event.target.value)}
+                />
+                <p
+                  id={formId + "-url-hint"}
+                  className={
+                    endpointError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                  }
+                >
+                  {endpointError ??
+                    (saved
+                      ? "To change the address, add a new connection."
+                      : http
+                        ? "GET endpoint returning account windows as JSON."
+                        : "Paste the server or management panel address. Localhost refers to " +
+                          machine +
+                          ".")}
+                </p>
+                {remoteHttp && (
+                  <p className="text-xs text-warning">
+                    This address is unencrypted. Use HTTPS for a remote server.
+                  </p>
+                )}
+              </div>
+              <div className="grid gap-1.5">
+                <span className="text-sm font-medium">{keyLabel}</span>
+                <CredentialControl
+                  field={{ title: keyLabel, references: true }}
+                  value={keyDraft}
+                  original={saved?.managementKey}
+                  vaults={config.settings.secretProviders}
+                  update={(value) => setKeyDraft(value as SettingsSecretValue | null)}
+                />
+                {!validKey && (
+                  <p className="text-xs text-destructive">Check the vault and secret reference.</p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Credentials stay on {machine} or in its vault.
+                </p>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor={formId + "-label"}>Label (optional)</Label>
+                <Input
+                  id={formId + "-label"}
+                  autoComplete="off"
+                  dir="auto"
+                  placeholder={endpoint ? new URL(endpoint).host : "Defaults to the host name"}
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                />
+              </div>
+              {failed && (
+                <p role="alert" className="text-xs text-destructive">
+                  Couldn’t confirm the save. Check the connection and reopen setup if the machine or
+                  its settings changed.
+                </p>
+              )}
+            </fieldset>
           </form>
         </DialogPanel>
         <DialogFooter variant="bare">
-          <Button
-            variant="outline"
-            onClick={() => {
-              reset();
-              onOpenChange(false);
-            }}
-          >
+          <Button variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!canSave}>
-            Add hub
+          <Button type="submit" form={formId} disabled={!canSave}>
+            {busy ? "Saving…" : saved ? "Save changes" : http ? "Add source" : "Connect"}
           </Button>
         </DialogFooter>
       </DialogPopup>

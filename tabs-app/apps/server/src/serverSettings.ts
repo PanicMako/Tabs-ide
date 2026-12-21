@@ -34,6 +34,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type TextGeneratorConfig,
   type UsageLimitSourceConfig,
+  type UsageLimitSourceId,
   type ProviderInstanceMutation,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -75,6 +76,7 @@ import {
   isModelSelectionProviderEnabled,
 } from "@tabs/shared/serverSettings";
 import { validateBitbucketAccountEmail } from "@tabs/shared/sourceControl";
+import { normalizeHttpQuotaEndpoint, normalizeHubEndpoint } from "@tabs/shared/usageLimits";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import {
   credentialReads,
@@ -226,8 +228,20 @@ function textGeneratorSecretName(generatorId: string): string {
   return `text-generator-${Buffer.from(generatorId, "utf8").toString("base64url")}`;
 }
 
-function usageLimitSourceSecretName(sourceId: string): string {
-  return `usage-limit-source-${Buffer.from(sourceId, "utf8").toString("base64url")}`;
+function usageLimitSourceEndpoint(source: UsageLimitSourceConfig): string | null {
+  return source.kind === "cliproxy"
+    ? normalizeHubEndpoint(source.url)
+    : normalizeHttpQuotaEndpoint(source.url);
+}
+
+// Include the destination so a hand-edited URL cannot redirect a saved key.
+// Use the same address as the collector, including a reverse proxy's path.
+function usageLimitSourceSecretName(sourceId: string, source: UsageLimitSourceConfig): string {
+  const destination = usageLimitSourceEndpoint(source) ?? source.url;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([sourceId, source.kind, destination]))
+    .digest("hex");
+  return `usage-limit-key-${digest}`;
 }
 
 type LegacySourceControlSettings = Pick<ServerSettings, "bitbucket" | "gitcafe">;
@@ -392,13 +406,16 @@ export function redactServerSettingsForClient(input: ServerSettings): ServerSett
         : instance,
     ]),
   );
-  // The hub key is a bearer secret; clients only need to know one is set.
+  // A reference identifies the saved field in a vault. Only literal keys are secret.
   const usageLimitSources = Object.fromEntries(
     Object.entries(settings.usageLimitSources).map(([id, source]) => [
       id,
       {
         ...source,
-        managementKey: redactSecret(source.managementKey),
+        managementKey:
+          typeof source.managementKey === "string"
+            ? redactSecret(source.managementKey)
+            : source.managementKey,
       },
     ]),
   );
@@ -965,13 +982,13 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
-  const changesPubSub = yield* PubSub.unbounded<StoredSettings>();
+  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const startedRef = yield* Ref.make(false);
   const startedDeferred = yield* Deferred.make<void, ServerSettingsError>();
   const watcherScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
 
-  const emitChange = (settings: StoredSettings) =>
+  const emitChange = (settings: ServerSettings) =>
     PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
 
   const readConfigExists = fs.exists(settingsPath).pipe(
@@ -1049,6 +1066,90 @@ const make = Effect.gen(function* () {
         moved = true;
       }
       return moved ? { ...settings, ...sourceControl } : settings;
+    });
+
+  const readUsageLimitKey = (secretName: string) =>
+    secretStore
+      .get(secretName)
+      .pipe(
+        Effect.mapError(
+          (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
+        ),
+      );
+
+  const planUsageLimitKeys = (current: ServerSettings, next: ServerSettings) => {
+    const changes: SecretChange[] = [];
+    const previous = new Map(Object.entries(current.usageLimitSources));
+    const usageLimitSources = Object.fromEntries(
+      Object.entries(next.usageLimitSources).map(([id, source]) => {
+        const prior = previous.get(id);
+        const secretName = usageLimitSourceSecretName(id, source);
+        const moved =
+          prior && prior !== source && usageLimitSourceSecretName(id, prior) !== secretName;
+        // A legacy client can echo a reference as the redacted marker too.
+        let key =
+          source.managementKey === SECRET_REDACTED
+            ? (prior?.managementKey ?? "")
+            : source.managementKey;
+        if (moved && Equal.equals(key, prior.managementKey)) key = "";
+        if (
+          isSecretReference(key) &&
+          Object.hasOwn(current.secretProviders, key.provider) &&
+          !Object.hasOwn(next.secretProviders, key.provider)
+        ) {
+          key = "";
+        }
+
+        if (typeof key === "string" && key.length > 0) {
+          if (key !== SECRET_REDACTED) {
+            changes.push({ kind: "write", secretName, value: textEncoder.encode(key) });
+          }
+          if (!moved) previous.delete(id);
+          key = SECRET_REDACTED;
+        }
+        // A public endpoint is an explicit choice. Removing a vault or moving
+        // a saved token must not start sending anonymous requests by default.
+        const pause = source.kind === "http" && key === "" && source.managementKey !== "";
+        return [id, { ...source, managementKey: key, enabled: pause ? false : source.enabled }];
+      }),
+    );
+    for (const [id, source] of previous) {
+      if (source.managementKey !== SECRET_REDACTED) continue;
+      changes.push({
+        kind: "remove",
+        operation: "remove-stale-secret",
+        secretName: usageLimitSourceSecretName(id, source),
+      });
+    }
+    return { settings: { ...next, usageLimitSources }, changes };
+  };
+
+  // Before HTTP sources, CLIProxy keys were stored by id alone. Move them once
+  // in the same transaction as any inline keys, never as a fallback on a read.
+  const migrateUsageLimitKeys = (settings: ServerSettings) =>
+    Effect.gen(function* () {
+      const planned = planUsageLimitKeys(settings, settings);
+      const movedInlineKeys = planned.changes.length > 0;
+      for (const [id, source] of Object.entries(settings.usageLimitSources)) {
+        if (source.kind !== "cliproxy") continue;
+        const legacyName = `usage-limit-source-${Buffer.from(id, "utf8").toString("base64url")}`;
+        if (legacyName.length + ".bin".length > 255) continue;
+        const legacy = yield* readUsageLimitKey(legacyName);
+        if (Option.isNone(legacy)) continue;
+        const secretName = usageLimitSourceSecretName(id, source);
+        if (
+          source.managementKey === SECRET_REDACTED &&
+          Option.isNone(yield* readUsageLimitKey(secretName))
+        ) {
+          planned.changes.push({ kind: "write", secretName, value: legacy.value });
+        }
+        planned.changes.push({
+          kind: "remove",
+          operation: "remove-stale-secret",
+          secretName: legacyName,
+        });
+      }
+      return { ...planned, movedInlineKeys };
     });
 
   const loadSettingsFromDisk = Effect.gen(function* () {
@@ -1142,21 +1243,25 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    const folded = settingsFileTrusted
-      ? foldLegacyProjectSettings(loaded, legacyProjectRows)
-      : loaded;
-    // Only rewrite a file that decoded cleanly; an untrusted one stays for the user to repair.
-    const migrated = settingsFileTrusted ? yield* moveInlineSourceControlTokens(folded) : folded;
+    if (!settingsFileTrusted) return { settings: loaded, choices, trusted: false };
+    const folded = foldLegacyProjectSettings(loaded, legacyProjectRows);
+    const migrated = yield* moveInlineSourceControlTokens(folded);
     // Only migrate a trusted file. A write failure rolls back the private
     // slots and leaves inline values recoverable in the original file.
-    const planned = settingsFileTrusted ? planProviderCredentials(migrated, migrated) : undefined;
-    if (planned && planned.changes.length > 0) {
+    const usage = yield* migrateUsageLimitKeys(migrated);
+    const planned = planProviderCredentials(usage.settings, usage.settings);
+    if (planned.changes.length > 0 || usage.changes.length > 0) {
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          const rollback = yield* applyProviderEnvironmentSecretChanges(planned.changes);
-          yield* writeSettingsAtomically(planned.settings, choices).pipe(
-            Effect.tapError(() => rollback),
-          );
+          const rollback = yield* applyProviderEnvironmentSecretChanges([
+            ...planned.changes,
+            ...usage.changes,
+          ]);
+          if (migrated !== loaded || usage.movedInlineKeys || planned.changes.length > 0) {
+            yield* writeSettingsAtomically(planned.settings, choices).pipe(
+              Effect.tapError(() => rollback),
+            );
+          }
         }),
       );
       return { settings: planned.settings, choices, trusted: true };
@@ -1234,22 +1339,18 @@ const make = Effect.gen(function* () {
           environment,
         } satisfies ProviderInstanceConfig;
       }
-      const usageLimitSources: Record<string, UsageLimitSourceConfig> = {};
+      const usageLimitSources: Record<string, UsageLimitSourceConfig> = {
+        ...settings.usageLimitSources,
+      };
       for (const [sourceId, source] of Object.entries(settings.usageLimitSources)) {
-        if (source.managementKey !== SECRET_REDACTED) {
-          usageLimitSources[sourceId] = source;
-          continue;
-        }
-        const secret = yield* secretStore
-          .get(usageLimitSourceSecretName(sourceId))
-          .pipe(
-            Effect.mapError(
-              (cause) => new ServerSettingsError({ settingsPath, operation: "read-secret", cause }),
-            ),
-          );
+        if (source.managementKey !== SECRET_REDACTED) continue;
+        const secret = yield* readUsageLimitKey(usageLimitSourceSecretName(sourceId, source));
+        const key = Option.isSome(secret) ? textDecoder.decode(secret.value) : "";
         usageLimitSources[sourceId] = {
           ...source,
-          managementKey: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
+          // The collector refuses unresolved credentials. An empty string
+          // would silently turn a missing bearer token into public access.
+          managementKey: !key && source.kind === "http" ? SECRET_REDACTED : key,
         };
       }
       const textGenerators: Record<string, TextGeneratorConfig> = {};
@@ -1315,24 +1416,6 @@ const make = Effect.gen(function* () {
   const materializeEffectiveSettings = (stored: StoredSettings) =>
     materializeProviderEnvironmentSecrets(stored.settings).pipe(
       Effect.map((materialized) => effectiveSettings(stored, materialized)),
-    );
-
-  const materializeChanges = (changes: Stream.Stream<StoredSettings>) =>
-    changes.pipe(
-      // Never publish a stored redaction marker as a credential to consumers.
-      Stream.filterMapEffect((stored) =>
-        materializeEffectiveSettings(stored).pipe(
-          Effect.tapError((error) =>
-            Effect.logWarning("failed to materialize provider environment secrets", {
-              operation: error.operation,
-              providerInstanceId: error.providerInstanceId,
-              environmentVariable: error.environmentVariable,
-              cause: error.cause,
-            }),
-          ),
-          Effect.result,
-        ),
-      ),
     );
 
   type SecretChange = {
@@ -1443,44 +1526,8 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const usageLimitSources: Record<string, UsageLimitSourceConfig> = {};
-      for (const [sourceId, source] of Object.entries(next.usageLimitSources)) {
-        const secretName = usageLimitSourceSecretName(sourceId);
-        const prior =
-          current.usageLimitSources[sourceId as keyof ServerSettings["usageLimitSources"]];
-        if (
-          source.managementKey === SECRET_REDACTED &&
-          credentialAddress(prior?.url) !== credentialAddress(source.url)
-        ) {
-          if (prior?.managementKey)
-            changes.push({ kind: "remove", secretName, operation: "remove-secret" });
-          usageLimitSources[sourceId] = { ...source, managementKey: "" };
-          continue;
-        }
-        if (source.managementKey === SECRET_REDACTED) {
-          usageLimitSources[sourceId] = source;
-          continue;
-        }
-        if (source.managementKey.length === 0) {
-          changes.push({ kind: "remove", secretName, operation: "remove-secret" });
-          usageLimitSources[sourceId] = source;
-          continue;
-        }
-        changes.push({
-          kind: "write",
-          secretName,
-          value: textEncoder.encode(source.managementKey),
-        });
-        usageLimitSources[sourceId] = { ...source, managementKey: SECRET_REDACTED };
-      }
-      for (const sourceId of Object.keys(current.usageLimitSources)) {
-        if (sourceId in next.usageLimitSources) continue;
-        changes.push({
-          kind: "remove",
-          secretName: usageLimitSourceSecretName(sourceId),
-          operation: "remove-stale-secret",
-        });
-      }
+      const usage = planUsageLimitKeys(current, next);
+      changes.push(...usage.changes);
 
       const textGenerators: Record<string, TextGeneratorConfig> = {};
       for (const [generatorId, generator] of Object.entries(next.textGenerators)) {
@@ -1568,7 +1615,7 @@ const make = Effect.gen(function* () {
         settings: {
           ...next,
           providerInstances: providerInstances as ServerSettings["providerInstances"],
-          usageLimitSources: usageLimitSources as ServerSettings["usageLimitSources"],
+          usageLimitSources: usage.settings.usageLimitSources,
           textGenerators: textGenerators as ServerSettings["textGenerators"],
           ...sourceControl,
         },
@@ -1676,6 +1723,24 @@ const make = Effect.gen(function* () {
         }
 
         let updated = yield* update(current, stored);
+        if (patch.usageLimitSources) {
+          const usageLimitSources = { ...updated.usageLimitSources };
+          for (const [id, source] of Object.entries(patch.usageLimitSources)) {
+            if (source === null) continue;
+            const prior = current.usageLimitSources[id as UsageLimitSourceId];
+            if (prior?.kind === source.kind && prior.url === source.url) continue;
+            const url = usageLimitSourceEndpoint(source);
+            if (url === null) {
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "normalize",
+                cause: new Error("Invalid usage limit source URL."),
+              });
+            }
+            usageLimitSources[id as UsageLimitSourceId] = { ...source, url };
+          }
+          updated = { ...updated, usageLimitSources };
+        }
         if (cloudSpeechKey !== undefined) {
           const { key } = cloudSpeechKey;
           if (isSecretReference(key)) {
@@ -1790,8 +1855,11 @@ const make = Effect.gen(function* () {
             const nextStored: StoredSettings = { settings: next, choices, trusted: true };
             yield* Cache.set(settingsCache, cacheKey, nextStored);
             yield* notifyCommit(effectiveSettings(nextStored));
-            yield* emitChange(nextStored);
-            return effectiveSettings(nextStored, materializedExit.value);
+            // Publish the secrets from this commit. A slow subscriber must not
+            // read a later key with an earlier destination.
+            const resolved = effectiveSettings(nextStored, materializedExit.value);
+            yield* emitChange(resolved);
+            return resolved;
           }),
         );
       }),
@@ -1807,7 +1875,8 @@ const make = Effect.gen(function* () {
       yield* Cache.invalidate(settingsCache, cacheKey);
       const settings = yield* getSettingsFromCache;
       yield* notifyCommit(effectiveSettings(settings)).pipe(
-        Effect.andThen(emitChange(settings)),
+        Effect.andThen(materializeEffectiveSettings(settings)),
+        Effect.flatMap(emitChange),
         Effect.uninterruptible,
       );
     }),
@@ -1971,11 +2040,11 @@ const make = Effect.gen(function* () {
     withSettingsSnapshot,
     observeCommits,
     get streamChanges() {
-      return materializeChanges(Stream.fromPubSub(changesPubSub));
+      return Stream.fromPubSub(changesPubSub);
     },
     get subscribeChanges() {
       return PubSub.subscribe(changesPubSub).pipe(
-        Effect.map((subscription) => materializeChanges(Stream.fromSubscription(subscription))),
+        Effect.map((subscription) => Stream.fromSubscription(subscription)),
       );
     },
   } satisfies ServerSettingsService["Service"];

@@ -1,4 +1,5 @@
 import {
+  HTTP_QUOTA_DRIVER,
   collectLimitAccounts,
   collectLimitNotices,
   collectLimitPools,
@@ -163,7 +164,10 @@ function Figure({ percent, className }: { readonly percent: number; readonly cla
 }
 
 function ProviderMark({ pool, size }: { readonly pool: LimitPool; readonly size: "sm" | "xs" }) {
-  const label = getDriverOption(pool.driver)?.label ?? String(pool.driver);
+  const label =
+    pool.driver === HTTP_QUOTA_DRIVER
+      ? "HTTP quotas"
+      : (getDriverOption(pool.driver)?.label ?? String(pool.driver));
   return (
     <ProviderInstanceIcon
       driverKind={pool.driver}
@@ -185,7 +189,9 @@ function tightestWindow(pool: LimitPool): LimitPoolWindow | null {
 }
 
 function providerLabel(pool: LimitPool): string {
-  return getDriverOption(pool.driver)?.label ?? String(pool.driver);
+  return pool.driver === HTTP_QUOTA_DRIVER
+    ? "HTTP quotas"
+    : (getDriverOption(pool.driver)?.label ?? String(pool.driver));
 }
 
 function PinButton({

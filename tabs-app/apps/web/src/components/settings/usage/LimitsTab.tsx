@@ -1,7 +1,7 @@
 import "./usage.css";
 import { useMemo, useRef, useState } from "react";
 import gsap from "gsap";
-import type { EnvironmentId, ServerProvider, ServerProviderUsageWindow } from "@tabs/contracts";
+import type { ServerConfig, ServerProvider, ServerProviderUsageWindow } from "@tabs/contracts";
 import {
   collectLimitAccounts,
   collectLimitNotices,
@@ -13,14 +13,15 @@ import {
   type WindowRunway,
 } from "@tabs/shared/usageLimits";
 import { ChevronDownIcon, GaugeIcon } from "lucide-react";
-import { useServerConfig } from "../../../state/settings";
 import { useSettings } from "../../../hooks/useSettings";
 import { formatUpcomingTimestamp } from "../../../timestampFormat";
 import { useSurfaceMotionSettings } from "../../../panelAnimations";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import { ResetCredits, UsageLimitsSection, barColor } from "../../usage/UsageLimits";
+import { ResetCredits, barColor } from "../../usage/UsageLimits";
+import { UsageLimitsPooled } from "../../usage/UsageLimitsPooled";
 import { PROVIDER_PRESENTATION } from "../../usage/usageProviders";
-import { UsageProviderSettings } from "../UsageProviderSettings";
+import { UsageProviderSettings, type useQuotaMachine } from "../UsageProviderSettings";
+import { RedactedSensitiveText } from "../RedactedSensitiveText";
 import { morphTarget, useInlineMorph } from "./useUsageMorph";
 import { Details, Summary } from "../../ui/disclosure";
 import { SettingsSection } from "../SettingsLayout";
@@ -95,8 +96,21 @@ export function runwaySentence(runway: WindowRunway): string {
   }
 }
 
-export function LimitsTab() {
-  const serverConfig = useServerConfig();
+export function LimitsTab({ machine }: { machine: ReturnType<typeof useQuotaMachine> }) {
+  return (
+    <div className="usage-stack">
+      <UsageProviderSettings machine={machine} />
+      {machine.active && (
+        <MachineLimits
+          key={machine.active.environment.environmentId}
+          serverConfig={machine.active}
+        />
+      )}
+    </div>
+  );
+}
+
+function MachineLimits({ serverConfig }: { serverConfig: ServerConfig }) {
   // Countdowns anchor to the latest config instead of ticking every second.
   const now = useMemo(() => Date.now(), [serverConfig]);
   const sectionsRef = useRef<HTMLDivElement>(null);
@@ -106,7 +120,10 @@ export function LimitsTab() {
   const presentations = useMemo(
     () =>
       new Map([
-        ["local" as EnvironmentId, { entry: { target: { label: "Local" } }, serverConfig }],
+        [
+          serverConfig.environment.environmentId,
+          { entry: { target: { label: serverConfig.environment.label } }, serverConfig },
+        ],
       ]),
     [serverConfig],
   );
@@ -263,14 +280,9 @@ export function LimitsTab() {
             <ChevronDownIcon className="size-4" aria-hidden />
           </Summary>
           <div className="usage-embed">
-            <UsageLimitsSection />
+            <UsageLimitsPooled presentations={presentations} now={now} />
           </div>
         </Details>
-      </SettingsSection>
-      <SettingsSection title="Usage connections" description="Add a quota hub or another account.">
-        <div className="usage-embed">
-          <UsageProviderSettings />
-        </div>
       </SettingsSection>
     </div>
   );
@@ -403,13 +415,21 @@ function AccountRunway({
     >
       <SettingsSection
         title={accountLabel(account)}
-        description={[
-          account.email,
-          where && where !== "Local" ? where : null,
-          `checked ${checkedAgo} ago`,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+        description={
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            {account.email && (
+              <RedactedSensitiveText
+                value={account.email}
+                ariaLabel="Toggle account email visibility"
+                revealTooltip="Click to reveal email"
+                hideTooltip="Click to hide email"
+              />
+            )}
+            {[where && where !== "Local" ? where : null, `checked ${checkedAgo} ago`]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        }
         headerAction={
           Mark || account.plan ? (
             <span className="usage-account-badges">

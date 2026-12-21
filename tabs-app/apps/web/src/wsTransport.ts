@@ -1,4 +1,5 @@
 import {
+  CLIENT_CAPABILITIES_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   ORCHESTRATION_V2_WS_METHODS,
@@ -51,6 +52,7 @@ interface QueuedOutboundMessage {
 
 export interface WsTransportOptions {
   readonly url?: string;
+  readonly clientCapabilities?: readonly string[];
   readonly environmentId?: string;
   readonly environmentKind?: "tabs" | "t3";
   readonly refreshUrl?: () => Promise<string>;
@@ -254,6 +256,7 @@ export class WsTransport {
   private readonly onHandshakeError: ((error: Error) => void) | undefined;
   private refreshingRemoteTicket = false;
   private readonly protocol: "legacy" | "rpc";
+  private readonly clientCapabilities: readonly string[];
   private readonly rpcSubscriptions = new Set<RpcSubscription>();
   private readonly rpcSubscriptionsById = new Map<string, RpcSubscription>();
 
@@ -265,6 +268,7 @@ export class WsTransport {
     this.refreshUrl = options.refreshUrl;
     this.onHandshakeError = options.onHandshakeError;
     this.protocol = options.protocol ?? "rpc";
+    this.clientCapabilities = options.clientCapabilities ?? [];
     this.url = this.resolveUrl(options.url);
     this.connect();
   }
@@ -733,6 +737,15 @@ export class WsTransport {
         this.url = this.resolveUrl(this.configuredUrl);
       }
       this.url = this.withEnvironmentProtocol(this.url);
+      if (
+        this.protocol === "rpc" &&
+        this.clientCapabilities.length &&
+        this.environmentKind === "tabs"
+      ) {
+        const url = new URL(this.url);
+        url.searchParams.set(CLIENT_CAPABILITIES_QUERY_PARAM, this.clientCapabilities.join(","));
+        this.url = url.href;
+      }
       ws = new WebSocket(this.url);
       this.openingSocket = ws;
     } catch {

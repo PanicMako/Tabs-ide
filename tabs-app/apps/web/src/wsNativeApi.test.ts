@@ -14,6 +14,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  UsageLimitSourceId,
   type WsPushChannel,
   type WsPushData,
   type WsPushMessage,
@@ -399,6 +400,72 @@ describe("wsNativeApi", () => {
     expect(requestMock).not.toHaveBeenCalledWith(WS_METHODS.subscribeResourceTelemetry, {});
     unsubscribe();
     expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("binds source updates and credit redemption to the original connection", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const onUsageSourcesUpdated = vi.fn();
+    const onUsageProvidersUpdated = vi.fn();
+    const api = createWsNativeApi({
+      singleton: false,
+      onUsageSourcesUpdated,
+      onUsageProvidersUpdated,
+    });
+    const subscription = (subscribeRpcMock.mock.calls as unknown[][]).find(
+      (call) => call[0] === WS_METHODS.subscribeServerConfig,
+    )!;
+    expect((subscription[1] as () => unknown)()).toMatchObject({ usageLimitSources: true });
+    const receive = subscription[3] as (event: unknown) => void;
+    const emit = (sources: unknown[]) =>
+      receive({ version: 1, type: "usageLimitSourcesUpdated", payload: { sources } });
+    emit([]);
+    expect(onUsageSourcesUpdated).not.toHaveBeenCalled();
+    receive({
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { environmentId: "office", capabilities: {} },
+        providers: [],
+        issues: [],
+        usageLimitSources: [],
+      },
+    });
+    const sources = [{ id: "office-budget", kind: "http" }];
+    emit(sources);
+    emit([]);
+    expect(onUsageSourcesUpdated.mock.calls).toEqual([
+      [[], "office"],
+      [sources, "office"],
+      [[], "office"],
+    ]);
+    const providers = [makeTestServerProvider({ status: "ready" })];
+    receive({ version: 1, type: "providerStatuses", payload: { providers } });
+    expect(onUsageProvidersUpdated.mock.calls).toEqual([
+      [[], "office"],
+      [providers, "office"],
+    ]);
+    const sourceId = UsageLimitSourceId.make("hub");
+    const patch = {
+      usageLimitSources: {
+        [sourceId]: {
+          kind: "cliproxy" as const,
+          managementKey: "fixture",
+          url: "https://hub.test",
+          enabled: true,
+        },
+      },
+    };
+    await api.server.updateSettings(patch);
+    expect(requestMock).toHaveBeenLastCalledWith(
+      WS_METHODS.serverUpdateSettings,
+      { patch },
+      { connectedOnly: true },
+    );
+    const credit = { sourceId, accountId: "a", creditId: "c" };
+    await api.server.consumeResetCredit(credit);
+    expect(requestMock).toHaveBeenLastCalledWith(WS_METHODS.providerConsumeResetCredit, credit, {
+      connectedOnly: true,
+    });
   });
 
   it("forwards V2 snapshots and provider changes to settings and late listeners", async () => {

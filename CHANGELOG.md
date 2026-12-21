@@ -35,6 +35,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Check the native Claude Code, fx and Muse Code release channels on each machine, keep custom launchers manual and verify the active version after an update.
 - Provider updates follow the installer and release channel on each machine. Tabs rechecks the account, package manager and version before installing. Pinned versions and unfamiliar launchers stay manual.
 - Check provider releases on connected machines, review installations shared by several accounts and follow progress per machine. A failed update postpones the desktop restart.
+- Connect CLIProxyAPI or an HTTP quota feed from Providers or Limits. Choose a machine, use a saved key or vault, and see live limits and connection errors. Search Settings for “CLI proxy” to jump straight to setup.
 
 ## [v2.16.0] - 2026-12-19
 

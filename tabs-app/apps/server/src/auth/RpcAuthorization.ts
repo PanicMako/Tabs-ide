@@ -554,6 +554,7 @@ export function requiresProviderManagement(method: string, payload: unknown): bo
     ("enableProviderUpdateChecks" in payload.patch &&
       payload.patch.enableProviderUpdateChecks !== undefined) ||
     ("usagePriceOverrides" in payload.patch && payload.patch.usagePriceOverrides !== undefined) ||
+    ("usageLimitSources" in payload.patch && payload.patch.usageLimitSources !== undefined) ||
     ("usageModelAliases" in payload.patch && payload.patch.usageModelAliases !== undefined)
   );
 }

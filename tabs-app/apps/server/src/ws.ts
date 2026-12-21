@@ -373,6 +373,7 @@ import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@tabs/sh
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import { usageSourceProtocol } from "./usage/usageSourceProtocol.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 /**
@@ -477,8 +478,8 @@ export const withLateEditorConfig = <E, R>(
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdated":
             return [{ ...current, settings: event.payload.settings }, [event]];
-          // Themes and usage-limit sources never ride in a snapshot; clients
-          // carry their projected values across one.
+          case "usageLimitSourcesUpdated":
+            return [{ ...current, usageLimitSources: event.payload.sources }, [event]];
           default:
             return [current, [event]];
         }
@@ -1506,6 +1507,7 @@ const layerIssueRpc = IssuesRpcGroup.toLayer(
 
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
+  usageProtocol: ReturnType<typeof usageSourceProtocol>,
   agentFeedback: Option.Option<AgentFeedback.AgentFeedback["Service"]>,
   clientOrigin: OrchestrationClientOrigin,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -2592,6 +2594,8 @@ const layerWsRpc = (
           );
         const usage = yield* UsageService.UsageService;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
+        const clientSettings = (value: ClientServerConfig["settings"]) =>
+          usageProtocol.settings(ServerSettings.redactServerSettingsForClient(value));
         const projectSetupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -3059,14 +3063,15 @@ const layerWsRpc = (
           Effect.gen(function* () {
             const keybindingsConfig = yield* keybindings.loadConfigState;
             const currentProviders = yield* providerRegistry.getProviders;
+            const sources = usageProtocol.snapshots(yield* usageLimitSources.current);
             const fullProviders = options.usageLimitsCommand
-              ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
+              ? withUsageLimitsCommands(currentProviders, sources)
               : currentProviders;
             const providers = options.workspaceSnapshotsOnDemand
               ? omitProviderWorkspaceSnapshots(fullProviders)
               : fullProviders;
             const effective = yield* serverSettings.getSettings;
-            const settings = ServerSettings.redactServerSettingsForClient(effective);
+            const settings = clientSettings(effective);
             const canManageProviders = RpcAuthorization.canManageProviders(currentSession.scopes);
             const environment = yield* serverEnvironment.getDescriptor;
             const auth = yield* serverAuth.getDescriptor();
@@ -3126,6 +3131,7 @@ const layerWsRpc = (
               keybindings: keybindingsConfig.keybindings,
               issues: keybindingsConfig.issues,
               providers,
+              ...(usageProtocol.modern ? { usageLimitSources: sources } : {}),
               ...(options.workspaceSnapshotsOnDemand ? { workspaceSnapshotsOmitted: true } : {}),
               ...editorConfig,
               remoteOpenTargets: resolvedRemoteOpenTargets,
@@ -4259,9 +4265,7 @@ const layerWsRpc = (
           [WS_METHODS.serverGetSettings]: (_input) =>
             observeRpcEffect(
               WS_METHODS.serverGetSettings,
-              serverSettings.getSettings.pipe(
-                Effect.map(ServerSettings.redactServerSettingsForClient),
-              ),
+              serverSettings.getSettings.pipe(Effect.map(clientSettings)),
               {
                 "rpc.aggregate": "server",
               },
@@ -4306,7 +4310,7 @@ const layerWsRpc = (
                   ? serverSettings.updateSettings(nextPatch)
                   : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
                 if (!settings.computerUseEnabled) yield* computerUse.revokeAll;
-                return ServerSettings.redactServerSettingsForClient(settings);
+                return clientSettings(settings);
               }),
               {
                 "rpc.aggregate": "server",
@@ -5442,12 +5446,12 @@ const layerWsRpc = (
                         Stream.map((sources) => ({
                           version: 1 as const,
                           type: "usageLimitSourcesUpdated" as const,
-                          payload: { sources },
+                          payload: { sources: usageProtocol.snapshots(sources) },
                         })),
                       )
                     : Stream.empty;
                 const settingsUpdates = serverSettings.streamChanges.pipe(
-                  Stream.map((settings) => ServerSettings.redactServerSettingsForClient(settings)),
+                  Stream.map(clientSettings),
                   Stream.map((settings) => ({
                     version: 1 as const,
                     type: "settingsUpdated" as const,
@@ -5626,6 +5630,7 @@ export const layer = Layer.unwrap(
           Effect.provide(
             layerWsRpc(
               session,
+              usageSourceProtocol(requestUrl.value),
               agentFeedback,
               clientOrigin,
               clientAnalyticsProps,

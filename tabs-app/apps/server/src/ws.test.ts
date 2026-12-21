@@ -8,6 +8,7 @@ import {
   PreviewTabId,
   ProjectId,
   ThreadId,
+  UsageLimitSourceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@tabs/contracts";
@@ -170,6 +171,43 @@ it.effect("resends late editors without rolling back updates already sent", () =
       assert.equal(second.config.shellRevealInFileManagerKind, "file-explorer");
       assert.deepEqual(second.config.settings, { enableProviderUpdateChecks: false } as never);
     }
+  }),
+);
+
+it.effect("retains the latest quota readings when a slow editor scan sends a second snapshot", () =>
+  Effect.gen(function* () {
+    const sent = yield* Deferred.make<void>();
+    const sources = [
+      {
+        id: UsageLimitSourceId.make("budget"),
+        kind: "http",
+        label: "Team",
+        checkedAt: "2026-10-01T00:00:00.000Z",
+        accounts: [],
+        quotaAccounts: [],
+      },
+    ] as const;
+    const update: ServerConfigStreamEvent = {
+      version: 1,
+      type: "usageLimitSourcesUpdated",
+      payload: { sources },
+    };
+    const events = yield* withLateEditorConfig(
+      snapshotConfig({ usageLimitSources: [] }),
+      Stream.make(update),
+      {
+        resolveAvailableEditors: () => Deferred.await(sent).pipe(Effect.as(["vscode"])),
+        resolveFileManagerRevealKind: () => Effect.succeed(undefined),
+      },
+    ).pipe(
+      Stream.tap((event) =>
+        event.type === "usageLimitSourcesUpdated" ? Deferred.succeed(sent, undefined) : Effect.void,
+      ),
+      Stream.runCollect,
+    );
+    const [, late] = Array.from(events);
+    assert.equal(late?.type, "snapshot");
+    if (late?.type === "snapshot") assert.deepEqual(late.config.usageLimitSources, sources);
   }),
 );
 

@@ -379,6 +379,7 @@ import {
   environmentApi,
   environmentKind,
   isPrimaryEnvironment,
+  remoteEnvironmentConfigsAtom,
   useEnvironmentKind,
 } from "~/connection/environmentApiRegistry";
 import {
@@ -3521,10 +3522,25 @@ export default function ChatView({
             ? "Start a conversation before compacting"
             : "Compacting is unavailable right now"
     : null;
-  const usageLimitSources = (serverConfigQuery.data ?? serverConfig)?.usageLimitSources;
+  const quotaMachineId = environmentId ?? activeThread?.environmentId;
+  const remoteQuotaConfig = useAtomValue(remoteEnvironmentConfigsAtom, (configs) =>
+    quotaMachineId ? configs.get(quotaMachineId) : undefined,
+  );
+  const quotaConfig = isPrimaryEnvironment(quotaMachineId)
+    ? (serverConfig ?? serverConfigQuery.data)
+    : remoteQuotaConfig;
+  const usageLimitSources = quotaConfig?.usageLimitSources;
+  const quotaInstances = quotaConfig?.settings.providerInstances;
   const offersUsageLimits =
     activeProviderStatus !== null &&
-    hasProviderUsageLimits(activeProviderStatus.driver, providerStatuses, usageLimitSources ?? []);
+    hasProviderUsageLimits(
+      activeProviderStatus.driver,
+      providerStatuses,
+      usageLimitSources ?? [],
+      activeProviderStatus.instanceId,
+      selectedModel,
+      quotaInstances,
+    );
   const [usageReport, setUsageReport] = useState<{ key: string; report: UsageLimitsReport } | null>(
     null,
   );
@@ -3535,11 +3551,20 @@ export default function ChatView({
       providerStatuses,
       usageLimitSources ?? [],
       Date.now(),
+      selectedModel,
+      quotaInstances,
     );
     if (!report) return false;
     setUsageReport({ key: projectionKey, report });
     return true;
-  }, [activeProviderStatus, projectionKey, providerStatuses, usageLimitSources]);
+  }, [
+    activeProviderStatus,
+    projectionKey,
+    providerStatuses,
+    usageLimitSources,
+    selectedModel,
+    quotaInstances,
+  ]);
   const selectedProviderSlashCommands = useMemo(() => {
     if (!activeProviderStatus) return EMPTY_PROVIDER_SLASH_COMMANDS;
     return resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd);
@@ -10461,7 +10486,7 @@ export default function ChatView({
       {usageReport?.key === projectionKey && (
         <ComposerUsageReport
           report={usageReport.report}
-          environmentId={resolvedEnvironmentId}
+          environmentId={quotaConfig?.environment.environmentId ?? resolvedEnvironmentId}
           onClose={() => setUsageReport(null)}
         />
       )}

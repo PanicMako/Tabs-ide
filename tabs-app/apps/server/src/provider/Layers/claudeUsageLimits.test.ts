@@ -1,3 +1,4 @@
+// Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
 import { describe, expect, it } from "vitest";
 
 import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
@@ -65,6 +66,102 @@ describe("claudeUsageResponseToLimits", () => {
         ],
       },
     });
+  });
+
+  const enterpriseResponse = {
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: null,
+      seven_day: null,
+      spend: {
+        enabled: true,
+        used: { amount_minor: 4_631, currency: "USD", exponent: 2 },
+        limit: { amount_minor: 50_000, currency: "USD", exponent: 2 },
+        percent: 9,
+      },
+      extra_usage: {
+        is_enabled: true,
+        used_credits: 4_631,
+        monthly_limit: 50_000,
+        utilization: 9.261999999999999,
+        currency: "USD",
+        decimal_places: 2,
+      },
+    },
+  };
+  const monthlyWindow = {
+    id: "monthly_spend",
+    kind: "monthly",
+    label: "Monthly spend",
+    usedPercent: expect.closeTo(9.262, 10),
+  };
+
+  it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
+    expect(claudeUsageResponseToLimits({ checkedAt, response: enterpriseResponse }).limits).toEqual(
+      {
+        checkedAt,
+        windows: [monthlyWindow],
+      },
+    );
+    const response = {
+      ...enterpriseResponse,
+      rate_limits: {
+        ...enterpriseResponse.rate_limits,
+        five_hour: { utilization: 12, resets_at: null },
+        extra_usage: {
+          ...enterpriseResponse.rate_limits.extra_usage,
+          used_credits: 30_000,
+          utilization: 60,
+        },
+      },
+    };
+    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
+      {
+        id: "five_hour",
+        kind: "session",
+        label: "Session",
+        usedPercent: 12,
+        windowDurationMins: 300,
+      },
+      monthlyWindow,
+    ]);
+  });
+
+  it("falls back to legacy credit amounts if spend units differ", () => {
+    const { spend, extra_usage } = enterpriseResponse.rate_limits;
+    for (const limit of [
+      { ...spend.limit, currency: "EUR" },
+      { ...spend.limit, exponent: 3 },
+      { ...spend.limit, amount_minor: 0 },
+    ]) {
+      const response = {
+        rate_limits_available: true,
+        rate_limits: {
+          spend: { ...spend, limit },
+          extra_usage: { ...extra_usage, used_credits: 30_000, utilization: 59 },
+        },
+      };
+      expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
+        { ...monthlyWindow, usedPercent: 60 },
+      ]);
+    }
+  });
+
+  it("uses valid legacy utilization when credits are absent and flags enabled zero caps", () => {
+    const read = (is_enabled: boolean, monthly_limit: number | null, utilization: number | null) =>
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            extra_usage: { is_enabled, monthly_limit, used_credits: null, utilization },
+          },
+        },
+      }).limits;
+    expect(read(true, null, 130).windows).toEqual([{ ...monthlyWindow, usedPercent: 100 }]);
+    expect(read(true, null, -1).windows).toEqual([]);
+    expect(read(true, 0, null)).toEqual({ checkedAt, windows: [], zeroSpendCap: true });
+    expect(read(false, 0, 30)).toEqual({ checkedAt, windows: [] });
   });
 
   it("names the overage-included bucket only from a scoped entry that drew a row", () => {

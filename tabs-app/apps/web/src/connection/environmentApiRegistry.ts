@@ -1,4 +1,5 @@
 import type { EnvironmentId, NativeApi, ServerConfig } from "@tabs/contracts";
+import { HTTP_USAGE_LIMIT_SOURCES_CAPABILITY } from "@tabs/contracts";
 import { Atom } from "@tabs/client-runtime/state";
 
 import { hiddenThreadTags } from "../lib/threadVisibility";
@@ -193,6 +194,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
     return config;
   };
   const transport = new WsTransport({
+    clientCapabilities: [HTTP_USAGE_LIMIT_SOURCES_CAPABILITY],
     url: connection.socketUrl,
     environmentId,
     environmentKind,
@@ -200,12 +202,36 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
     onHandshakeError: failT3Reconnect,
     protocol: "rpc",
   });
+  // A stream can deliver the first limits before getConfig verifies this
+  // socket. Keep only those newer fields, scoped to this connection attempt.
+  type UsageUpdate = Partial<Pick<ServerConfig, "providers" | "usageLimitSources">>;
+  let pendingUsage: { generation: number; fields: UsageUpdate } | undefined;
+  const takeUsage = (generation: number | null) => {
+    const fields = pendingUsage?.generation === generation ? pendingUsage.fields : {};
+    pendingUsage = undefined;
+    return fields;
+  };
+  const receiveUsage = (sourceEnvironmentId: string, fields: UsageUpdate) => {
+    const generation = transport.getOpenConnectionGeneration();
+    if (sourceEnvironmentId !== environmentId || generation === null) return;
+    const current = entries.get(environmentId);
+    if (current && current.transport !== transport) return;
+    if (!current || current.verifiedGeneration !== generation) {
+      pendingUsage = { generation, fields: { ...takeUsage(generation), ...fields } };
+      return;
+    }
+    if (!isVerifiedEntry(current)) return;
+    current.config = { ...current.config, ...fields };
+    publishRemoteConfig(environmentId, current.config);
+  };
   let streamedSettings: ServerConfig["settings"] | undefined;
   let settingsRevision = 0;
   let identityVerified = false;
   const api = createWsNativeApi({
     transport,
     singleton: false,
+    onUsageSourcesUpdated: (usageLimitSources, id) => receiveUsage(id, { usageLimitSources }),
+    onUsageProvidersUpdated: (providers, id) => receiveUsage(id, { providers }),
     onServerSettingsUpdated(settings, sourceEnvironmentId) {
       if (sourceEnvironmentId !== undefined && sourceEnvironmentId !== environmentId) return;
       streamedSettings = settings;
@@ -235,7 +261,11 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
     transport,
     ...(environmentKind === "t3" && sshHostname !== undefined ? { t3Hostname: sshHostname } : {}),
     verifiedGeneration,
-    config: streamedSettings ? { ...config, settings: streamedSettings } : config,
+    config: {
+      ...config,
+      ...(streamedSettings ? { settings: streamedSettings } : {}),
+      ...takeUsage(verifiedGeneration),
+    },
   };
   identityVerified = true;
   rememberEnvironmentKind(environmentId, environmentKind);
@@ -269,7 +299,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
               : refreshed.settings;
           identityVerified = true;
           entry.verifiedGeneration = generation;
-          entry.config = { ...refreshed, settings };
+          entry.config = { ...refreshed, settings, ...takeUsage(generation) };
           if (environmentKind === "t3") publishConnectedT3Labels();
           publishRemoteConfig(environmentId, entry.config);
           emit({

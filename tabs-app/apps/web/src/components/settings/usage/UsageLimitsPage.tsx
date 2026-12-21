@@ -14,6 +14,8 @@ import {
 import { appAtomRegistry } from "../../../state/atomRegistry";
 import { UsageTab } from "./UsageTab";
 import { LimitsTab } from "./LimitsTab";
+import { useQuotaMachine } from "../UsageProviderSettings";
+import { connectedEnvironmentApi } from "../../../connection/environmentApiRegistry";
 import { Button } from "../../ui/button";
 import { SegmentedControl } from "../../ui/segmented-control";
 import { cn } from "../../../lib/utils";
@@ -35,6 +37,8 @@ export function UsageLimitsPage() {
   const activeSubTab = useAtomValue(usageActiveSubTabAtom);
   const summaryState = useAtomValue(usageSummaryStateAtom);
   const [refreshingLimits, setRefreshingLimits] = useState(false);
+  const machine = useQuotaMachine();
+  const [failedMachine, setFailedMachine] = useState<string | null>(null);
 
   // Subscribes to pushed quota updates and starts the first scan; both outlive the page.
   useEffect(() => {
@@ -72,9 +76,21 @@ export function UsageLimitsPage() {
       await fetchUsageSummary(undefined, { force: true });
       return;
     }
+    const id = machine.active?.environment.environmentId;
+    if (!id) return;
     setRefreshingLimits(true);
+    setFailedMachine(null);
     try {
-      await refreshAllProviderUsage();
+      if (machine.selected) {
+        const api = connectedEnvironmentApi(id);
+        if (!api) throw Error();
+        await api.server.refreshProviders();
+        if (connectedEnvironmentApi(id) !== api) throw Error();
+      } else if (!(await refreshAllProviderUsage())) {
+        throw Error();
+      }
+    } catch {
+      setFailedMachine(id);
     } finally {
       setRefreshingLimits(false);
     }
@@ -105,7 +121,7 @@ export function UsageLimitsPage() {
             />
             <Button
               onClick={() => void handleRefresh()}
-              disabled={refreshing}
+              disabled={refreshing || (activeSubTab === "limits" && !machine.active)}
               variant="outline"
               size="sm"
               aria-label={
@@ -132,7 +148,18 @@ export function UsageLimitsPage() {
         aria-labelledby={`${tabId}-${activeSubTab}`}
         className="min-w-0"
       >
-        {activeSubTab === "usage" ? <UsageTab /> : <LimitsTab />}
+        {activeSubTab === "usage" ? (
+          <UsageTab />
+        ) : (
+          <>
+            {failedMachine === machine.active?.environment.environmentId && (
+              <p role="alert" className="mb-3 text-xs text-destructive">
+                Couldn’t refresh limits. Check the machine connection and try again.
+              </p>
+            )}
+            <LimitsTab machine={machine} />
+          </>
+        )}
       </MotionEnter>
     </div>
   );

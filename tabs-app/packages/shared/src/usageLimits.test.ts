@@ -4,15 +4,20 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type UsageLimitSourceAccount,
+  type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@tabs/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
   type LimitAccount,
+  normalizeHubEndpoint,
+  normalizeHttpQuotaEndpoint,
   isUsageLimitsCommand,
   limitAccountName,
   collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  exhaustedUsageWindow,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectLimitAccounts,
@@ -32,6 +37,40 @@ import {
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
+
+describe("normalizeHubEndpoint", () => {
+  it.each([
+    ["http://127.0.0.1:8317/", "http://127.0.0.1:8317"],
+    [" https://Hub.Test:443/Team/management.html#/accounts ", "https://hub.test/Team"],
+    ["http://[::1]:8317/pools/dev/v0/management/", "http://[::1]:8317/pools/dev"],
+    ["https://hub.test/alpha?key=private#routing", "https://hub.test/alpha"],
+    ["https://hub.test/v1", "https://hub.test/v1"],
+  ])("normalizes %s", (input, expected) => {
+    expect(normalizeHubEndpoint(input)).toBe(expected);
+  });
+  it.each(["", "file:///tmp/private", "https://name:key@host", "http://bad host", "https:/host"])(
+    "rejects unsafe addresses (%s)",
+    (value) => expect(normalizeHubEndpoint(value)).toBeNull(),
+  );
+});
+
+describe("normalizeHttpQuotaEndpoint", () => {
+  it("keeps the full path and quota scope but drops fragments", () => {
+    expect(normalizeHttpQuotaEndpoint(" https://API.test:443/q/team?org=alpha#pane ")).toBe(
+      "https://api.test/q/team?org=alpha",
+    );
+  });
+  it.each([
+    "file:///private",
+    "https:///evil",
+    "https://user:pw@host",
+    "https://host/?api_key=x",
+    "https://host/?access%5FtoKen=x",
+    "https://host/?org=x&X-Amz-Signature=x",
+  ])("rejects credentials or unsafe addresses (%s)", (url) =>
+    expect(normalizeHttpQuotaEndpoint(url)).toBeNull(),
+  );
+});
 
 const window = {
   id: "five_hour",
@@ -763,7 +802,7 @@ describe("pools", () => {
       driver: claude,
       usageLimits: { checkedAt, windows: [window] },
     };
-    const hub = { ...source, accounts: [seat] };
+    const hub = { ...source, endpoint: "https://hub.test/team", accounts: [seat] };
     const input = new Map([
       [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { usageLimitSources: [hub] } }],
       [
@@ -772,7 +811,7 @@ describe("pools", () => {
       ],
     ]);
     const accounts = collectLimitAccounts(input);
-    expect(accounts.map((account) => account.key)).toEqual(["hub:claude-team-seat.json"]);
+    expect(accounts).toHaveLength(1);
     expect(accounts[0]?.displayName).toBe("claude-team-seat");
   });
 
@@ -1323,5 +1362,446 @@ describe("isUsageLimitsCommand", () => {
     expect(isUsageLimitsCommand("/usage-limits explain")).toBe(false);
     expect(isUsageLimitsCommand("Explain /usage-limits")).toBe(false);
     expect(isUsageLimitsCommand("/usage")).toBe(false);
+  });
+});
+
+describe("quota source identities", () => {
+  const checkedAt = "2026-09-03T11:00:00.000Z";
+  const limits = { checkedAt, windows: [window] };
+  const codex = provider({});
+  const second = provider({ instanceId: ProviderInstanceId.make("second") });
+  const seat: UsageLimitSourceAccount = {
+    id: "shared.json",
+    driver: codex.driver,
+    usageLimits: limits,
+  };
+  const hub: UsageLimitSourceSnapshot = {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy",
+    label: "Team",
+    checkedAt,
+    accounts: [seat],
+  };
+  const budget = {
+    id: "budget",
+    label: "Team spending",
+    windows: [{ id: "period", kind: "monthly" as const, label: "Monthly budget", usedPercent: 75 }],
+  };
+  const http: UsageLimitSourceSnapshot = {
+    ...hub,
+    kind: "http",
+    id: UsageLimitSourceId.make("http"),
+    label: "Billing",
+    accounts: [],
+    quotaAccounts: [budget],
+  };
+  function machine(
+    label: string,
+    usageLimitSources: readonly UsageLimitSourceSnapshot[],
+    providers: readonly ServerProvider[] = [],
+  ) {
+    return [
+      EnvironmentId.make(label),
+      { entry: { target: { label } }, serverConfig: { providers, usageLimitSources } },
+    ] as const;
+  }
+  function onLaptop(
+    sources: readonly UsageLimitSourceSnapshot[],
+    providers: readonly ServerProvider[] = [],
+  ) {
+    return new Map([machine("Laptop", sources, providers)]);
+  }
+  const endpoint = (url: string, sensitive = false) => ({
+    [codex.instanceId]: {
+      driver: codex.driver,
+      environment: [{ name: "OPENAI_BASE_URL", value: url, sensitive }],
+    },
+  });
+
+  it("shows standalone HTTP windows in Limits without a provider, agent action or error", () => {
+    const input = onLaptop([http]);
+    expect(collectLimitAccounts(input)).toMatchObject([
+      {
+        displayName: budget.label,
+        driver: "httpQuota",
+        sourceLabel: "Billing",
+        redeem: null,
+        instanceId: null,
+        limits: { checkedAt, windows: budget.windows },
+      },
+    ]);
+    expect(collectLimitNotices(input)).toEqual([]);
+    expect(collectProviderUsageLimits(codex.instanceId, [codex], [http], now)).toBeNull();
+    expect(collectLimitNotices(onLaptop([{ ...http, quotaAccounts: [] }]))).toEqual([
+      "Billing: No accounts reported.",
+    ]);
+    expect(
+      collectLimitNotices(onLaptop([{ ...http, quotaAccounts: [{ ...budget, windows: [] }] }])),
+    ).toEqual(["Billing · Team spending: No limits reported."]);
+  });
+
+  it("never combines independent HTTP budgets with the same window id", () => {
+    const other = {
+      ...budget,
+      id: "other",
+      label: "Other spending",
+      windows: [{ ...budget.windows[0]!, usedPercent: 5 }],
+    };
+    const input = onLaptop([{ ...http, quotaAccounts: [budget, other] }]);
+    const [pool] = collectLimitPools(collectLimitAccounts(input), now);
+    expect(pool?.windows.map((row) => row.usedPercent).toSorted((a, b) => a - b)).toEqual([5, 75]);
+    expect(new Set(pool?.windows.map((row) => row.id)).size).toBe(2);
+  });
+
+  it("offers and displays only HTTP quotas bound to the selected instance", () => {
+    const sources = [
+      {
+        ...http,
+        quotaAccounts: [
+          budget,
+          { ...budget, id: "mine", label: "My budget", providerInstanceId: second.instanceId },
+        ],
+      },
+    ];
+    const providers = [codex, second];
+    expect(hasProviderUsageLimits(codex.driver, providers, sources, codex.instanceId)).toBe(false);
+    expect(hasProviderUsageLimits(codex.driver, providers, sources, second.instanceId)).toBe(true);
+    expect(withUsageLimitsCommands(providers, sources).map((p) => p.slashCommands.length)).toEqual([
+      0, 1,
+    ]);
+    expect(collectProviderUsageLimits(codex.instanceId, providers, sources, now)).toBeNull();
+    expect(
+      collectProviderUsageLimits(second.instanceId, providers, sources, now)?.accounts,
+    ).toMatchObject([
+      {
+        label: "Billing · My budget",
+        driver: "codex",
+        limits: { windows: budget.windows },
+      },
+    ]);
+    expect(sameUsageLimitCommandCoverage([http], sources)).toBe(false);
+    expect(
+      sameUsageLimitCommandCoverage(sources, [
+        { ...http, quotaAccounts: [{ ...budget, providerInstanceId: second.instanceId }] },
+      ]),
+    ).toBe(true);
+  });
+
+  it("does not advertise failed HTTP sources as unreadable hubs", () => {
+    const down = { ...http, quotaAccounts: [], error: "No access" };
+    expect(collectLimitNotices(onLaptop([down]))).toEqual(["Billing: No access"]);
+    expect(withUsageLimitsCommands([codex], [down])[0]).toBe(codex);
+    expect(sameUsageLimitCommandCoverage([], [down])).toBe(true);
+    expect(collectProviderUsageLimits(codex.instanceId, [codex], [down], now)).toBeNull();
+    expect(
+      collectProviderUsageLimits(codex.instanceId, [codex], [hub, down], now)?.notices,
+    ).toEqual([]);
+  });
+
+  it.each([
+    undefined,
+    "http://localhost:8317",
+    "http://local.localhost.:8317",
+    "http://127.0.0.3",
+    "http://[::1]",
+    "http://[::ffff:127.0.0.1]",
+    "http://0.0.0.0",
+    "http://[::]",
+  ])("keeps same-name hub and HTTP accounts on separate machines under %s", (url) => {
+    const sources = [hub, http].map((source) => ({ ...source, endpoint: url }));
+    const input = new Map([machine("Laptop", sources), machine("Server", sources)]);
+    const rows = collectLimitAccounts(input);
+    expect(rows).toHaveLength(4);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(4);
+  });
+
+  it("uses one fresh reading of a shared public endpoint while retaining distinct paths", () => {
+    const remote = { ...http, endpoint: "https://quota.test/team" };
+    const later = {
+      ...remote,
+      checkedAt: "2026-09-03T11:30:00.000Z",
+      id: UsageLimitSourceId.make("other-name"),
+    };
+    const input = new Map([
+      machine("Laptop", [
+        remote,
+        {
+          ...remote,
+          id: UsageLimitSourceId.make("personal"),
+          endpoint: "https://quota.test/personal",
+        },
+      ]),
+      machine("Server", [later]),
+    ]);
+    expect(
+      collectLimitAccounts(input).map((row) => [row.sourceLabel, row.limits.checkedAt]),
+    ).toEqual([
+      ["Billing", later.checkedAt],
+      ["Laptop · Billing", checkedAt],
+    ]);
+  });
+
+  it("keeps each Codex workspace's quota and credit separate from an ambiguous local email", () => {
+    const email = "staff@example.test";
+    const native = provider({ auth: { status: "authenticated", email }, usageLimits: limits });
+    const account = (workspaceId: string, usedPercent: number) => ({
+      ...seat,
+      workspaceId,
+      email: email.toUpperCase(),
+      id: workspaceId + ".json",
+      usageLimits: {
+        ...limits,
+        windows: [{ ...window, usedPercent }],
+        resetCredits: { availableCount: 1, nextCreditId: workspaceId },
+      },
+    });
+    const work = account("work", 70);
+    const orgs = [{ ...hub, accounts: [work, account("personal", 20)] }];
+    const input = onLaptop(orgs, [native]);
+    expect(collectLimitSources(input)[0]?.hiddenAccountCount).toBe(0);
+    const accounts = collectLimitAccounts(input);
+    expect(accounts.map((a) => a.limits.windows[0]?.usedPercent)).toEqual([40, 70, 20]);
+    const report = collectProviderUsageLimits(native.instanceId, [native], orgs, now);
+    expect(report?.accounts.map((a) => a.resetCreditInput)).toEqual([
+      { instanceId: "codex" },
+      { sourceId: "hub", accountId: "work.json", creditId: "work" },
+      { sourceId: "hub", accountId: "personal.json", creditId: "personal" },
+    ]);
+    expect(collectLimitAccounts(onLaptop([{ ...hub, accounts: [work] }], [native]))).toHaveLength(
+      1,
+    );
+  });
+
+  it("merges a credential fingerprint without putting it in row keys", () => {
+    const usageLimits = { ...limits, credentialFingerprint: "same-go-credential" };
+    const providers = [
+      { ...codex, usageLimits },
+      { ...second, usageLimits },
+    ];
+    const rows = collectLimitAccounts(onLaptop([], providers));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).not.toContain("same-go-credential");
+    expect(collectProviderUsageLimits(codex.instanceId, providers, [], now)?.accounts).toHaveLength(
+      1,
+    );
+  });
+
+  it("keeps a failed workspace in the identity check and reports a missing reading once", () => {
+    const email = "staff@example.test";
+    const native = provider({ auth: { status: "authenticated", email }, usageLimits: limits });
+    const failed = {
+      ...seat,
+      id: "work.json",
+      email,
+      workspaceId: "work",
+      usageLimits: { ...limits, windows: [], unavailable: { reason: "probeFailed" as const } },
+    };
+    const personal = { ...seat, email, workspaceId: "personal" };
+    expect(
+      collectLimitNotices(onLaptop([{ ...hub, accounts: [failed, personal, failed] }], [native])),
+    ).toEqual(["Team · work: Could not read limits."]);
+    expect(collectLimitNotices(onLaptop([{ ...hub, accounts: [failed] }], [native]))).toEqual([]);
+    expect(
+      collectLimitNotices(onLaptop([{ ...hub, accounts: [], unreadProviders: ["gemini"] }]))[0],
+    ).toContain("gemini");
+  });
+
+  it("keeps monthly zero caps visible without manufacturing an exhausted window", () => {
+    const usageLimits = { ...limits, zeroSpendCap: true };
+    const input = onLaptop([{ ...hub, accounts: [{ ...seat, usageLimits }] }]);
+    expect(collectLimitNotices(input)).toEqual(["Team · shared: Monthly spend cap is zero."]);
+    expect(collectLimitAccounts(input)[0]?.limits.windows).toHaveLength(1);
+    expect(limitsNotice({ ...usageLimits, windows: [] })).toBe("Monthly spend cap is zero.");
+    expect(limitsNotice(usageLimits)).toBeNull();
+    const claude = provider({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          window,
+          { ...window, id: "monthly_spend", usedPercent: 100 },
+          { ...window, id: "seven_day_opus", usedPercent: 100 },
+        ],
+      },
+    });
+    expect(exhaustedUsageWindow(claude, now, "sonnet")).toBeUndefined();
+    expect(exhaustedUsageWindow(claude, now, "claude-opus-4")?.id).toBe("seven_day_opus");
+  });
+
+  it("retains Codex plan capacity when a proxy calls the weekly window primary", () => {
+    const seatWithPlan = (
+      id: string,
+      plan: string,
+      slot: string,
+      usedPercent: number,
+    ): UsageLimitSourceAccount => ({
+      ...seat,
+      id,
+      plan,
+      usageLimits: { checkedAt, windows: [{ ...window, kind: "weekly", id: slot, usedPercent }] },
+    });
+    const large = seatWithPlan("large", "ChatGPT Pro 20x Subscription", "secondary", 100);
+    const small = seatWithPlan("small", "ChatGPT Plus Subscription", "primary", 0);
+    const mix = (accounts: UsageLimitSourceAccount[]) =>
+      collectLimitPools(collectLimitAccounts(onLaptop([{ ...hub, accounts }])), now)[0]?.windows;
+    const comparison = mix([large, small]);
+    expect(comparison).toHaveLength(1);
+    expect(comparison?.[0]?.remainingPercent).toBe(5);
+    expect(
+      comparison?.[0]?.resets.find((reset) => reset.member.account.displayName === "large")
+        ?.restoresPercent,
+    ).toBe(95);
+    expect(mix([{ ...large, plan: undefined }, small])?.[0]?.remainingPercent).toBe(50);
+  });
+
+  it("keeps individual Codex credits distinct from a monthly subscription", () => {
+    const monthly = { ...window, kind: "monthly" as const, id: "primary", usedPercent: 20 };
+    const credits = { ...monthly, id: "individual", usedPercent: 100 };
+    const usageLimits = { checkedAt, windows: [monthly, credits] };
+    const rows = collectLimitPools(
+      collectLimitAccounts(onLaptop([{ ...hub, accounts: [{ ...seat, usageLimits }] }])),
+      now,
+    )[0]?.windows;
+    expect(rows?.map((row) => row.remainingPercent)).toEqual([80, 0]);
+  });
+
+  it.each([
+    ["claudeAgent", "13:00", 40, "14:00", 100],
+    ["claudeAgent", "15:00", 100, "15:00", 100],
+    ["codex", "15:00", 40, "14:00", 60],
+  ] as const)(
+    "shows when a %s session at %s becomes usable after weekly exhaustion",
+    (driver, session, usedPercent, reopens, restoresPercent) => {
+      const at = (time: string) => "2026-09-03T" + time + ":00.000Z";
+      const active = { ...window, usedPercent, resetsAt: at(session) };
+      const weekly = {
+        ...window,
+        kind: "weekly" as const,
+        id: driver === "codex" ? "secondary" : "seven_day",
+        usedPercent: 100,
+        resetsAt: at("14:00"),
+      };
+      const usageLimits = { checkedAt, windows: [active, weekly] };
+      const accounts = [{ ...seat, driver: ProviderDriverKind.make(driver), usageLimits }];
+      const pool = collectLimitPools(collectLimitAccounts(onLaptop([{ ...hub, accounts }])), now)[0]
+        ?.windows[0];
+      expect(pool?.remainingPercent).toBe(0);
+      expect(pool?.resets[0]).toMatchObject({ at: Date.parse(at(reopens)), restoresPercent });
+      expect(pool?.pace).toBeNull();
+      expect(active.usedPercent).toBe(usedPercent);
+      expect(active.resetsAt).toBe(at(session));
+    },
+  );
+
+  it("matches a Claude base URL without treating a managed Codex login as a proxy", () => {
+    const source = {
+      ...hub,
+      endpoint: "https://quota.test/alpha",
+      accounts: [{ ...seat, models: ["gpt-6"] }],
+    };
+    const claude = provider({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      instanceId: ProviderInstanceId.make("claude"),
+    });
+    const instances = {
+      [claude.instanceId]: {
+        driver: claude.driver,
+        environment: [{ name: "ANTHROPIC_BASE_URL", value: source.endpoint, sensitive: false }],
+      },
+      [codex.instanceId]: {
+        driver: codex.driver,
+        environment: [{ name: "OPENAI_BASE_URL", value: source.endpoint, sensitive: false }],
+        config: { setupMode: "managed" },
+      },
+    };
+    const report = (p: ServerProvider) =>
+      collectProviderUsageLimits(p.instanceId, [p], [source], now, "gpt-6", instances);
+    expect(report(claude)?.accounts[0]?.driver).toBe("codex");
+    expect(report(codex)).toBeNull();
+  });
+
+  it("selects the exact proxy path and model, including model suffixes and cross-driver routes", () => {
+    const matching = {
+      ...hub,
+      endpoint: "https://hub.test/one",
+      accounts: [
+        {
+          ...seat,
+          id: "target",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          models: ["claude-alpha"],
+        },
+        { ...seat, id: "other", models: ["beta"] },
+        { ...seat, id: "none", models: [] },
+      ],
+    };
+    const unrelated = {
+      ...hub,
+      id: UsageLimitSourceId.make("two"),
+      endpoint: "https://hub.test/two",
+    };
+    const sources = [unrelated, matching];
+    const config = endpoint("https://hub.test/one/v1/");
+    const active = { ...codex, usageLimits: limits };
+    const report = collectProviderUsageLimits(
+      codex.instanceId,
+      [active],
+      sources,
+      now,
+      "claude-alpha(high)[1m]",
+      config,
+    );
+    expect(report?.accounts.map((a) => a.id)).toEqual(["hub:target"]);
+    expect(
+      hasProviderUsageLimits(
+        codex.driver,
+        [codex],
+        sources,
+        codex.instanceId,
+        "claude-alpha",
+        config,
+      ),
+    ).toBe(true);
+    const exact = { ...unrelated, endpoint: "https://hub.test/one/v1" };
+    expect(
+      collectProviderUsageLimits(
+        codex.instanceId,
+        [codex],
+        [...sources, exact],
+        now,
+        null,
+        config,
+      )?.accounts.map((a) => a.id),
+    ).toEqual(["two:shared.json"]);
+    expect(
+      collectProviderUsageLimits(
+        codex.instanceId,
+        [codex],
+        sources,
+        now,
+        "alias",
+        config,
+      )?.accounts.map((a) => a.id),
+    ).toEqual(["hub:other"]);
+    expect(
+      collectProviderUsageLimits(
+        codex.instanceId,
+        [codex],
+        sources,
+        now,
+        "alias",
+        endpoint("https://hub.test/missing"),
+      ),
+    ).toBeNull();
+    expect(
+      collectProviderUsageLimits(
+        codex.instanceId,
+        [codex],
+        sources,
+        now,
+        "alias",
+        endpoint("https://hub.test/two", true),
+      ),
+    ).toBeNull();
   });
 });

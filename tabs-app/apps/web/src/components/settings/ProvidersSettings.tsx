@@ -12,6 +12,7 @@ import { useProviderInstaller } from "./ProviderInstallDialog";
 import { vendorDriver } from "./providerInstallPlan";
 import { ProviderDirectory } from "./ProviderDirectory";
 import { applyProviderOrder, isCustomProviderOrder } from "./providerOrder";
+import { ProviderUsageConnections } from "./UsageProviderSettings";
 import { ProviderAccountsByMachine } from "./ProviderAccountsByMachine";
 import { ProviderAccountEditButton } from "./ProviderAccountEditor";
 import { editableAccount, editAccount } from "./providerAccountEdit";
@@ -719,6 +720,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         <SettingsDivider />
       </div>
 
+      <ProviderUsageConnections />
       <PinnedModelsPanel
         serverProviders={serverProviders}
         settings={settings}

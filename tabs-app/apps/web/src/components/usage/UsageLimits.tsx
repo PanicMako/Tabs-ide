@@ -16,10 +16,11 @@ import {
   remainingPercent,
 } from "@tabs/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
+import * as Equal from "effect/Equal";
 
 import { useSettings } from "../../hooks/useSettings";
-import { ensureNativeApi } from "../../nativeApi";
+import { connectedEnvironmentApi } from "../../connection/environmentApiRegistry";
 import { useServerConfig } from "../../state/settings";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import {
@@ -212,26 +213,55 @@ const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
   alreadyRedeemed: "That credit was already redeemed.",
 };
 
-/** Everything a redeem needs: where to send it and what to say afterwards. */
+function resetTarget(environmentId: EnvironmentId, input: ProviderConsumeResetCreditInput) {
+  const api = connectedEnvironmentApi(environmentId);
+  if (!api) return null;
+  const generation = api.server.providerSetup?.();
+  return {
+    environmentId,
+    input,
+    api,
+    current: () =>
+      connectedEnvironmentApi(environmentId) === api && generation?.current() !== false,
+  };
+}
+
+/** Bind confirmation to a specific machine, account and displayed credit. */
 export function useResetCredit(
-  _environmentId: EnvironmentId,
+  environmentId: EnvironmentId,
   input: ProviderConsumeResetCreditInput,
 ) {
-  const [confirming, setConfirming] = useState(false);
+  const [target, setTarget] = useState<ReturnType<typeof resetTarget>>(null);
+  const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const confirming =
+    !!target && target.environmentId === environmentId && Equal.equals(target.input, input);
+  const setConfirming = (value: boolean) => {
+    const next = value ? resetTarget(environmentId, input) : null;
+    setTarget(next);
+    if (value) setStatus(next ? null : "Reconnect to this machine before using a credit.");
+  };
 
   const redeem = async () => {
-    setConfirming(false);
+    if (inFlight.current) return;
+    setTarget(null);
+    if (!confirming || !target?.current()) {
+      setStatus("The connection or credit changed. Refresh limits and try again.");
+      return;
+    }
+    inFlight.current = true;
     setBusy(true);
     setStatus(null);
     try {
-      const result = await ensureNativeApi().server.consumeResetCredit(input);
-      setBusy(false);
+      const result = await target.api.server.consumeResetCredit(target.input);
+      if (!target.current()) throw Error();
       setStatus(result.warning ?? OUTCOME_TEXT[result.outcome]);
-    } catch (error) {
+    } catch {
+      setStatus("Couldn’t confirm this reset. Check the current balance before trying again.");
+    } finally {
+      inFlight.current = false;
       setBusy(false);
-      setStatus(error instanceof Error ? error.message : "Could not use the reset credit.");
     }
   };
 
@@ -352,14 +382,10 @@ export function UsageLimitsSection({
       }
     >();
 
-    const localId = "local" as EnvironmentId;
-    if (
-      selectedEnvironmentIds === undefined ||
-      selectedEnvironmentIds === null ||
-      selectedEnvironmentIds.has(localId)
-    ) {
-      map.set(localId, {
-        entry: { target: { label: "Local" } },
+    const id = serverConfig?.environment.environmentId;
+    if (serverConfig && id && (!selectedEnvironmentIds || selectedEnvironmentIds.has(id))) {
+      map.set(id, {
+        entry: { target: { label: serverConfig.environment.label } },
         serverConfig,
       });
     }

@@ -136,7 +136,7 @@ it("links the header tabs to their panels and displays used quota in the account
       label: "Local",
       platform: { os: "darwin", arch: "arm64" },
       serverVersion: "2.12.0",
-      capabilities: { repositoryIdentity: false },
+      capabilities: { repositoryIdentity: false, httpUsageLimitSources: true },
     },
     auth: {
       policy: "loopback-browser",
@@ -156,6 +156,7 @@ it("links the header tabs to their panels and displays used quota in the account
       otlpMetricsEnabled: false,
     },
     settings: DEFAULT_SERVER_SETTINGS,
+    canManageProviders: true,
     providers: [
       makeTestServerProvider({
         displayName: "Work Codex",
@@ -204,7 +205,7 @@ it("links the header tabs to their panels and displays used quota in the account
     await expect.element(account.getByText("80% used", { exact: true })).toBeVisible();
     const fill = account.element().querySelector<HTMLElement>(".usage-runway-fill");
     expect(fill?.dataset.morphWidth).toBe("80%");
-    await expect.element(panel.getByRole("button", { name: "Add hub" })).toBeVisible();
+    await expect.element(panel.getByRole("button", { name: "Connect CLIProxyAPI" })).toBeVisible();
     await userEvent.keyboard("{Home}");
     await expect.element(usage).toHaveFocus();
     await expect.element(page.getByRole("tabpanel", { name: "Usage", exact: true })).toBeVisible();

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
   SecretProviderId,
+  type UsageLimitSourceConfig,
   UsageLimitSourceId,
   ServerSettingsPatch,
   ProviderDriverKind,
@@ -9,7 +10,7 @@ import {
 } from "@tabs/contracts";
 import { assert, it } from "@effect/vitest";
 import { encodeStoredReference } from "@tabs/shared/secretProviders/storedReference";
-import { Effect, Exit, FileSystem, Layer, Option, Schema } from "effect";
+import { Effect, Exit, FileSystem, Layer, Option, Schema, Stream } from "effect";
 import * as PlatformError from "effect/PlatformError";
 import { vi } from "vitest";
 import { ServerConfig } from "./config";
@@ -707,7 +708,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
 // Adapted from T3 Code's settings regression tests. Copyright (c) 2026 T3 Tools Inc. MIT license.
 it.layer(NodeServices.layer)("provider configuration credentials", (it) => {
   it.effect(
-    "restores the previous account and environment secrets after a failed replace or delete",
+    "restores account, environment and quota secrets after a failed replace or delete",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -729,24 +730,41 @@ it.layer(NodeServices.layer)("provider configuration credentials", (it) => {
         yield* Effect.gen(function* () {
           const service = yield* ServerSettingsService;
           const id = ProviderInstanceId.make("write_failure");
+          const quota = UsageLimitSourceId.make("quota");
+          const source = {
+            kind: "http",
+            url: "https://quota.test",
+            managementKey: "quota-kept",
+            enabled: true,
+          } as const;
           const account = (key: string) => ({
             driver: ProviderDriverKind.make("antigravity"),
             config: { apiKey: "config-" + key },
             environment: [{ name: "API_KEY", sensitive: true, value: "env-" + key }],
           });
-          yield* service.updateProviderInstance({
-            operation: "create",
-            instanceId: id,
-            instance: account("kept"),
-          });
+          yield* service.updateProviderInstance(
+            { operation: "create", instanceId: id, instance: account("kept") },
+            { usageLimitSources: { [quota]: source } },
+          );
           target = (yield* ServerConfig).settingsPath;
           for (const mutation of [
             { operation: "upsert", instanceId: id, instance: account("new") },
             { operation: "remove", instanceId: id },
           ] as const) {
-            const result = yield* service.updateProviderInstance(mutation).pipe(Effect.result);
+            const result = yield* service
+              .updateProviderInstance(mutation, {
+                usageLimitSources: {
+                  [quota]:
+                    mutation.operation === "remove"
+                      ? null
+                      : { ...source, managementKey: "quota-new" },
+                },
+              })
+              .pipe(Effect.result);
             assert.equal(result._tag, "Failure");
-            const saved = (yield* service.getSettings).providerInstances[id];
+            const settings = yield* service.getSettings;
+            assert.equal(settings.usageLimitSources[quota]?.managementKey, "quota-kept");
+            const saved = settings.providerInstances[id];
             assert.deepEqual(saved?.config, { apiKey: "config-kept" });
             assert.equal(saved?.environment?.[0]?.value, "env-kept");
             assert.notInclude(yield* fs.readFileString(target), "-kept");
@@ -1039,6 +1057,325 @@ it.layer(NodeServices.layer)("provider configuration credentials", (it) => {
         Effect.ensuring(Effect.sync(() => keytarMock.getPassword.mockResolvedValue(null))),
         Effect.provide(makeServerSettingsLayer()),
       ),
+  );
+});
+
+it.layer(NodeServices.layer)("usage limit source credentials", (it) => {
+  const hub = UsageLimitSourceId.make("hub");
+  const quota = UsageLimitSourceId.make("quota");
+  const url = "https://quota.test/usage?team=a";
+  const source = { kind: "http", url, enabled: true, managementKey: "quota-fixture" } as const;
+  const provider = SecretProviderId.make("work");
+  const reference = { provider, reference: "op://Private/Quota/key" };
+  const reload = Effect.gen(function* () {
+    const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+    return yield* ServerSettingsService.use((service) => service.getSettings).pipe(
+      Effect.provideContext(reloaded),
+    );
+  });
+
+  it.effect("checks new or changed source URLs without discarding unrelated legacy settings", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const legacy = { ...source, kind: "cliproxy", url: "legacy-hub", managementKey: "" } as const;
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({ usageLimitSources: { [hub]: legacy } }),
+      );
+      const initial = yield* service.updateSettings({ usageLimitSources: { [quota]: source } });
+      assert.deepEqual(initial.usageLimitSources[hub], legacy);
+      for (const invalid of [
+        { ...source, url: "ftp://example.test" },
+        { ...source, url: "https://user:password@example.test" },
+        { ...source, url: "https://example.test?access_token=private-fixture" },
+        { ...source, kind: "cliproxy" as const, url: "https://user:password@example.test" },
+      ]) {
+        const error = yield* service
+          .updateSettings({ usageLimitSources: { [quota]: invalid } })
+          .pipe(Effect.flip);
+        assert.equal(error.operation, "normalize");
+        assert.notInclude(JSON.stringify(error), invalid.url);
+      }
+      assert.deepEqual((yield* reload).usageLimitSources, initial.usageLimitSources);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "never replaces a current key with a duplicate legacy slot or rewrites an unchanged file",
+    () =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const legacyName = "usage-limit-source-aHVi";
+        const raw = JSON.stringify({
+          usageLimitSources: {
+            [hub]: { kind: "cliproxy", url: "https://hub.test", managementKey: SECRET_REDACTED },
+          },
+        });
+        yield* fs.writeFileString(settingsPath, raw);
+        for (const value of ["current-fixture", "stale-fixture"]) {
+          yield* secrets.set(legacyName, new TextEncoder().encode(value));
+          assert.equal((yield* reload).usageLimitSources[hub]?.managementKey, "current-fixture");
+          assert.isTrue(Option.isNone(yield* secrets.get(legacyName)));
+          assert.equal(yield* fs.readFileString(settingsPath), raw);
+        }
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("keeps legacy CLIProxy keys and moves inline keys out of the settings file", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const service = yield* ServerSettingsService;
+      yield* secrets.set("usage-limit-source-aHVi", new TextEncoder().encode("legacy-fixture"));
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          usageLimitSources: {
+            [hub]: { kind: "cliproxy", url: "https://hub.test", managementKey: SECRET_REDACTED },
+            [quota]: source,
+          },
+        }),
+      );
+      const loaded = yield* service.getSettings;
+      assert.equal(loaded.usageLimitSources[hub]?.managementKey, "legacy-fixture");
+      assert.deepEqual(loaded.usageLimitSources[quota], source);
+      assert.notInclude(yield* fs.readFileString(settingsPath), "-fixture");
+      const client = redactServerSettingsForClient(loaded);
+      assert.notInclude(JSON.stringify(client), "-fixture");
+      assert.equal(client.usageLimitSources[quota]?.managementKey, SECRET_REDACTED);
+      yield* service.updateSettings({ continueThreadsAfterServerUpdate: false });
+      yield* service.updateSettings({
+        usageLimitSources: { [hub]: client.usageLimitSources[hub]! },
+      });
+      assert.deepEqual((yield* reload).usageLimitSources, loaded.usageLimitSources);
+      const raw = yield* fs.readFileString(settingsPath);
+      yield* fs.writeFileString(
+        settingsPath,
+        raw.replace("hub.test", "other.test").replace("team=a", "team=b"),
+      );
+      const edited = yield* reload;
+      assert.equal(edited.usageLimitSources[hub]?.managementKey, "");
+      assert.equal(edited.usageLimitSources[quota]?.managementKey, SECRET_REDACTED);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "distinguishes a missing or empty saved HTTP token from an intentionally public source",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const { secretsDir } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const save = (managementKey: string) =>
+          service.updateSettings({ usageLimitSources: { [quota]: { ...source, managementKey } } });
+        yield* save(source.managementKey);
+        const [filename] = yield* fs.readDirectory(secretsDir);
+        const name = filename!.replace(/\.bin$/, "");
+        yield* secrets.remove(name);
+        assert.equal((yield* reload).usageLimitSources[quota]?.managementKey, SECRET_REDACTED);
+        yield* secrets.set(name, new Uint8Array());
+        assert.equal(
+          (yield* save(SECRET_REDACTED)).usageLimitSources[quota]?.managementKey,
+          SECRET_REDACTED,
+        );
+        yield* save("");
+        assert.deepEqual((yield* reload).usageLimitSources[quota], {
+          ...source,
+          managementKey: "",
+        });
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "rolls back legacy and inline quota migrations when saving the settings file fails",
+    () =>
+      Effect.gen(function* () {
+        const { settingsPath, secretsDir } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const legacyName = "usage-limit-source-aHVi";
+        const legacy = new TextEncoder().encode("legacy-fixture");
+        const raw = JSON.stringify({
+          usageLimitSources: {
+            [hub]: { kind: "cliproxy", url: "https://hub.test", managementKey: SECRET_REDACTED },
+            [quota]: source,
+          },
+        });
+        yield* secrets.set(legacyName, legacy);
+        yield* fs.writeFileString(settingsPath, raw);
+        const failing = FileSystem.FileSystem.of({
+          ...fs,
+          rename: (from, to) =>
+            to === settingsPath
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: to,
+                  }),
+                )
+              : fs.rename(from, to),
+        });
+        const error = yield* reload.pipe(
+          Effect.provideService(FileSystem.FileSystem, failing),
+          Effect.flip,
+        );
+        assert.equal(error.operation, "write-file");
+        assert.equal(yield* fs.readFileString(settingsPath), raw);
+        assert.deepEqual(yield* fs.readDirectory(secretsDir), [legacyName + ".bin"]);
+        assert.deepEqual(Option.getOrThrow(yield* secrets.get(legacyName)), legacy);
+        const recovered = yield* reload;
+        assert.equal(recovered.usageLimitSources[hub]?.managementKey, "legacy-fixture");
+        assert.deepEqual(recovered.usageLimitSources[quota], source);
+        assert.isTrue(Option.isNone(yield* secrets.get(legacyName)));
+        assert.notInclude(yield* fs.readFileString(settingsPath), "-fixture");
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "keeps a migrated key when a management panel URL becomes its equivalent hub base",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const panel = {
+          ...source,
+          kind: "cliproxy",
+          url: "https://hub.test/team/management.html#/usage",
+        } as const;
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({ usageLimitSources: { [hub]: panel } }),
+        );
+        const echo = redactServerSettingsForClient(yield* service.getSettings).usageLimitSources[
+          hub
+        ]!;
+        const save = (url: string) =>
+          service.updateSettings({ usageLimitSources: { [hub]: { ...echo, url } } });
+        const normalized = yield* save("https://HUB.test:443/team/v0/management/");
+        assert.equal(normalized.usageLimitSources[hub]?.url, "https://hub.test/team");
+        assert.equal(normalized.usageLimitSources[hub]?.managementKey, panel.managementKey);
+        const moved = yield* save("https://hub.test/different");
+        assert.equal(moved.usageLimitSources[hub]?.managementKey, "");
+        assert.equal((yield* reload).usageLimitSources[hub]?.managementKey, "");
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("rotates, replaces and deletes quota keys without reviving an old slot", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const { settingsPath, secretsDir } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const save = (managementKey: string | typeof reference) =>
+        service.updateSettings({ usageLimitSources: { [quota]: { ...source, managementKey } } });
+      yield* save(source.managementKey);
+      yield* save("rotated-fixture");
+      assert.equal(
+        (yield* save(SECRET_REDACTED)).usageLimitSources[quota]?.managementKey,
+        "rotated-fixture",
+      );
+      assert.notInclude(yield* fs.readFileString(settingsPath), "-fixture");
+      const linked = yield* save(reference);
+      assert.deepEqual(
+        redactServerSettingsForClient(linked).usageLimitSources[quota]?.managementKey,
+        reference,
+      );
+      assert.isEmpty(yield* fs.readDirectory(secretsDir));
+      yield* save(SECRET_REDACTED);
+      yield* service.updateSettings({ continueThreadsAfterServerUpdate: false });
+      assert.deepEqual((yield* reload).usageLimitSources[quota]?.managementKey, reference);
+      yield* save("next-fixture");
+      assert.equal((yield* save("")).usageLimitSources[quota]?.managementKey, "");
+      assert.isEmpty(yield* fs.readDirectory(secretsDir));
+      yield* save("final-fixture");
+      yield* service.updateSettings({ usageLimitSources: { [quota]: null } });
+      assert.isEmpty((yield* reload).usageLimitSources);
+      assert.isEmpty(yield* fs.readDirectory(secretsDir));
+      assert.equal((yield* save(SECRET_REDACTED)).usageLimitSources[quota]?.managementKey, "");
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("binds both saved keys and references to the source kind and full HTTP endpoint", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const fs = yield* FileSystem.FileSystem;
+      const { secretsDir } = yield* ServerConfig;
+      const save = (entry: UsageLimitSourceConfig) =>
+        service.updateSettings({ usageLimitSources: { [quota]: entry } });
+      for (const key of [source.managementKey, reference]) {
+        for (const changed of [
+          { kind: "cliproxy" as const },
+          { url: "https://quota.test/usage?team=b" },
+          { url: "https://quota.test/usage/?team=a" },
+          { url: "https://other.test/usage?team=a" },
+        ]) {
+          const initial = yield* save({ ...source, managementKey: key });
+          const echo = redactServerSettingsForClient(initial).usageLimitSources[quota]!;
+          const same = yield* save({ ...echo, url: "https://QUOTA.test:443/usage?team=a" });
+          assert.deepEqual(same.usageLimitSources[quota]?.managementKey, key);
+          const moved = yield* save({ ...echo, ...changed });
+          assert.equal(moved.usageLimitSources[quota]?.managementKey, "");
+          if (moved.usageLimitSources[quota]?.kind === "http")
+            assert.isFalse(moved.usageLimitSources[quota]?.enabled);
+          assert.isEmpty(yield* fs.readDirectory(secretsDir));
+        }
+      }
+      yield* save({ ...source, managementKey: reference });
+      const moved = yield* save({ ...source, kind: "cliproxy", managementKey: SECRET_REDACTED });
+      assert.equal(moved.usageLimitSources[quota]?.managementKey, "");
+      yield* save({ ...source, managementKey: reference });
+      const replacement = { ...reference, reference: "op://Private/Other/key" };
+      const changed = yield* save({ ...source, kind: "cliproxy", managementKey: replacement });
+      assert.deepEqual(changed.usageLimitSources[quota]?.managementKey, replacement);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("unsets references to a deleted provider even when a client echoes a marker", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      yield* service.updateSettings(
+        Schema.decodeUnknownSync(ServerSettingsPatch)({
+          secretProviders: {
+            [provider]: { kind: "one_password", label: "Work", config: { account: "work" } },
+          },
+          usageLimitSources: {
+            [hub]: { ...source, kind: "cliproxy", managementKey: reference },
+            [quota]: { ...source, managementKey: reference },
+          },
+        }),
+      );
+      yield* service.updateSettings({
+        secretProviders: { [provider]: null },
+        usageLimitSources: { [quota]: { ...source, managementKey: SECRET_REDACTED } },
+      });
+      const after = yield* reload;
+      assert.equal(after.usageLimitSources[quota]?.managementKey, "");
+      assert.isFalse(after.usageLimitSources[quota]?.enabled);
+      assert.equal(after.usageLimitSources[hub]?.managementKey, "");
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("does not pair an earlier destination with a later key for a slow subscriber", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsService;
+      const changes = yield* service.subscribeChanges;
+      yield* service.updateSettings({ usageLimitSources: { [quota]: source } });
+      yield* service.updateSettings({
+        usageLimitSources: {
+          [quota]: { ...source, url: "https://other.test", managementKey: "replacement-fixture" },
+        },
+      });
+      const first = Option.getOrThrow(yield* Stream.runHead(changes));
+      assert.deepEqual(first.usageLimitSources[quota], source);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 });
 

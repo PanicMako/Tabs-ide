@@ -62,10 +62,15 @@ describe("applyUsageLimitsUpdate", () => {
     ).toBe(published);
   });
 
-  it("preserves reset credits when a streamed window update changes usage", () => {
+  it("preserves the account, spend cap and reset credits on sparse usage updates", () => {
     const resetCredits = { availableCount: 2, nextExpiresAt: "2026-10-01T00:00:00.000Z" };
     const next = applyUsageLimitsUpdate({
-      previous: { ...published, resetCredits },
+      previous: {
+        ...published,
+        resetCredits,
+        zeroSpendCap: true,
+        credentialFingerprint: "workspace",
+      },
       checkedAt: "2026-09-03T12:00:05.000Z",
       update: { windows: [{ ...session, usedPercent: 55 }] },
     });
@@ -74,6 +79,8 @@ describe("applyUsageLimitsUpdate", () => {
       checkedAt: "2026-09-03T12:00:05.000Z",
       windows: [{ ...session, usedPercent: 55 }, weekly],
       resetCredits,
+      zeroSpendCap: true,
+      credentialFingerprint: "workspace",
     });
   });
 });

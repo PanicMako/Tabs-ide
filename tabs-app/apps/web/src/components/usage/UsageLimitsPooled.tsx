@@ -1,4 +1,5 @@
 import {
+  HTTP_QUOTA_DRIVER,
   collectLimitAccounts,
   limitAccountName,
   collectLimitNotices,
@@ -512,7 +513,10 @@ function PoolWindowCard({
 
 function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
-  const label = getDriverOption(pool.driver)?.label ?? String(pool.driver);
+  const label =
+    pool.driver === HTTP_QUOTA_DRIVER
+      ? "HTTP quotas"
+      : (getDriverOption(pool.driver)?.label ?? String(pool.driver));
   return (
     <section className="flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -576,7 +580,10 @@ export function LimitNotices({ notices }: { readonly notices: readonly string[] 
 /** One provider's windows as stacked rows that fit a narrow card: label, percent left, bar, reset. */
 function CompactPool({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
   const color = barColor(pool.driver);
-  const label = getDriverOption(pool.driver)?.label ?? String(pool.driver);
+  const label =
+    pool.driver === HTTP_QUOTA_DRIVER
+      ? "HTTP quotas"
+      : (getDriverOption(pool.driver)?.label ?? String(pool.driver));
   return (
     <section className="space-y-2">
       <h3 className="flex items-center gap-2 text-xs font-medium">
