@@ -29,6 +29,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Edit model names and options on a specific machine and account. Copy supported choices from a built-in model, set defaults, and undo removals before saving.
 - Usage estimates now account for model aliases, long prompts, one-hour Claude cache writes and provider-specific prices. Grok turns keep their totals across resumed sessions, and cached Pi and Muse usage survives restarts.
 - Map preview model IDs to a shared price in Usage, edit rates on selected machines and retry failed saves individually. Savings now show incomplete pricing, and setting prices requires settings access.
+- Choose automatic provider updates per machine in Settings → About. Tabs waits a day, checks for active work across local servers, and installs the exact supported package release once for accounts sharing it.
 
 ## [v2.16.0] - 2026-12-19
 

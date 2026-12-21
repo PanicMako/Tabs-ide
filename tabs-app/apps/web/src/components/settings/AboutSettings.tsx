@@ -1,6 +1,5 @@
 import { StarIcon } from "lucide-react";
-import { useServerConfig } from "~/state/settings";
-import { policyForLockedSetting } from "~/state/managedPolicy";
+import { ProviderUpdateSettings } from "./ProviderUpdateSettings";
 import { useCallback, useEffect, useState } from "react";
 import type { DesktopBuildInfo, DesktopCodeHostState, DesktopUpdateState } from "@tabs/contracts";
 import {
@@ -14,8 +13,6 @@ import {
 import { isElectron } from "../../env";
 import { APP_VERSION } from "../../branding";
 import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
-import { useSettings, useUpdateSettings } from "~/hooks/useSettings";
 import { useT } from "~/i18n/I18nProvider";
 import { useUpdateEverythingStore } from "../updateEverythingStore";
 import { Input } from "../ui/input";
@@ -154,12 +151,6 @@ function DesktopUpdateControl({
 
 export function AboutSettings() {
   const t = useT();
-  const settings = useSettings();
-  const updatesPolicy = policyForLockedSetting(
-    useServerConfig()?.managedPolicy,
-    "enableProviderUpdateChecks",
-  );
-  const { updateSettings } = useUpdateSettings();
   const [showBuildDetails, setShowBuildDetails] = useState(false);
   const [buildInfo, setBuildInfo] = useState<DesktopBuildInfo | null>(null);
   useEffect(() => {
@@ -412,21 +403,7 @@ export function AboutSettings() {
           />
         ) : null}
 
-        <SettingsRow
-          title="Check for provider updates"
-          managedPolicy={updatesPolicy}
-          description="Look for newer versions of your agent providers in the background and tell you when one is out."
-          control={
-            <Switch
-              disabled={Boolean(updatesPolicy)}
-              checked={settings.enableProviderUpdateChecks}
-              onCheckedChange={(checked) =>
-                updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
-              }
-              aria-label="Check for provider updates"
-            />
-          }
-        />
+        <ProviderUpdateSettings />
 
         <SettingsRow
           title="Update everything"

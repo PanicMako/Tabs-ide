@@ -215,6 +215,8 @@ describe("wsNativeApi", () => {
       { connectedOnly: true },
     );
     for (const pricing of [
+      { autoUpdateProviders: true },
+      { enableProviderUpdateChecks: false },
       { usageModelAliases: { preview: "cedar" } },
       { usagePriceOverrides: { preview: null } },
     ]) {
@@ -227,6 +229,21 @@ describe("wsNativeApi", () => {
     }
     await api.server.mutateProviderInstance(providerInstanceMutation);
     await api.server.prepareAcpRegistryAgent({ agentId: "fixture" });
+    const update = {
+      provider: ProviderDriverKind.make("codex"),
+      instanceId: providerInstanceMutation.instanceId,
+    };
+    const install = { instanceId: update.instanceId, action: "install" as const };
+    await api.server.updateProvider(update);
+    await api.server.runProviderMaintenance(install);
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.serverUpdateProvider, update, {
+      connectedOnly: true,
+      timeoutMs: 310_000,
+    });
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.serverRunProviderMaintenance, install, {
+      connectedOnly: true,
+      timeoutMs: 310_000,
+    });
     expect(requestMock).toHaveBeenCalledWith(
       WS_METHODS.serverUpdateSettings,
       { patch: {}, providerInstanceMutation },

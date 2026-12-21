@@ -5,6 +5,7 @@ import {
 } from "@tabs/contracts";
 import { compareSemverVersions } from "@tabs/shared/semver";
 import { resolveCommandPath } from "@tabs/shared/shell";
+import { installationAdvisory } from "./providerInstallationIdentity.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,9 @@ const LATEST_VERSION_TIMEOUT_MS = 4_000;
 const PROVIDER_UPDATE_ACTION_TOAST_MESSAGE = "Install the update now or review provider settings.";
 
 export interface ProviderMaintenanceCapabilities {
+  /** Canonical executable for installation gates and shared-account updates. */
+  readonly commandPath?: string;
+  readonly latestVersion?: string | null;
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
@@ -418,7 +422,7 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   });
   return launcher.startsWith("#!") && /\bmise\s+(?:x|exec)\b/.test(launcher)
     ? { ...capabilities, update: null }
-    : capabilities;
+    : { ...capabilities, commandPath: realCommandPath };
 });
 
 function deriveVersionAdvisory(input: {
@@ -460,6 +464,7 @@ export function createProviderVersionAdvisory(input: {
     currentVersion: input.currentVersion,
     latestVersion,
     updateCommand: capabilities.update?.command ?? null,
+    ...installationAdvisory(capabilities),
     canUpdate: capabilities.update !== null,
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
@@ -580,7 +585,10 @@ function resolveLatestVersionSource(
 
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
+  options?: { readonly fresh?: boolean },
 ) {
+  if (maintenanceCapabilities.latestVersion !== undefined)
+    return maintenanceCapabilities.latestVersion;
   const source = resolveLatestVersionSource(maintenanceCapabilities);
   if (!source) {
     return null;
@@ -589,7 +597,7 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   const latestVersionCache = yield* ProviderVersionCache;
   const cached = latestVersionCache.get(source.cacheKey);
   const now = DateTime.toEpochMillis(yield* DateTime.now);
-  if (cached && cached.expiresAt > now) {
+  if (!options?.fresh && cached && cached.expiresAt > now) {
     return cached.version;
   }
 

@@ -8,6 +8,7 @@ import {
 import { ServerProviderUpdateError } from "@tabs/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -18,7 +19,15 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
-import { ProviderRegistry, type ProviderRegistryShape } from "./Services/ProviderRegistry";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as FileSystem from "effect/FileSystem";
+import * as TestClock from "effect/testing/TestClock";
+import { ProviderRegistry } from "./ProviderRegistry.ts";
+import { ProviderMaintenanceLockDirectory } from "./providerMaintenanceCommandCoordinator.ts";
+import { installationTargetKey } from "./providerInstallationIdentity.ts";
+import * as Auto from "./ProviderAutoUpdate.ts";
+import * as Gate from "./ProviderInstallationGate.ts";
+type ProviderRegistryShape = ProviderRegistry["Service"];
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner";
 import { AntigravityInstallation } from "./AntigravityInstallation";
 import {
@@ -140,8 +149,14 @@ function mockSpawnerLayer(
       const childProcess = command as unknown as {
         readonly command: string;
         readonly args: ReadonlyArray<string>;
-        readonly options: { readonly env?: Readonly<Record<string, string>> };
+        readonly options: {
+          readonly env?: Readonly<Record<string, string>>;
+          readonly stdin?: string;
+          readonly extendEnv?: boolean;
+        };
       };
+      assert.equal(childProcess.options.stdin, "ignore");
+      assert.strictEqual(childProcess.options.extendEnv, false);
       return Effect.succeed(
         mockHandle(handler(childProcess.command, childProcess.args, childProcess.options.env)),
       );
@@ -199,19 +214,22 @@ function makeRegistry(
 
     return {
       registry,
+      providersRef,
       updateStatesRef,
     };
   });
 }
 
 const makeTestRunner = (registry: ProviderRegistryShape) =>
-  Effect.service(ProviderMaintenanceRunner.ProviderMaintenanceRunner).pipe(
-    Effect.provide(
-      ProviderMaintenanceRunner.layer.pipe(
-        Layer.provide(Layer.succeed(ProviderRegistry, registry)),
-      ),
-    ),
-  );
+  Effect.gen(function* () {
+    const directory = yield* Effect.flatMap(FileSystem.FileSystem, (fs) =>
+      fs.makeTempDirectoryScoped({ prefix: "tabs-test-maintenance-" }),
+    ).pipe(Effect.provide(NodeFileSystem.layer));
+    return yield* ProviderMaintenanceRunner.make().pipe(
+      Effect.provideService(ProviderRegistry, registry),
+      Effect.provideService(ProviderMaintenanceLockDirectory, directory),
+    );
+  });
 
 describe("providerMaintenanceRunner", () => {
   it.effect("waits for managed Antigravity installation to finish before reporting success", () => {
@@ -264,12 +282,12 @@ describe("providerMaintenanceRunner", () => {
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
       assert.deepStrictEqual(
         (yield* Ref.get(updateStatesRef)).map((state) => state.status),
-        ["queued", "running", "succeeded"],
+        ["queued", "running", "running", "running", "succeeded"],
       );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer((command, args) => {
             calls.push({ command, args });
             return { stdout: "updated" };
@@ -307,7 +325,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer((command, args) => {
             calls.push({ command, args });
             return { stdout: "added 1 package" };
@@ -330,7 +348,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer(() => ({ stderr: "npm ERR! network", code: 1 })),
         ),
       ),
@@ -376,7 +394,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer((command, args) => {
             calls.push({ command, args });
             return { stdout: "updated" };
@@ -406,7 +424,7 @@ describe("providerMaintenanceRunner", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            latestVersionHttpClient("0.0.0"),
+            latestVersionHttpClient("1.14.19"),
             mockSpawnerLayer((command, args) => {
               calls.push({ command, args });
               return { stdout: "updated" };
@@ -438,8 +456,9 @@ describe("providerMaintenanceRunner", () => {
       const updater = yield* makeTestRunner({
         ...registry,
         getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) =>
-          Effect.succeed(
-            makeProviderMaintenanceCapabilities({
+          Effect.succeed({
+            commandPath: "/bin/" + instanceId,
+            ...makeProviderMaintenanceCapabilities({
               provider,
               packageName: "@openai/codex-instance-test",
               updateExecutable: "vp",
@@ -447,9 +466,7 @@ describe("providerMaintenanceRunner", () => {
               updateLockKey: "vite-plus-global",
               updateEnv: { CODEX_HOME: "/selected/shared-home" },
             }),
-          ).pipe(
-            Effect.tap(() => Effect.sync(() => assert.strictEqual(instanceId, personalInstanceId))),
-          ),
+          }),
         refreshInstance: (instanceId) =>
           registry.refreshInstance(instanceId).pipe(
             Effect.tap(() =>
@@ -504,7 +521,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer(() => ({ stderr: "permission denied", code: 1 })),
         ),
       ),
@@ -567,7 +584,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer(() => {
             startedLatch.resolve();
             return {
@@ -643,7 +660,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer((_command, args) => {
             calls.push(args.join(" "));
             if (calls.length === 1) {
@@ -686,7 +703,7 @@ describe("providerMaintenanceRunner", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          latestVersionHttpClient("0.0.0"),
+          latestVersionHttpClient("1.14.19"),
           mockSpawnerLayer((_command, args) => {
             calls.push(args.join(" "));
             return { stdout: "updated" };
@@ -696,54 +713,337 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect(
-    "releases the running-provider marker when interrupted after queuing but before the lock run starts",
-    () =>
-      Effect.gen(function* () {
-        const { registry } = yield* makeRegistry(baseProvider);
-        let blockQueuedState = true;
-        const queuedStateWrittenLatch: { resolve: () => void } = { resolve: () => {} };
-        const releaseQueuedStateLatch: { resolve: () => void } = { resolve: () => {} };
-        const queuedStateWritten = new Promise<void>((resolve) => {
-          queuedStateWrittenLatch.resolve = resolve;
-        });
-        const releaseQueuedState = new Promise<void>((resolve) => {
-          releaseQueuedStateLatch.resolve = resolve;
-        });
+  it.effect("keeps a queued update alive when the requesting client disconnects", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(baseProvider);
+      const done = yield* Deferred.make<void>();
+      let blockQueuedState = true;
+      const queuedStateWrittenLatch: { resolve: () => void } = { resolve: () => {} };
+      const releaseQueuedStateLatch: { resolve: () => void } = { resolve: () => {} };
+      const queuedStateWritten = new Promise<void>((resolve) => {
+        queuedStateWrittenLatch.resolve = resolve;
+      });
+      const releaseQueuedState = new Promise<void>((resolve) => {
+        releaseQueuedStateLatch.resolve = resolve;
+      });
 
-        const updater = yield* makeTestRunner({
-          ...registry,
-          setProviderMaintenanceActionState: Effect.fn(
-            "providerMaintenanceRunner.test.blockQueuedState",
-          )(function* (input) {
-            const providers = yield* registry.setProviderMaintenanceActionState(input);
-            if (input.state?.status === "queued" && blockQueuedState) {
-              queuedStateWrittenLatch.resolve();
-              yield* Effect.promise(() => releaseQueuedState);
-            }
-            return providers;
-          }),
-        });
+      const updater = yield* makeTestRunner({
+        ...registry,
+        setProviderMaintenanceActionState: Effect.fn(
+          "providerMaintenanceRunner.test.blockQueuedState",
+        )(function* (input) {
+          const providers = yield* registry.setProviderMaintenanceActionState(input);
+          if (input.state?.status === "succeeded") yield* Deferred.succeed(done, undefined);
+          if (input.state?.status === "queued" && blockQueuedState) {
+            queuedStateWrittenLatch.resolve();
+            yield* Effect.promise(() => releaseQueuedState);
+          }
+          return providers;
+        }),
+      });
 
-        const first = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
-        yield* Effect.promise(() => queuedStateWritten);
-        blockQueuedState = false;
+      const first = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => queuedStateWritten);
+      blockQueuedState = false;
 
-        yield* Fiber.interrupt(first);
-        releaseQueuedStateLatch.resolve();
-
-        const second = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.exit);
-        assert.strictEqual(Exit.isSuccess(second), true);
-        if (Exit.isSuccess(second)) {
-          assert.strictEqual(second.value.providers[0]?.updateState?.status, "succeeded");
-        }
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            latestVersionHttpClient("0.0.0"),
-            mockSpawnerLayer(() => ({ stdout: "updated" })),
-          ),
+      yield* Fiber.interrupt(first);
+      const duplicate = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.flip);
+      assert.include(duplicate.reason, "already running");
+      releaseQueuedStateLatch.resolve();
+      yield* Deferred.await(done);
+      const complete = yield* registry.getProviders;
+      assert.strictEqual(complete[0]?.updateState?.status, "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          latestVersionHttpClient("1.14.19"),
+          mockSpawnerLayer(() => ({ stdout: "updated" })),
         ),
       ),
+    ),
+  );
+});
+
+const owned = {
+  ...makeProviderMaintenanceCapabilities({
+    provider: CODEX_DRIVER,
+    packageName: "@openai/codex",
+    updateExecutable: "bun",
+    updateArgs: ["i", "-g", "@openai/codex@latest"],
+    updateLockKey: "bun-global",
+    updateEnv: {
+      PATH: "/sample/bin",
+      CODEX_HOME: "/sample",
+      OPENAI_API_KEY: "private",
+      NODE_OPTIONS: "unsafe",
+      APPIMAGE: "/app",
+    },
+  }),
+  commandPath: "/sample/.bun/bin/codex",
+};
+const advised = (version: string): ServerProvider => ({
+  ...baseProvider,
+  version: "0.161.0",
+  versionAdvisory: {
+    status: "behind_latest",
+    currentVersion: "0.161.0",
+    latestVersion: version,
+    canUpdate: true,
+    checkedAt: null,
+    message: null,
+    updateCommand: owned.update!.command,
+  },
+});
+
+it.effect(
+  "waits a full day, pins one release for shared accounts and retries a failure just once",
+  () => {
+    const invoked: string[] = [];
+    return Effect.gen(function* () {
+      const account = advised("0.162.0");
+      const other = { ...account, instanceId: ProviderInstanceId.make("work") };
+      const { registry, providersRef } = yield* makeRegistry([account, other]);
+      const configured = {
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+      };
+      const runner = yield* makeTestRunner(configured);
+      const seen: Auto.SeenReleases = new Map();
+      let checks = 0;
+      let busyAt = 0;
+      const sweep = Auto.sweep(
+        Effect.sync(() => ++checks < busyAt),
+        seen,
+      ).pipe(
+        Effect.provideService(ProviderRegistry, configured),
+        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+      );
+      yield* sweep;
+      assert.equal(seen.size, 0);
+      busyAt = Infinity;
+      yield* sweep;
+      assert.equal(seen.size, 1);
+      yield* TestClock.adjust("23 hours");
+      yield* sweep;
+      assert.deepEqual(invoked, []);
+      yield* TestClock.adjust("1 hour");
+      busyAt = checks + 5;
+      yield* sweep;
+      assert.deepEqual(invoked, []);
+      assert.isUndefined((yield* registry.getProviders)[0]?.updateState);
+      busyAt = Infinity;
+      yield* sweep;
+      yield* sweep;
+      assert.deepEqual(invoked, ["@openai/codex@0.162.0"]);
+      assert.deepEqual(
+        (yield* registry.getProviders).map((p) => p.updateState?.status),
+        ["failed", "failed"],
+      );
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.lengthOf(invoked, 2);
+      yield* Ref.set(providersRef, [advised("0.163.0")]);
+      yield* sweep;
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.lengthOf(invoked, 2, "the fresh release check still reports the previous version");
+      yield* Ref.set(providersRef, [account]);
+      yield* sweep;
+      assert.lengthOf(invoked, 2);
+      yield* TestClock.adjust("1 day");
+      yield* sweep;
+      assert.lengthOf(invoked, 3);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          latestVersionHttpClient("0.162.0"),
+          mockSpawnerLayer((_command, args, env) => {
+            assert.equal(env?.CODEX_HOME, "/sample");
+            assert.equal(env?.PATH, "/sample/bin");
+            assert.isUndefined(env?.OPENAI_API_KEY);
+            assert.isUndefined(env?.APPIMAGE);
+            assert.isUndefined(env?.NODE_OPTIONS);
+            invoked.push(args.at(-1)!);
+            return { code: 1 };
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("does not carry a waiting period through a pulled or incompatible release", () =>
+  Effect.gen(function* () {
+    const { registry, providersRef } = yield* makeRegistry(advised("0.162.0"));
+    let capabilities: ProviderMaintenanceCapabilities = owned;
+    const configured = {
+      ...registry,
+      getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(capabilities),
+    };
+    const seen: Auto.SeenReleases = new Map();
+    const sweep = Auto.sweep(Effect.succeed(true), seen).pipe(
+      Effect.provideService(ProviderRegistry, configured),
+      Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, {
+        updateProvider: () => Effect.die("unsafe update"),
+        installProvider: () => Effect.die("unexpected install"),
+      }),
+    );
+    yield* sweep;
+    assert.equal(seen.size, 1);
+    yield* TestClock.adjust("1 day");
+    yield* Ref.set(providersRef, [
+      advised("0.162.0"),
+      {
+        ...advised("0.162.0"),
+        instanceId: ProviderInstanceId.make("work"),
+        compatibilityAdvisory: {
+          status: "supported",
+          latestVersionStatus: "broken",
+          recommendedVersion: null,
+          recommendedRange: null,
+          message: null,
+        },
+      },
+    ]);
+    yield* sweep;
+    assert.equal(seen.size, 0);
+    yield* Ref.set(providersRef, [advised("0.162.0")]);
+    yield* sweep;
+    assert.equal(seen.size, 1);
+    yield* Ref.set(providersRef, []);
+    yield* sweep;
+    assert.equal(seen.size, 0);
+    yield* Ref.set(providersRef, [advised("0.162.0")]);
+    capabilities = lifecycleFor(CURSOR_DRIVER);
+    yield* sweep;
+    assert.equal(seen.size, 0);
+  }),
+);
+
+it.effect("refuses a changed path, a newly broken release and a switched driver", () =>
+  Effect.gen(function* () {
+    const { registry } = yield* makeRegistry(advised("0.162.0"));
+    const updater = yield* makeTestRunner({
+      ...registry,
+      getProviderMaintenanceCapabilitiesForInstance: (_id, _kind, opts) =>
+        Effect.succeed(opts?.fresh ? { ...owned, commandPath: "/other/codex" } : owned),
+    });
+    const result = yield* updater.updateProvider(CODEX_DRIVER);
+    assert.include(result.providers[0]?.updateState?.message ?? "", "changed");
+    const stable = yield* makeTestRunner({
+      ...registry,
+      getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+    });
+    const rejected = yield* stable.updateProvider(CODEX_DRIVER);
+    assert.include(rejected.providers[0]?.updateState?.message ?? "", "incompatible");
+    yield* stable
+      .updateProvider({ provider: OPENCODE_DRIVER, instanceId: CODEX_INSTANCE_ID })
+      .pipe(Effect.flip);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        latestVersionHttpClient("0.142.0"),
+        mockSpawnerLayer(() => {
+          throw Error("wrong target");
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("a busy sibling blocks manual updates and quietly defers an automatic attempt", () =>
+  Effect.gen(function* () {
+    const { registry } = yield* makeRegistry([
+      advised("0.162.0"),
+      { ...advised("0.162.0"), instanceId: ProviderInstanceId.make("work") },
+    ]);
+    const runner = yield* makeTestRunner({
+      ...registry,
+      getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+    }).pipe(
+      Effect.provideService(Gate.ProviderInstallationGate, {
+        ...Gate.make({ isInstalling: () => Effect.succeed(false), hold: () => Effect.void }),
+        update: (ids, _run, _location, options) => {
+          assert.deepEqual(ids, [CODEX_INSTANCE_ID, ProviderInstanceId.make("work")]);
+          return options!.onTimeout;
+        },
+      }),
+    );
+    const manual = yield* runner.updateProvider(CODEX_DRIVER);
+    assert.include(manual.providers[0]?.updateState?.message ?? "", "still in use");
+    const auto = yield* runner.updateProvider({
+      provider: CODEX_DRIVER,
+      automatic: {
+        canStart: Effect.succeed(true),
+        installationId: installationTargetKey(owned)!,
+        version: "0.162.0",
+      },
+    });
+    assert.deepEqual(auto, manual);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        latestVersionHttpClient("0.162.0"),
+        mockSpawnerLayer(() => {
+          throw Error("unexpected spawn");
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "does not substitute latest when a reviewed version is not an approved recommendation",
+  () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(advised("0.162.0"));
+      const runner = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(owned),
+      });
+      const result = yield* runner.updateProvider({
+        provider: CODEX_DRIVER,
+        targetVersion: "0.160.0",
+      });
+      assert.include(result.providers[0]?.updateState?.message ?? "", "no longer recommended");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          latestVersionHttpClient("0.162.0"),
+          mockSpawnerLayer(() => {
+            throw Error("unexpected spawn");
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("lets a slow provider update retain its lock after the transport timeout", () => {
+  const started = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const { registry } = yield* makeRegistry(baseCursorProvider);
+    const runner = yield* makeTestRunner(registry);
+    const first = yield* runner.updateProvider(CURSOR_DRIVER).pipe(Effect.forkScoped);
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("6 minutes");
+    const duplicate = yield* runner.updateProvider(CURSOR_DRIVER).pipe(Effect.flip);
+    assert.include(duplicate.reason, "already running");
+    yield* TestClock.adjust("2 minutes");
+    const final = yield* Fiber.join(first);
+    assert.equal(final.providers[0]?.updateState?.status, "succeeded");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        latestVersionHttpClient("1.0.0"),
+        mockSpawnerLayer(() => ({
+          exitCode: Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.sleep("7 minutes")),
+            Effect.as(ChildProcessSpawner.ExitCode(0)),
+          ),
+        })),
+      ),
+    ),
   );
 });

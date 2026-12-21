@@ -1154,7 +1154,10 @@ export function createWsNativeApi(options?: {
         return { ...payload, providers: workspaceProviders };
       },
       runProviderMaintenance: (input) =>
-        transport.request(WS_METHODS.serverRunProviderMaintenance, input, { timeoutMs: 310_000 }),
+        transport.request(WS_METHODS.serverRunProviderMaintenance, input, {
+          timeoutMs: 310_000,
+          connectedOnly: true,
+        }),
       upsertKeybinding: (input) => transport.request(WS_METHODS.serverUpsertKeybinding, input),
       batchUpsertKeybindings: (input) =>
         transport.request(WS_METHODS.serverBatchUpsertKeybindings, input),
@@ -1178,6 +1181,8 @@ export function createWsNativeApi(options?: {
         const response =
           patch.providers !== undefined ||
           patch.providerInstances !== undefined ||
+          patch.autoUpdateProviders !== undefined ||
+          patch.enableProviderUpdateChecks !== undefined ||
           patch.usagePriceOverrides !== undefined ||
           patch.usageModelAliases !== undefined
             ? await transport.request<ServerSettings>(
@@ -1219,7 +1224,11 @@ export function createWsNativeApi(options?: {
         }),
       cloneRepository: (input) => transport.request(WS_METHODS.serverCloneRepository, input),
       lookupRepository: (input) => transport.request(WS_METHODS.serverLookupRepository, input),
-      updateProvider: (input) => transport.request(WS_METHODS.serverUpdateProvider, input),
+      updateProvider: (input) =>
+        transport.request(WS_METHODS.serverUpdateProvider, input, {
+          timeoutMs: 310_000,
+          connectedOnly: true,
+        }),
       prepareTriage: () => transport.request(WS_METHODS.serverPrepareTriage, {}),
       getTraceDiagnostics: () => transport.request(WS_METHODS.serverGetTraceDiagnostics),
       getProcessDiagnostics: () => transport.request(WS_METHODS.serverGetProcessDiagnostics),

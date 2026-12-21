@@ -29,6 +29,7 @@ const manageablePaths = new Set([
   "keepAwakeWhileAgentsWork",
   "continueThreadsAfterServerUpdate",
   "enableProviderUpdateChecks",
+  "autoUpdateProviders",
   "workflowsEnabled",
   "workflowSkippedRunsKept",
   "newWorktreesStartFromOrigin",

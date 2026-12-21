@@ -38,6 +38,7 @@ import { HttpServer } from "effect/unstable/http";
 
 import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { unmanagedSettings } from "../policy/managedSettings.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ComputerUse from "../computerUse/ComputerUseService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -381,6 +382,7 @@ function makeProviderAdapter(
               resumeCount: current.resumeCount + 1,
             })).pipe(Effect.as(threadInput.providerThread)),
           startTurn: () => Effect.void,
+          compactThread: () => Effect.void,
           ...(options.forceStoppedTurns === undefined
             ? {}
             : {
@@ -1421,6 +1423,8 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
         events.map((event) => event.type),
         ["turn.terminal", "provider_session.updated"],
       );
+      // The subscriber drains before the adapter's shutdown finalizers complete.
+      yield* TestClock.adjust(0);
       assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
       assert.equal((yield* Ref.get(state)).closeCount, 1);
     });
@@ -2354,6 +2358,302 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
   }),
 );
 
+// Provider update coverage adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+const updateFixture = Effect.gen(function* () {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const now = yield* DateTime.now;
+  const threadId = ThreadId.make("thread-provider-update");
+  const providerSessionId = yield* idAllocator.allocate.providerSession({
+    providerInstanceId: modelSelection.instanceId,
+    threadId,
+  });
+  yield* eventSink.write({
+    events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+  });
+  const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+  const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+  const instanceIds = [modelSelection.instanceId];
+  return {
+    idAllocator,
+    manager,
+    gate,
+    projectionStore,
+    threadId,
+    providerSessionId,
+    providerThread,
+    open,
+    instanceIds,
+  };
+});
+
+it.effect("an update waits for every shared turn and delivers its terminal before closing", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const {
+        idAllocator,
+        manager,
+        gate,
+        projectionStore,
+        threadId,
+        providerSessionId,
+        providerThread,
+        open,
+        instanceIds,
+      } = yield* updateFixture;
+      const runtime = yield* open;
+      const appThread = yield* projectionStore.getThread(threadId);
+      const subscription = yield* runtime.subscribeEvents!;
+      const start = Effect.fnUntraced(function* (ordinal: number) {
+        const runId = idAllocator.derive.run({ threadId, ordinal });
+        const input = {
+          appThread,
+          threadId,
+          runId,
+          runOrdinal: ordinal,
+          providerTurnOrdinal: ordinal,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+            messageId: yield* idAllocator.allocate.message({ threadId, ordinal }),
+            text: "continue",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        };
+        if (ordinal === 1) yield* runtime.startTurn(input);
+        else yield* runtime.compactThread!(input);
+      });
+      yield* start(1);
+      yield* start(2);
+      const install = yield* gate
+        .update(instanceIds, Ref.get(state))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      const terminal = (runOrdinal: number) =>
+        Queue.offer(queue, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: String(runOrdinal),
+          }),
+          runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+      yield* terminal(1);
+      yield* terminal(1);
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      assert.equal((yield* Ref.get(state)).interruptCount, 0);
+      yield* terminal(2);
+      const atInstall = yield* Fiber.join(install);
+      assert.equal(atInstall.closeCount, 1);
+      const events = yield* subscription.events.pipe(Stream.take(3), Stream.runCollect);
+      assert.deepEqual(
+        events.map((event) => event.type === "turn.terminal" && event.runOrdinal),
+        [1, 1, 2],
+      );
+      assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+      assert.notStrictEqual(yield* open, runtime);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 60_000 }).pipe(
+          Layer.provideMerge(ProviderInstallationGate.layer),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "a drain timeout keeps background work alive and a later update wakes the idle check",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const backgroundWork = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const { gate, open, instanceIds } = yield* updateFixture;
+        yield* open;
+        const install = gate.update(instanceIds, Effect.succeed("ran"), null, {
+          drainTimeout: "5 seconds",
+          onTimeout: Effect.succeed("skipped"),
+        });
+        const first = yield* install.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Fiber.join(first), "skipped");
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        yield* Ref.set(backgroundWork, false);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        assert.equal(yield* install, "ran");
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            maxIdlePinMs: 0,
+            hasPendingBackgroundWork: Ref.get(backgroundWork),
+          }).pipe(Layer.provideMerge(ProviderInstallationGate.layer)),
+        ),
+      );
+    }),
+);
+
+it.effect("an update keeps a live session-level approval answerable", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const {
+        idAllocator,
+        gate,
+        threadId,
+        providerSessionId,
+        providerThread,
+        projectionStore,
+        open,
+        instanceIds,
+      } = yield* updateFixture;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* open;
+      const pending = yield* makePendingRuntimeRequestEvents({
+        idAllocator,
+        threadId,
+        providerSessionId,
+        providerThread,
+        now: yield* DateTime.now,
+      });
+      yield* eventSink.write({ events: pending.events });
+      const install = yield* gate
+        .update(instanceIds, Effect.succeed("ran"), null, {
+          drainTimeout: "5 seconds",
+          onTimeout: Effect.succeed("skipped"),
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(yield* Fiber.join(install), "skipped");
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+      const { runtimeRequests } = yield* projectionStore.getThreadRecords(threadId, [
+        "runtimeRequests",
+      ]);
+      assert.equal(runtimeRequests.at(-1)?.responseCapability.type, "live");
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+        }).pipe(Layer.provideMerge(ProviderInstallationGate.layer)),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "a timed-out drain cannot close the session when its pending-work probe finally returns",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const { gate, open, instanceIds } = yield* updateFixture;
+        yield* open;
+        const install = yield* gate
+          .update(instanceIds, Effect.succeed("ran"), null, {
+            drainTimeout: "5 seconds",
+            onTimeout: Effect.succeed("skipped"),
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Fiber.join(install), "skipped");
+        yield* Deferred.succeed(finish, undefined);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        yield* gate.update(instanceIds, Effect.void);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as(false),
+            ),
+          }).pipe(Layer.provideMerge(ProviderInstallationGate.layer)),
+        ),
+      );
+    }),
+);
+
+it.effect("an update never installs while a closing adapter is still holding its executable", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const { gate, open, instanceIds } = yield* updateFixture;
+      yield* open;
+      const install = yield* gate
+        .update(instanceIds, Effect.succeed("ran"), null, {
+          drainTimeout: "40 seconds",
+          onTimeout: Effect.succeed("skipped"),
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("40 seconds");
+      assert.equal(yield* Fiber.join(install), "skipped");
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          hangSessionScopeClose: true,
+        }).pipe(Layer.provideMerge(ProviderInstallationGate.layer)),
+      ),
+    );
+  }),
+);
+
+it.effect("cancelling an open waiting on an update releases its reserved MCP credential", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const { gate, threadId, open, instanceIds } = yield* updateFixture;
+      const release = yield* Deferred.make<void>();
+      const update = yield* gate
+        .update(instanceIds, Deferred.await(release))
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const waiting = yield* open.pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.isDefined(McpProviderSession.readMcpProviderSession(threadId));
+      yield* Fiber.interrupt(waiting);
+      assert.isTrue(McpProviderSession.readMcpProviderSession(threadId) === undefined);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(update);
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 60_000 }).pipe(
+          Layer.provideMerge(ProviderInstallationGate.layer),
+        ),
+      ),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 releases idle sessions without sweeping all sessions", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -2955,7 +3255,8 @@ it.effect("ProviderSessionManagerV2 releases sessions when provider event stream
         runtimePolicy,
       });
       yield* runtime.events.pipe(Stream.runDrain, Effect.ignore, Effect.forkScoped);
-      yield* Effect.yieldNow;
+      // Settle both the stream failure and its interrupt watcher.
+      yield* TestClock.adjust(0);
 
       const liveSession = yield* manager.get(providerSessionId);
       const runtimeState = yield* Ref.get(state);

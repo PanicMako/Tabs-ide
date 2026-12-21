@@ -30,6 +30,18 @@ const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 
+it("requires explicit opt-in to automatic provider updates, independent of checks", () => {
+  expect(decodeServerSettings({})).toMatchObject({
+    autoUpdateProviders: false,
+    enableProviderUpdateChecks: true,
+  });
+  const patch = { autoUpdateProviders: true, enableProviderUpdateChecks: false };
+  expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+  expect(encodeServerSettings(decodeServerSettings(patch))).toMatchObject(patch);
+  expect(decodeServerSettingsPatch({})).not.toHaveProperty("autoUpdateProviders");
+  expect(() => decodeServerSettingsPatch({ autoUpdateProviders: "true" })).toThrow();
+});
+
 it("can switch the legacy Codex instance between managed and existing setup", () => {
   for (const setupMode of ["existing", "managed"]) {
     const patch = { providers: { codex: { setupMode } } };

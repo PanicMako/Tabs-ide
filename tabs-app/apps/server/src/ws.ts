@@ -4023,7 +4023,11 @@ const layerWsRpc = (
           [WS_METHODS.serverUpdateProvider]: (input) =>
             observeRpcEffect(
               WS_METHODS.serverUpdateProvider,
-              providerMaintenanceRunner.updateProvider(input),
+              providerMaintenanceRunner.updateProvider({
+                provider: input.provider,
+                instanceId: input.instanceId,
+                targetVersion: input.targetVersion,
+              }),
               {
                 "rpc.aggregate": "server",
               },
@@ -5548,6 +5552,10 @@ export const layer = Layer.unwrap(
     const computerUse = yield* ComputerUse.ComputerUse;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     // Each connection rebuilds its RPC handlers, so server-lifetime services are captured here.
+    const runner = yield* Effect.serviceOption(ProviderMaintenanceRunner.ProviderMaintenanceRunner);
+    const maintenance = Option.isSome(runner)
+      ? runner.value
+      : yield* ProviderMaintenanceRunner.make();
     const textGenerators = yield* TextGenerators.TextGenerators;
     const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const pullRequests = yield* PullRequestService.PullRequestService;
@@ -5618,7 +5626,9 @@ export const layer = Layer.unwrap(
               Layer.provideMerge(RpcSerialization.layerJson),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               Layer.provide(AgentSessionScanner.layer),
-              Layer.provide(ProviderMaintenanceRunner.layer),
+              Layer.provide(
+                Layer.succeed(ProviderMaintenanceRunner.ProviderMaintenanceRunner, maintenance),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               Layer.provide(Layer.succeed(ComputerUse.ComputerUse, computerUse)),
               Layer.provide(Layer.succeed(TextGenerators.TextGenerators, textGenerators)),

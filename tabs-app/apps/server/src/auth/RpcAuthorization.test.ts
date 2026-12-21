@@ -287,6 +287,9 @@ it.effect(
       for (const update of [
         { patch: {}, providerInstanceMutation },
         { patch: { providerInstances: {} } },
+        { patch: { autoUpdateProviders: true } },
+        { patch: { autoUpdateProviders: false } },
+        { patch: { enableProviderUpdateChecks: true } },
         { patch: { usagePriceOverrides: { cedar: null } } },
         { patch: { usageModelAliases: { beta: "cedar" } } },
         { patch: { providers: { codex: { binaryPath: "/custom" } } } },
@@ -304,7 +307,7 @@ it.effect(
           ],
         },
       });
-      expect(handled).toBe(7);
+      expect(handled).toBe(10);
     }).pipe(Effect.scoped),
 );
 

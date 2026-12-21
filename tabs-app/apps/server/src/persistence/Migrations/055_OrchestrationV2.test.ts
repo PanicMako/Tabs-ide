@@ -47,6 +47,7 @@ layer("055_OrchestrationV2", (it) => {
         [73, "IssueTrackerAdditionalScopes"],
         [74, "AutomaticAgentFeedbackClaims"],
         [75, "ReviewWorkspace"],
+        [76, "ProviderPendingTasksIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

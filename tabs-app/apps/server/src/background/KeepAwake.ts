@@ -1,3 +1,4 @@
+// Provider work checks adapted from T3 Code, Copyright (c) 2026 T3 Tools Inc. (MIT).
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +11,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import type { OrchestrationV2DomainEvent } from "@tabs/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@tabs/shared/hostProcess";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -139,6 +141,100 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
+// A queued turn or a wait for approval should defer updates without keeping the machine awake.
+const hasActiveRun = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs
+      -- Match the recovery index's partial predicate before narrowing to active runs.
+      WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        AND status IN ('preparing', 'starting', 'running')
+    ) AS active
+  `;
+  return rows[0]?.active === 1;
+});
+
+/** A provider may still be working in the background after its foreground run has ended. */
+export const hasProviderWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT CASE
+      WHEN EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      ) THEN 1
+      ELSE EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS roster
+        WHERE (CASE WHEN json_valid(roster.payload_json)
+          THEN json_array_length(roster.payload_json, '$.pendingBackgroundTasks') > 0
+          ELSE 0 END)
+          -- Recovery does not clear tasks belonging to deleted threads.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS owner
+            WHERE owner.thread_id = roster.thread_id AND owner.deleted_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM json_each(
+              CASE WHEN json_valid(roster.payload_json) THEN roster.payload_json ELSE '{}' END,
+              '$.pendingBackgroundTasks'
+            ) AS task
+            -- Match backgroundWorkHoldsCompletion, including older tasks without a kind.
+            WHERE CASE WHEN task.type = 'object' THEN
+              json_extract(task.value, '$.awaited') = 1
+              OR COALESCE(json_extract(task.value, '$.kind'), 'background_task')
+                NOT IN ('command', 'monitor')
+            ELSE 0 END
+          )
+      )
+    END AS active
+  `;
+  return rows[0]?.active === 1;
+});
+
+const runEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  "run.created",
+  "run.updated",
+]);
+const providerWorkEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
+  ...runEvents,
+  "provider-thread.updated",
+  "thread.deleted",
+]);
+
+/** Read the cursor before the snapshot so work changing in between is replayed, not missed. */
+export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
+  check: typeof hasProviderWork,
+  eventTypes = providerWorkEvents,
+) {
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const sql = yield* SqlClient.SqlClient;
+  const evaluate = check.pipe(
+    Effect.provideService(SqlClient.SqlClient, sql),
+    retryWithBackoff("Could not check for active work"),
+  );
+  return Stream.unwrap(
+    events.latestApplicationSequence.pipe(
+      retryWithBackoff("Could not read the active work event cursor"),
+      Effect.map((afterSequence) =>
+        Stream.concat(
+          Stream.succeed(undefined),
+          // Don't queue or measure large streaming tool outputs in either work subscription.
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            filter: (stored) => "event" in stored && eventTypes.has(stored.event.type),
+            project: ({ sequence }) => ({ sequence }),
+          }),
+        ),
+      ),
+    ),
+  ).pipe(
+    Stream.mapEffect(() => evaluate),
+    Stream.tapCause((cause) => Effect.logWarning("Active work event stream failed", { cause })),
+    Stream.retry(backoff),
+  );
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcessPlatform;
@@ -153,46 +249,8 @@ export const layer = Layer.effectDiscard(
     const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcessEnvironment);
     if (command === undefined) return;
     const settings = yield* Settings.ServerSettingsService;
-    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const sql = yield* SqlClient.SqlClient;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-
-    const hasActiveRun = sql<{ readonly active: number }>`
-      SELECT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
-      ) AS active
-    `.pipe(
-      Effect.map((rows) => rows[0]?.active === 1),
-      retryWithBackoff("keep-awake could not read active runs"),
-    );
-    // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
-    const active = Stream.unwrap(
-      events.latestApplicationSequence.pipe(
-        retryWithBackoff("keep-awake could not read the event cursor"),
-        Effect.map((afterSequence) =>
-          Stream.concat(
-            Stream.succeed(undefined),
-            events
-              .streamApplicationEvents({ afterSequence })
-              .pipe(
-                Stream.filter(
-                  (stored) =>
-                    "event" in stored &&
-                    (stored.event.type === "run.created" || stored.event.type === "run.updated"),
-                ),
-              ),
-          ),
-        ),
-      ),
-    ).pipe(
-      Stream.mapEffect(() => hasActiveRun),
-      // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
-      Stream.tapCause((cause) =>
-        Effect.logWarning("keep-awake run event stream failed", { cause }),
-      ),
-      Stream.retry(backoff),
-    );
+    const active = yield* activeWork(hasActiveRun, runEvents);
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;

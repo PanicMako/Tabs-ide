@@ -542,6 +542,9 @@ export function requiresProviderManagement(method: string, payload: unknown): bo
   return (
     ("providerInstances" in payload.patch && payload.patch.providerInstances !== undefined) ||
     ("providers" in payload.patch && payload.patch.providers !== undefined) ||
+    ("autoUpdateProviders" in payload.patch && payload.patch.autoUpdateProviders !== undefined) ||
+    ("enableProviderUpdateChecks" in payload.patch &&
+      payload.patch.enableProviderUpdateChecks !== undefined) ||
     ("usagePriceOverrides" in payload.patch && payload.patch.usagePriceOverrides !== undefined) ||
     ("usageModelAliases" in payload.patch && payload.patch.usageModelAliases !== undefined)
   );

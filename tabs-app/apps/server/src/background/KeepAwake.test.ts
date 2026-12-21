@@ -1,14 +1,19 @@
+// Provider work cases adapted from T3 Code, Copyright (c) 2026 T3 Tools Inc. (MIT).
 import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
   MessageId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunAttemptId,
   RunId,
   ServerSettings as ServerSettingsSchema,
   ThreadId,
+  TurnItemId,
 } from "@tabs/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@tabs/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
@@ -25,11 +30,182 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as Statement from "effect/unstable/sql/Statement";
 
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as KeepAwake from "./KeepAwake.ts";
+
+describe("KeepAwake.hasProviderWork", () => {
+  it.effect("defers updates for queued, active and waiting runs and releases on termination", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const at = DateTime.formatIso(yield* DateTime.now);
+      const states = {
+        preparing: true,
+        queued: true,
+        starting: true,
+        running: true,
+        waiting: true,
+        completed: false,
+        failed: false,
+        interrupted: false,
+        cancelled: false,
+        rolled_back: false,
+      } satisfies Record<OrchestrationV2Run["status"], boolean>;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+        ) VALUES ('run', 'thread', 1, 'codex', 'queued', ${at}, '{}')
+      `;
+      for (const [status, busy] of Object.entries(states)) {
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status = ${status}`;
+        expect(yield* KeepAwake.hasProviderWork, status).toBe(busy);
+      }
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("checks pending agent work, ignoring stale rosters and unattended monitors", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const at = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, provider, status, updated_at, payload_json
+        ) VALUES ('provider', 'thread', 'claudeAgent', 'idle', ${at}, 'malformed')
+      `;
+      expect(yield* KeepAwake.hasProviderWork).toBe(false);
+      const setTasks = (tasks: ReadonlyArray<unknown>) => sql`
+        UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = ${JSON.stringify({ pendingBackgroundTasks: tasks })}
+      `;
+      yield* setTasks([null, "malformed", { kind: "monitor" }, { kind: "command" }]);
+      expect(yield* KeepAwake.hasProviderWork).toBe(false);
+      for (const task of [
+        { taskId: "legacy" },
+        { kind: "background_task" },
+        { kind: "subagent" },
+        { kind: "monitor", awaited: true },
+        { kind: "command", awaited: true },
+      ]) {
+        yield* setTasks([task]);
+        expect(yield* KeepAwake.hasProviderWork).toBe(true);
+      }
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, deleted_at, payload_json
+        ) VALUES ('thread', 'p', 'Deleted', 'claudeAgent', 'full-access', 'default',
+                  ${at}, ${at}, ${at}, '{}')
+      `;
+      expect(yield* KeepAwake.hasProviderWork).toBe(false);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("uses both recovery indexes so an idle check skips old run and roster payloads", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const statements: string[] = [];
+      const record: Statement.Transformer = (statement) => {
+        statements.push(statement.compile()[0]);
+        return Effect.succeed(statement);
+      };
+      yield* KeepAwake.hasProviderWork.pipe(
+        Effect.provideService(Statement.CurrentTransformer, record),
+      );
+      expect(statements).toHaveLength(1);
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${statements[0]}`);
+      const detail = plan.map((row) => row.detail).join("\n");
+      expect(detail).toContain("orchestration_v2_projection_runs_recovery_idx");
+      expect(detail).toContain("orchestration_v2_projection_provider_threads_pending_tasks_idx");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("tracks provider roster changes across unrelated streaming output", () =>
+    Effect.gen(function* () {
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const signals = yield* Queue.unbounded<boolean>();
+      yield* (yield* KeepAwake.activeWork(KeepAwake.hasProviderWork)).pipe(
+        Stream.runForEach((busy) => Queue.offer(signals, busy)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(signals)).toBe(false);
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-1");
+      const providerEvent = (pending: boolean): OrchestrationV2DomainEvent => ({
+        id: EventId.make(pending ? "started" : "finished"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: ProviderThreadId.make("provider-thread"),
+          appThreadId: threadId,
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerSessionId: null,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          pendingBackgroundTasks: pending ? [{ kind: "subagent", taskId: "worker" }] : [],
+        },
+      });
+      const started = providerEvent(true);
+      const created = yield* events.appendAgentEvents({
+        events: [
+          {
+            id: EventId.make("large-tool-output"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("large-command"),
+              type: "command_execution",
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: "Build",
+              input: "x".repeat(9 * 1024 * 1024),
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          },
+          started,
+        ],
+      });
+      yield* projections.apply(started);
+      yield* events.publishCommitted(created);
+      expect(yield* Queue.take(signals)).toBe(true);
+      const finished = providerEvent(false);
+      const updated = yield* events.appendAgentEvents({ events: [finished] });
+      yield* projections.apply(finished);
+      yield* events.publishCommitted(updated);
+      expect(yield* Queue.take(signals)).toBe(false);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(OrchestrationEventStore.layer, ProjectionStore.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        ),
+      ),
+    ),
+  );
+});
 
 describe("KeepAwake.holdWhileWanted", () => {
   it.effect("keeps one hold across a gap shorter than the grace and releases after it", () =>

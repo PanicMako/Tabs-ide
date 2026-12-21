@@ -212,6 +212,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
             },
           }),
         ).toEqual({
+          commandPath: realpathSync(packageToolPath),
           provider: driver("packageTool"),
           packageName: "@example/package-tool",
           update: {
@@ -282,6 +283,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
             },
           }),
         ).toEqual({
+          commandPath: realpathSync(scopedPackageToolPath),
           provider: driver("scopedPackageTool"),
           packageName: "@example/scoped-package-tool",
           update: {
@@ -341,6 +343,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
             },
           }),
         ).toEqual({
+          commandPath: realpathSync(nativePackageToolPath),
           provider: driver("nativePackageTool"),
           packageName: "@example/native-package-tool",
           update: {
@@ -376,6 +379,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
             },
           }),
         ).toEqual({
+          commandPath: realpathSync(scopedPackageToolPath),
           provider: driver("scopedPackageTool"),
           packageName: "@example/scoped-package-tool",
           update: {
@@ -468,6 +472,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
       });
 
       expect(capabilities).toEqual({
+        commandPath: realpathSync(packageBinPath),
         provider: driver("packageTool"),
         packageName: "@example/package-tool",
         update: {
@@ -523,6 +528,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
       });
 
       expect(capabilities).toEqual({
+        commandPath: realpathSync(packageBinPath),
         provider: driver("packageTool"),
         packageName: "@example/package-tool",
         update: {

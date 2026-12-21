@@ -6,7 +6,8 @@ import {
 import { compareSemverVersions } from "@tabs/shared/semver";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import { causeErrorTag } from "@tabs/shared/observability";
-import { resolveCommandPath } from "@tabs/shared/shell";
+import { CommandResolutionCache, resolveCommandPath } from "@tabs/shared/shell";
+import { installationAdvisory } from "./providerInstallationIdentity.ts";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -57,6 +58,8 @@ const CommandLookupEnvConfig = Config.all({
 const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
 export interface ProviderMaintenanceCapabilities {
+  /** Canonical executable for installation gates and shared-account updates. */
+  readonly commandPath?: string;
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
@@ -699,13 +702,14 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   if (!realCommandPath) {
     return yield* resolver.resolve(null);
   }
-  return yield* resolver.resolve({
+  const capability = yield* resolver.resolve({
     binaryPath,
     resolvedCommandPath,
     realCommandPath,
     env,
     platform: yield* HostProcessPlatform,
   });
+  return { ...capability, commandPath: realCommandPath };
 });
 
 /**
@@ -724,7 +728,12 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
   });
   const cached = Cache.get(cache, undefined);
   return (options?: { readonly fresh?: boolean }) =>
-    options?.fresh ? Cache.invalidate(cache, undefined).pipe(Effect.andThen(cached)) : cached;
+    options?.fresh
+      ? Cache.invalidate(cache, undefined).pipe(
+          Effect.andThen(cached),
+          Effect.provideService(CommandResolutionCache, new Map()),
+        )
+      : cached;
 });
 
 function deriveVersionAdvisory(input: {
@@ -766,6 +775,7 @@ export function createProviderVersionAdvisory(input: {
     currentVersion: input.currentVersion,
     latestVersion,
     updateCommand: capabilities.update?.command ?? null,
+    ...installationAdvisory(capabilities),
     canUpdate: capabilities.update !== null,
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,

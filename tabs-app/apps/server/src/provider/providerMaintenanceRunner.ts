@@ -8,6 +8,10 @@ import {
   type ServerProviderUpdateState,
 } from "@tabs/contracts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
+import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
+import { CommandResolutionCache, resolveSpawnCommand } from "@tabs/shared/shell";
+import { compareSemverVersions } from "@tabs/shared/semver";
+import * as Fiber from "effect/Fiber";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -24,7 +28,15 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
-import { enrichProviderSnapshotWithVersionAdvisory } from "./providerMaintenance.ts";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  resolveLatestProviderVersion,
+} from "./providerMaintenance.ts";
+import { makeTargetedProviderUpdateAction } from "./providerMaintenance.modern.ts";
+import { installerEnvironment, installationTargetKey } from "./providerInstallationIdentity.ts";
+import { resolveProviderCompatibility } from "./providerCompatibility.ts";
+import { BUNDLED_MODEL_MANIFEST, ModelManifest } from "./ModelManifest.ts";
+import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import type { ProviderMaintenanceCapabilities } from "./providerMaintenance.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
 import { AntigravityInstallation } from "./AntigravityInstallation.ts";
@@ -88,6 +100,13 @@ export type ProviderMaintenanceTarget =
   | {
       readonly provider: ProviderDriverKind;
       readonly instanceId?: ProviderInstanceId | undefined;
+      readonly targetVersion?: string | undefined;
+      /** Internal only. No client can supply a command, a release pin, or an eligibility callback. */
+      readonly automatic?: {
+        readonly installationId: string;
+        readonly version: string;
+        readonly canStart: Effect.Effect<boolean>;
+      };
     };
 
 export interface ProviderMaintenanceRunnerShape {
@@ -131,9 +150,19 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
   }) {
     const collectCommandResult = Effect.fn("ProviderMaintenanceRunner.collectCommandResult")(
       function* () {
+        const env = installerEnvironment(yield* HostProcessEnvironment, input.env);
+        const resolved = yield* resolveSpawnCommand(input.command, input.args, {
+          env,
+          extendEnv: false,
+        });
         const child = yield* input.spawner
           .spawn(
-            ChildProcess.make(input.command, [...input.args], input.env ? { env: input.env } : {}),
+            ChildProcess.make(resolved.command, resolved.args, {
+              env,
+              extendEnv: false,
+              stdin: "ignore",
+              shell: resolved.shell,
+            }),
           )
           .pipe(
             Effect.mapError(
@@ -180,24 +209,9 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
       },
     );
 
-    return yield* collectCommandResult().pipe(
-      Effect.scoped,
-      Effect.timeoutOption(Duration.millis(UPDATE_TIMEOUT_MS)),
-      Effect.map((result) =>
-        Option.match(result, {
-          onSome: (value) => value,
-          onNone: () =>
-            ({
-              stdout: "",
-              stderr: "",
-              exitCode: null,
-              timedOut: true,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            }) satisfies ProviderMaintenanceCommandResult,
-        }),
-      ),
-    );
+    // An installer can be in the middle of replacing a binary when a client
+    // disconnects. Keep the command and its locks together until it exits.
+    return yield* collectCommandResult().pipe(Effect.scoped);
   },
 );
 
@@ -254,6 +268,10 @@ function makeUpdateState(input: {
 
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const providerRegistry = yield* ProviderRegistry;
+  const scope = yield* Effect.scope;
+  const manifest = yield* Effect.serviceOption(ModelManifest);
+  const instances = yield* Effect.serviceOption(ProviderInstanceRegistry);
+  const gate = yield* Effect.serviceOption(ProviderInstallationGate.ProviderInstallationGate);
   const { summary: policy } = yield* ManagedPolicy;
   const antigravityInstallation = yield* Effect.serviceOption(AntigravityInstallation);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -270,6 +288,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       ...(env ? { env } : {}),
     });
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
+    makeLockError: (_, reason) =>
+      new ServerProviderUpdateError({
+        provider: ProviderDriverKind.make("unknown"),
+        reason:
+          reason === "busy"
+            ? "Another provider update is still running. Try again in a moment."
+            : "Tabs could not secure the installation. Check permissions and try again.",
+      }),
     makeAlreadyRunningError: () =>
       new ServerProviderUpdateError({
         provider: "unknown" as ProviderDriverKind,
@@ -356,134 +382,296 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const reason = disallowedDriverReason(policy, provider);
     if (reason !== undefined) return yield* new ServerProviderUpdateError({ provider, reason });
-    const targetKey = `instance:${instanceId}`;
-    const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+    const automatic = typeof target === "string" ? undefined : target.automatic;
+    const requested = typeof target === "string" ? undefined : target.targetVersion;
+    const initial = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
     );
-    const update = capabilities.update;
-    if (!update) {
+    const targetKey = installationTargetKey(initial);
+    if (initial.provider !== provider || !initial.update || !targetKey) {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "This provider does not support one-click updates.",
       });
     }
-
-    const setUpdateState = (state: ServerProviderUpdateState | null) =>
+    const snapshots = yield* providerRegistry.getProviders;
+    const previous = snapshots.find((p) => p.instanceId === instanceId && p.driver === provider);
+    if (!previous || !previous.enabled || !previous.installed) {
+      return yield* new ServerProviderUpdateError({
+        provider,
+        reason: "Enable and install this provider before updating it.",
+      });
+    }
+    if (automatic && automatic.installationId !== targetKey) return { providers: snapshots };
+    // Different subscriptions and auth homes may run the very same executable.
+    const sharing = yield* Effect.filter(
+      snapshots.filter((p) => p.driver === provider),
+      (candidate) =>
+        candidate.instanceId === instanceId
+          ? Effect.succeed(true)
+          : providerRegistry
+              .getProviderMaintenanceCapabilitiesForInstance(candidate.instanceId, provider)
+              .pipe(
+                Effect.map(
+                  (other) =>
+                    installationTargetKey(other) === targetKey ||
+                    (!!initial.commandPath && initial.commandPath === other.commandPath),
+                ),
+              ),
+      { concurrency: 4 },
+    );
+    const recipients = sharing.filter((p) => p.enabled);
+    const stateFor = (candidate: ServerProvider, state: ServerProviderUpdateState | null) =>
       providerRegistry.setProviderMaintenanceActionState({
-        instanceId,
+        instanceId: candidate.instanceId,
         action: "update",
         state,
       });
-    const setQueuedState = setUpdateState(
-      makeUpdateState({
-        status: "queued",
-        startedAt: null,
-        finishedAt: null,
-        message: "Waiting for another provider update to finish.",
-      }),
-    ).pipe(Effect.asVoid);
-
-    const runProviderUpdate = Effect.fn("ProviderMaintenanceRunner.runProviderUpdate")(
-      function* () {
-        const finish = (state: ServerProviderUpdateState) =>
-          setUpdateState(state).pipe(Effect.map((providers) => ({ providers })));
-        const startedAtRef = yield* Ref.make<string | null>(null);
-
-        const runCommandAndVerify = Effect.fn("ProviderMaintenanceRunner.runCommandAndVerify")(
-          function* () {
-            const startedAt = yield* nowIso;
-            yield* Ref.set(startedAtRef, startedAt);
-            yield* setUpdateState(
-              makeUpdateState({
-                status: "running",
-                startedAt,
-                finishedAt: null,
-                message: "Updating provider.",
-              }),
-            );
-
-            const result = yield* ProviderInstallationGate.updateWhenGated(
-              [instanceId],
-              runMaintenanceCommand(update.executable, update.args, update.env),
-            );
-            const finishedAt = yield* nowIso;
-            if (result.timedOut || result.exitCode !== 0) {
-              return yield* finish(
-                makeUpdateState({
-                  status: "failed",
-                  startedAt,
-                  finishedAt,
-                  message: failureMessage(result),
-                  output: commandOutput(result),
-                }),
-              );
-            }
-
-            const { verifiedProviders } = yield* verifyRefreshedProvider(
-              provider,
-              capabilities,
-              instanceId,
-            );
-            const couldNotVerify =
-              verifiedProviders.length === 0 ||
-              verifiedProviders.some((verifiedProvider) => !isStillInstalled(verifiedProvider));
-            const stillOutdated = verifiedProviders.some((verifiedProvider) =>
-              isOutdatedProvider(verifiedProvider),
-            );
-            return yield* finish(
-              makeUpdateState({
-                status: couldNotVerify || stillOutdated ? "unchanged" : "succeeded",
-                startedAt,
-                finishedAt,
-                message: couldNotVerify
-                  ? "Update command completed, but Tabs could not verify the provider."
-                  : stillOutdated
-                    ? "Update command completed, but Tabs still detects an outdated provider version."
-                    : "Provider updated.",
-                output: commandOutput(result),
-              }),
-            );
-          },
-        );
-
-        const recordFailedUpdate = Effect.fn("ProviderMaintenanceRunner.recordFailedUpdate")(
-          function* (cause: Cause.Cause<unknown>) {
-            const failure = Cause.squash(cause);
-            const startedAt = yield* Ref.get(startedAtRef);
-            return yield* finish(
-              makeUpdateState({
-                status: "failed",
-                startedAt,
-                finishedAt: yield* nowIso,
-                message: failure instanceof Error ? failure.message : "Update command failed.",
-                output: null,
-              }),
-            );
-          },
-        );
-
-        return yield* runCommandAndVerify().pipe(Effect.catchCause(recordFailedUpdate));
-      },
+    const publish = (state: ServerProviderUpdateState | null) =>
+      Effect.forEach(recipients, (p) => stateFor(p, state), { discard: true }).pipe(
+        Effect.andThen(providerRegistry.getProviders),
+      );
+    const restore = Effect.forEach(recipients, (p) => stateFor(p, p.updateState ?? null), {
+      discard: true,
+    }).pipe(
+      Effect.andThen(providerRegistry.getProviders),
+      Effect.map((providers) => ({ providers })),
     );
-
-    return yield* commandCoordinator
+    let queued = false;
+    let settled = false;
+    let startedAt: string | null = null;
+    const finish = (
+      status: "failed" | "succeeded" | "unchanged",
+      message: string,
+      output?: string | null,
+    ) =>
+      Effect.gen(function* () {
+        const providers = yield* publish(
+          makeUpdateState({
+            status,
+            startedAt,
+            finishedAt: yield* nowIso,
+            message,
+            output: output ?? null,
+          }),
+        );
+        settled = true;
+        return { providers };
+      }).pipe(Effect.uninterruptible);
+    const changed = () =>
+      automatic
+        ? restore
+        : finish("failed", "The provider installation changed. Refresh and try again.");
+    const run = Effect.gen(function* () {
+      if (automatic && !(yield* automatic.canStart)) return yield* restore;
+      startedAt = yield* nowIso;
+      yield* publish(
+        makeUpdateState({
+          status: "running",
+          startedAt,
+          finishedAt: null,
+          message: "Waiting for provider work to finish.",
+        }),
+      );
+      const invoke = Effect.gen(function* () {
+        const fresh = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+          instanceId,
+          provider,
+          { fresh: true },
+        );
+        if (!fresh.update || installationTargetKey(fresh) !== targetKey) return yield* changed();
+        const account = (yield* providerRegistry.getProviders).find(
+          (p) => p.instanceId === instanceId && p.driver === provider,
+        );
+        if (!account?.enabled || !account.installed) return yield* changed();
+        if (Option.isSome(instances)) {
+          const denial = yield* (
+            instances.value.policyDenial?.(instanceId) ?? Effect.succeed(undefined)
+          );
+          if (denial) return yield* finish("failed", denial);
+        }
+        const latest = yield* resolveLatestProviderVersion(fresh, { fresh: true }).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        );
+        const policy = Option.isSome(manifest)
+          ? (yield* manifest.value.current).compatibility
+          : undefined;
+        const candidate = requested ?? latest;
+        const recommendation =
+          resolveProviderCompatibility(policy, provider, candidate) ??
+          resolveProviderCompatibility(BUNDLED_MODEL_MANIFEST.compatibility, provider, candidate);
+        const compatibility = recommendation?.status;
+        if (
+          requested !== undefined &&
+          (compatibility !== "supported" ||
+            recommendation?.recommendedVersion !== requested ||
+            !makeTargetedProviderUpdateAction(fresh, requested))
+        ) {
+          return yield* finish(
+            "failed",
+            "This installer cannot install the requested version or it is no longer recommended.",
+          );
+        }
+        const advised = requested ? undefined : account.compatibilityAdvisory?.latestVersionStatus;
+        if (
+          compatibility === "broken" ||
+          compatibility === "unsupported" ||
+          advised === "broken" ||
+          advised === "unsupported"
+        ) {
+          return yield* automatic
+            ? restore
+            : finish(
+                "failed",
+                "The latest provider version is incompatible with this release of Tabs.",
+              );
+        }
+        const pin = requested ?? automatic?.version;
+        const update = pin ? makeTargetedProviderUpdateAction(fresh, pin) : fresh.update;
+        if (
+          !update ||
+          (automatic &&
+            (latest?.replace(/^v/, "") !== automatic.version || !(yield* automatic.canStart)))
+        )
+          return yield* restore;
+        if (automatic) {
+          // Another Tabs server can finish while this one waits for its lock.
+          const observed = (yield* providerRegistry.refreshInstance(instanceId)).find(
+            (p) => p.instanceId === instanceId && p.driver === provider,
+          );
+          if (
+            !observed?.enabled ||
+            !observed.installed ||
+            !observed.version ||
+            compareSemverVersions(observed.version, automatic.version) >= 0 ||
+            observed.compatibilityAdvisory?.latestVersionStatus === "broken" ||
+            observed.compatibilityAdvisory?.latestVersionStatus === "unsupported"
+          )
+            return yield* restore;
+          const current = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+            instanceId,
+            provider,
+            { fresh: true },
+          );
+          if (installationTargetKey(current) !== targetKey || !(yield* automatic.canStart))
+            return yield* restore;
+        }
+        yield* publish(
+          makeUpdateState({
+            status: "running",
+            startedAt,
+            finishedAt: null,
+            message: "Updating provider.",
+          }),
+        );
+        const result = yield* runMaintenanceCommand(update.executable, update.args, update.env);
+        if (result.exitCode !== 0 || result.timedOut)
+          return yield* finish("failed", failureMessage(result), commandOutput(result));
+        (yield* CommandResolutionCache).clear();
+        yield* publish(
+          makeUpdateState({
+            status: "running",
+            startedAt,
+            finishedAt: null,
+            message: "Verifying the installation.",
+          }),
+        );
+        const verified = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+          instanceId,
+          provider,
+          { fresh: true },
+        );
+        yield* Effect.forEach(
+          recipients.filter((p) => p.instanceId !== instanceId),
+          (p) => providerRegistry.refreshInstance(p.instanceId),
+          { concurrency: 4, discard: true },
+        );
+        const { verifiedProviders } = yield* verifyRefreshedProvider(
+          provider,
+          verified,
+          instanceId,
+        );
+        const checked = verifiedProviders[0];
+        const couldNotVerify =
+          !checked ||
+          !isStillInstalled(checked) ||
+          (checked.status === "error" &&
+            !(checked.auth.status === "unauthenticated" && checked.version)) ||
+          (pin && checked.version?.replace(/^v/, "") !== pin) ||
+          (account.version && !checked.version);
+        const stillOutdated =
+          !requested &&
+          checked &&
+          (isOutdatedProvider(checked) ||
+            (checked.version && latest && compareSemverVersions(checked.version, latest) < 0));
+        return yield* finish(
+          couldNotVerify || stillOutdated ? "unchanged" : "succeeded",
+          couldNotVerify
+            ? "Update completed, but Tabs could not verify that the provider can start."
+            : stillOutdated
+              ? "Update completed, but Tabs still detects an outdated provider version."
+              : "Provider updated.",
+          commandOutput(result),
+        );
+      });
+      if (Option.isNone(gate)) return yield* invoke;
+      return yield* gate.value.update(
+        sharing.map((p) => p.instanceId),
+        invoke,
+        ProviderInstallationGate.installingIdentity(initial),
+        {
+          drainTimeout: Duration.seconds(5),
+          onTimeout: automatic
+            ? restore
+            : finish(
+                "failed",
+                "This provider is still in use. Wait for active turns to finish, then try again.",
+              ),
+        },
+      );
+    }).pipe(
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
+        return finish(
+          "failed",
+          "The provider update could not finish. Check the installation and try again.",
+        );
+      }),
+    );
+    const operation = yield* commandCoordinator
       .withCommandLock({
         targetKey,
-        lockKey: update.lockKey,
-        onQueued: setQueuedState,
-        run: runProviderUpdate(),
+        lockKey: initial.update.lockKey,
+        onQueued: Effect.gen(function* () {
+          queued = true;
+          yield* publish(
+            makeUpdateState({
+              status: "queued",
+              startedAt: null,
+              finishedAt: null,
+              message: "Waiting for another provider update to finish.",
+            }),
+          );
+        }),
+        run,
       })
       .pipe(
-        Effect.mapError((error) =>
-          isServerProviderUpdateError(error)
-            ? new ServerProviderUpdateError({
-                provider,
-                reason: error.reason,
-              })
-            : error,
+        Effect.onError(() =>
+          Effect.suspend(() =>
+            !queued || settled
+              ? Effect.void
+              : automatic
+                ? restore.pipe(Effect.asVoid)
+                : finish("failed", "The update stopped before it finished.").pipe(Effect.asVoid),
+          ),
         ),
+        Effect.mapError(
+          (error) => new ServerProviderUpdateError({ provider, reason: error.reason }),
+        ),
+        Effect.forkIn(scope),
       );
+    return yield* Fiber.join(operation);
   });
 
   const installProvider: ProviderMaintenanceRunnerShape["installProvider"] = Effect.fn(
