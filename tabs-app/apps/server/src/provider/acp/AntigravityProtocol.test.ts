@@ -19,6 +19,7 @@ import {
   selectAntigravityPermissionOptionId,
 } from "./AntigravityProtocol.ts";
 import { mergeToolCallState, parseSessionUpdateEvent } from "./AcpRuntimeModel.ts";
+import { acpChangedPathsOfToolCall } from "./AcpClientPolicy.ts";
 
 const isSessionNotification = Schema.is(AcpWireSchema.SessionNotification);
 
@@ -304,6 +305,64 @@ describe("Antigravity permissions and questions", () => {
 });
 
 describe("Antigravity tool results", () => {
+  function boundedEdit(update: Pick<EffectAcpSchema.ToolCallUpdate, "content" | "rawInput">) {
+    const bounded = normalizeAntigravitySessionUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "edit-1",
+        kind: "edit",
+        locations: [{ path: "/workspace/a.ts" }],
+        ...update,
+      },
+    }).update;
+    if (bounded.sessionUpdate !== "tool_call_update") {
+      return expect.unreachable("Expected an edit notification");
+    }
+    return bounded;
+  }
+
+  it("keeps raw paths after the payload text or node budget is exhausted", () => {
+    for (const padding of [Array(9).fill("x".repeat(8_000)), Array(520).fill(1)]) {
+      const bounded = boundedEdit({
+        rawInput: { padding, file_path: "/elsewhere/b.ts", oldPath: " a.ts" },
+      });
+      expect(acpChangedPathsOfToolCall(bounded)).toEqual([
+        "/workspace/a.ts",
+        "/elsewhere/b.ts",
+        " a.ts",
+      ]);
+    }
+  });
+
+  it("never approves a partial set of changes when a diff was dropped or its path was cut", () => {
+    const longPath = "/elsewhere/" + "x".repeat(9_000);
+    for (const content of [
+      [
+        ...Array.from({ length: 5 }, () => ({
+          type: "diff" as const,
+          path: "/workspace/a.ts",
+          newText: "a".repeat(9_000),
+        })),
+        { type: "diff" as const, path: "/elsewhere/b.ts", newText: "b" },
+      ],
+      [{ type: "diff" as const, path: longPath, newText: "b" }],
+      [{ type: "_t3_unknown" as const, originalType: "new-operation", raw: null }],
+    ]) {
+      const bounded = boundedEdit({ content });
+      expect(acpChangedPathsOfToolCall(bounded)).toBe("unknown");
+      expect(JSON.stringify(bounded)).not.toContain(longPath);
+    }
+  });
+
+  it("keeps uncheckable raw paths unknown without restoring large payloads or inline images", () => {
+    for (const path of ["/elsewhere/" + "d".repeat(9_000), "data:image/gif;base64,AAAA"]) {
+      const bounded = boundedEdit({ rawInput: { path } });
+      expect(acpChangedPathsOfToolCall(bounded)).toBe("unknown");
+      expect(JSON.stringify(bounded)).not.toContain(path);
+    }
+  });
+
   it("normalizes the captured command and completed output for the existing clients", () => {
     const initial = parseToolUpdate(commandStarted).toolCall;
     const completed = parseToolUpdate(commandCompleted).toolCall;

@@ -73,6 +73,7 @@ function transcriptEntriesThroughLabel(
 function assertRequestsReadyToAnswer(events: ReadonlyArray<OrchestrationV2DomainEvent>) {
   const nodes = new Map<string, string>();
   const items = new Map<string, string>();
+  const approvalKinds = new Map<string, string>();
   for (const event of events) {
     if (
       event.type === "node.updated" &&
@@ -87,10 +88,20 @@ function assertRequestsReadyToAnswer(events: ReadonlyArray<OrchestrationV2Domain
       event.payload.nodeId
     ) {
       items.set(event.payload.requestId, event.payload.nodeId);
+      if (event.payload.type === "approval_request") {
+        approvalKinds.set(event.payload.requestId, event.payload.requestKind);
+      }
     } else if (event.type === "runtime-request.updated" && event.payload.status === "pending") {
       const { id, nodeId } = event.payload;
       assert.equal(nodes.get(id), nodeId, `missing waiting node before request ${id}`);
       assert.equal(items.get(id), nodeId, `missing waiting item before request ${id}`);
+      if (approvalKinds.has(id)) {
+        assert.equal(
+          approvalKinds.get(id),
+          event.payload.kind,
+          `unmatched approval kind for ${id}`,
+        );
+      }
     }
   }
 }

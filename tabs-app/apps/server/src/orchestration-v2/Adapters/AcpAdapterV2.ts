@@ -73,6 +73,8 @@ import {
   extractMcpToolCallIdentity,
   findModelConfigOption,
   mergeToolCallState,
+  withTrackedChangedPaths,
+  withTrackedPermissionToolCall,
   parsePermissionRequest,
   parseSessionUpdateEvent,
   type AcpPlanUpdate,
@@ -82,6 +84,10 @@ import {
 } from "../../provider/acp/AcpRuntimeModel.ts";
 import {
   acpClientExecuteDisposition,
+  acpClientWriteAllowed,
+  acpReadDisposition,
+  acpChangedPathsOfToolCall,
+  mergeAcpChangedPaths,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
   type AcpPermissionDisposition,
@@ -1357,21 +1363,24 @@ function selectPermissionOptionId(
       : decision === "accept"
         ? "allow_once"
         : "reject_once";
-  return request.options.find((option) => option.kind === kind)?.optionId.trim() || undefined;
+  // ACP ids are opaque. Validate that the id isn't blank but send it verbatim.
+  return request.options.find((option) => option.kind === kind && option.optionId.trim())?.optionId;
 }
 
-/**
- * The runtime policy approves one request, so answer with the agent's
- * allow-once option. Its allow-always option can outlive the session (Grok
- * saves it for the whole project); use it only when no allow-once exists.
- */
-function selectAutoApprovedPermissionOption(
+function acpApprovalOptions(
   request: EffectAcpSchema.RequestPermissionRequest,
-): string | undefined {
-  return (
-    selectPermissionOptionId(request, "accept") ??
-    selectPermissionOptionId(request, "acceptForSession")
-  );
+): ReadonlyArray<ProviderApprovalOption> {
+  const options: ProviderApprovalOption[] = [{ decision: "cancel", label: "Cancel turn" }];
+  if (selectPermissionOptionId(request, "decline") !== undefined) {
+    options.push({ decision: "decline", label: "Decline" });
+  }
+  if (selectPermissionOptionId(request, "acceptForSession") !== undefined) {
+    options.push({ decision: "acceptForSession", label: "Always allow" });
+  }
+  if (selectPermissionOptionId(request, "accept") !== undefined) {
+    options.push({ decision: "accept", label: "Approve once" });
+  }
+  return options;
 }
 
 function elicitationContent(
@@ -5013,6 +5022,18 @@ export function makeAcpAdapterV2(
                       ? update.content.patch?.text
                       : update.content.newText
                     : undefined;
+              // A structured diff can arrive without display text. Its targets still count.
+              const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
+              if (chunkPaths === "unknown" || chunkPaths.length > 0) {
+                const stored = context.tools.get(update.toolCallId);
+                context.tools.set(update.toolCallId, {
+                  ...(stored ?? {
+                    toolCallId: update.toolCallId,
+                    data: { toolCallId: update.toolCallId },
+                  }),
+                  changedPaths: mergeAcpChangedPaths(stored?.changedPaths, chunkPaths),
+                });
+              }
               if (text !== undefined) {
                 const previous = context.tools.get(update.toolCallId) ?? {
                   toolCallId: update.toolCallId,
@@ -5159,7 +5180,7 @@ export function makeAcpAdapterV2(
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
-          const approvalOptions = flavor.approvalOptions?.(params);
+          const approvalOptions = (flavor.approvalOptions ?? acpApprovalOptions)(params);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
@@ -5234,7 +5255,7 @@ export function makeAcpAdapterV2(
             requestId,
             requestKind,
             ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
-            ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
+            options: approvalOptions,
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
@@ -5259,6 +5280,8 @@ export function makeAcpAdapterV2(
           return {
             context,
             decision,
+            toolKind: parsed.kind,
+            approvalOptions,
             nativeResponseAcknowledgement,
             requestId,
             transportRequestId,
@@ -6070,14 +6093,18 @@ export function makeAcpAdapterV2(
             yield* targetRuntime.handleReadTextFile((request) =>
               clientPolicyContext.pipe(
                 Effect.flatMap(({ policy }) =>
-                  clientFileSystem.readTextFile(request, policy.cwd, policy.extraRoots ?? []),
+                  acpReadDisposition(policy) === "allow"
+                    ? clientFileSystem.readTextFile(request, policy.cwd, policy.extraRoots ?? [])
+                    : denyClientRequest("fs/read_text_file", "deny"),
                 ),
               ),
             );
             yield* targetRuntime.handleWriteTextFile((request) =>
               clientPolicyContext.pipe(
                 Effect.flatMap(({ policy }) =>
-                  clientFileSystem.writeTextFile(request, policy.cwd, policy.extraRoots ?? []),
+                  acpClientWriteAllowed(policy, request.path)
+                    ? clientFileSystem.writeTextFile(request, policy.cwd, policy.extraRoots ?? [])
+                    : denyClientRequest("fs/write_text_file", "deny"),
                 ),
               ),
             );
@@ -6120,12 +6147,37 @@ export function makeAcpAdapterV2(
                 handlerGeneration,
                 Effect.gen(function* () {
                   const context = yield* activeContext;
+                  // Tool ids are scoped to the agent's session. Never fill in an omitted
+                  // operation or destination using a similarly named call from a different session.
+                  const tracked =
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                      ? context.tools.get(params.toolCall.toolCallId)
+                      : undefined;
+                  const detailed = withTrackedPermissionToolCall(params, tracked);
+                  // Presentation fields can include paths from tool output. Authorize only
+                  // changes named by the agent's request or its original update stream.
+                  const policyRequest = withTrackedChangedPaths(
+                    params.toolCall.kind === undefined && detailed.toolCall.kind !== undefined
+                      ? {
+                          ...params,
+                          toolCall: { ...params.toolCall, kind: detailed.toolCall.kind },
+                        }
+                      : params,
+                    tracked,
+                  );
                   const disposition = (flavor.permissionDisposition ?? acpPermissionDisposition)(
                     context.input.runtimePolicy,
-                    params,
+                    policyRequest,
                   );
-                  if (disposition === "allow") {
-                    const optionId = selectAutoApprovedPermissionOption(params);
+                  // A policy decision covers only this request. Never save a persistent
+                  // permission automatically when it is the agent's only allow option.
+                  const once = selectPermissionOptionId(params, "accept");
+                  if (
+                    disposition === "allow" &&
+                    (once !== undefined ||
+                      selectPermissionOptionId(params, "acceptForSession") === undefined)
+                  ) {
+                    const optionId = once;
                     return {
                       _tag: "Immediate" as const,
                       response:
@@ -6148,7 +6200,9 @@ export function makeAcpAdapterV2(
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
                       context,
-                      params,
+                      tracked?.changedPaths === "unknown"
+                        ? detailed
+                        : withTrackedChangedPaths(detailed, tracked),
                       handlerGeneration,
                       transportRequestId,
                     ),
@@ -6183,8 +6237,8 @@ export function makeAcpAdapterV2(
                 requestId,
                 transportRequestId: pendingTransportRequestId,
               } = admitted.value.pending;
-              const parsedPermission = parsePermissionRequest(params);
-              const decision = yield* Deferred.await(pendingDecision).pipe(
+              const { toolKind, approvalOptions } = admitted.value.pending;
+              const answered = yield* Deferred.await(pendingDecision).pipe(
                 Effect.ensuring(
                   runRuntimeCallbackAtGeneration(
                     handlerGeneration,
@@ -6198,21 +6252,28 @@ export function makeAcpAdapterV2(
                   ).pipe(Effect.asVoid),
                 ),
               );
-              if (
-                parsedPermission.kind !== "unknown" &&
-                (decision === "accept" || decision === "acceptForSession")
-              ) {
-                clientPolicyGrants.recordApproval({
-                  kind: providerRequestKind(parsedPermission.kind),
-                  scope: decision === "acceptForSession" ? "session" : "turn",
-                  turnKey: String(context.providerTurnId),
-                });
-              }
+              // An older client may offer a session grant even when the native agent
+              // only permits a one-time decision, or when a driver hides persistent grants.
+              const decision =
+                answered === "acceptForSession" &&
+                !approvalOptions.some((option) => option.decision === answered)
+                  ? "accept"
+                  : answered;
               const response = (() => {
                 if (decision === "cancel") {
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
                 const optionId = selectPermissionOptionId(params, decision);
+                if (
+                  optionId !== undefined &&
+                  (decision === "accept" || decision === "acceptForSession")
+                ) {
+                  clientPolicyGrants.recordApproval({
+                    toolKind,
+                    scope: decision === "acceptForSession" ? "session" : "turn",
+                    turnKey: String(context.providerTurnId),
+                  });
+                }
                 return optionId === undefined
                   ? ({ outcome: { outcome: "cancelled" } } as const)
                   : ({ outcome: { outcome: "selected", optionId } } as const);

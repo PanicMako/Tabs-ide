@@ -42,6 +42,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Find **Share basic usage analytics** in **Settings → General → Privacy**. The server now honors opt-outs immediately, drops pending markers and rotates the installation ID. Organizations can disable delivery for everyone on the server.
 - Added regression coverage for the history allowance when switching between Pi models with different context windows.
 - Quick answers to approvals and agent questions now clear the waiting item, including requests from nested agents. A new question no longer flashes as closed.
+- Auto-accept edits now checks workspace paths for ACP and Pi. Approval cards identify the files involved, and Antigravity treats uploads as read-only.
 
 ## [v2.16.0] - 2026-12-19
 

@@ -137,13 +137,10 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options,
 ): AcpAdapterV2Flavor {
-  // The attachments dir grant lets the agent read pasted files at the paths
-  // the turn text references. It is a leaf directory of uploads. A session
-  // without a workspace gets no workspace root rather than the server's cwd.
-  const antigravityClientFileRoots = (cwd: string | null, extraRoots: readonly string[]) =>
-    cwd === null
-      ? [options.serverConfig.attachmentsDir]
-      : [cwd, ...extraRoots, options.serverConfig.attachmentsDir];
+  // Pasted files are readable through client fs. Advertising their directory
+  // as a workspace would also let the agent choose it as its working folder.
+  const workspaceRoots = (cwd: string | null, extraRoots: readonly string[]) =>
+    cwd === null ? [] : [cwd, ...extraRoots];
   const makeRuntime = (input: AcpAdapterV2RuntimeInput) =>
     Effect.gen(function* () {
       // AcpAdapterV2 owns the runtime scope; sign-in and sign-out stop the
@@ -155,7 +152,6 @@ export function makeAntigravityAcpAdapterFlavor(
           options.makeRuntime({
             ...input,
             clientFileSystem: true,
-            additionalDirectories: [options.serverConfig.attachmentsDir],
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -235,20 +231,26 @@ export function makeAntigravityAcpAdapterFlavor(
           mapError: (cause) => cause,
         });
       }),
-    sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
+    sessionModeForPolicy: (policy) =>
+      policy.approvalPolicy === undefined && policy.sandboxPolicy === undefined
+        ? antigravityPermissionMode(policy.runtimeMode)
+        : "default",
     clientFileSystem: {
       readTextFile: (request, cwd, extraRoots) =>
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
+          cwd,
+          allowedRoots: [...workspaceRoots(cwd, extraRoots), options.serverConfig.attachmentsDir],
           request,
         }),
       writeTextFile: (request, cwd, extraRoots) =>
         writeAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
-          allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
+          cwd,
+          allowedRoots: workspaceRoots(cwd, extraRoots),
+          readOnlyRoot: options.serverConfig.attachmentsDir,
           request,
         }),
     },

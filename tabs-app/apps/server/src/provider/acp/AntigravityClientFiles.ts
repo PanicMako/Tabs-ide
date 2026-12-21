@@ -9,66 +9,66 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 /**
  * Workspace file access requested through the ACP client `fs` capability.
- * The agent gates each write behind `session/request_permission`, so only
- * path containment is checked here.
+ * The agent gates each write behind `session/request_permission`. Recheck
+ * containment when serving the operation, including on the open file.
  */
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
 function isInsideRoot(path: Path.Path, root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
 }
 
-/**
- * Resolves an agent-supplied path and rejects anything outside the session
- * roots. Symlinks resolve before the check, including the final component, so
- * a link inside the workspace cannot read or write through to a file outside
- * it. An entry that exists but cannot be resolved, like a dangling link, is
- * rejected rather than written through.
- */
+// Resolve the nearest existing ancestor of a new file or an upload directory
+// that has yet to be created. A dangling or unreadable link is never trusted.
+const canonicalClientPath = Effect.fn("AntigravityClientFiles.canonicalClientPath")(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+) {
+  let candidate = target;
+  const missing: Array<string> = [];
+  while (true) {
+    const canonical = yield* fileSystem.realPath(candidate).pipe(Effect.option);
+    if (canonical._tag === "Some") return path.join(canonical.value, ...missing);
+    const exists = yield* fileSystem.readLink(candidate).pipe(
+      Effect.as(true),
+      Effect.catch(() => fileSystem.exists(candidate)),
+      Effect.orElseSucceed(() => true),
+    );
+    const parent = path.dirname(candidate);
+    if (exists || parent === candidate) {
+      return yield* EffectAcpErrors.AcpRequestError.invalidParams(
+        "The requested path cannot be verified inside the session workspace.",
+      );
+    }
+    missing.unshift(path.basename(candidate));
+    candidate = parent;
+  }
+});
+
 const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFilePath")(
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
+    readonly cwd?: string | null;
     readonly allowedRoots: ReadonlyArray<string>;
     readonly requestPath: string;
   }) {
     const { path } = input;
-    const resolved = path.resolve(input.requestPath);
     const outside = EffectAcpErrors.AcpRequestError.invalidParams(
       `Path '${input.requestPath}' is outside the session workspace.`,
     );
-    const real = yield* input.fileSystem.realPath(resolved).pipe(
-      Effect.catch(() =>
-        Effect.gen(function* () {
-          // Only a missing file (a new write) falls back to its parent; a
-          // dangling or unreadable link must not be followed on write.
-          const entryExists = yield* input.fileSystem.readLink(resolved).pipe(
-            Effect.as(true),
-            Effect.catch(() => input.fileSystem.exists(resolved)),
-            Effect.orElseSucceed(() => true),
-          );
-          if (entryExists) return yield* outside;
-          // Resolve the nearest existing ancestor, including when several
-          // parent directories have not been created yet. Never fall back to
-          // a lexical parent beneath an unresolved symlink.
-          let ancestor = path.dirname(resolved);
-          const missing = [path.basename(resolved)];
-          while (true) {
-            const canonical = yield* input.fileSystem.realPath(ancestor).pipe(Effect.option);
-            if (canonical._tag === "Some") return path.join(canonical.value, ...missing);
-            const exists = yield* input.fileSystem.readLink(ancestor).pipe(
-              Effect.as(true),
-              Effect.catch(() => input.fileSystem.exists(ancestor)),
-              Effect.orElseSucceed(() => true),
-            );
-            if (exists || path.dirname(ancestor) === ancestor) return yield* outside;
-            missing.unshift(path.basename(ancestor));
-            ancestor = path.dirname(ancestor);
-          }
-        }),
-      ),
-    );
+    const resolved = path.isAbsolute(input.requestPath)
+      ? path.resolve(input.requestPath)
+      : input.cwd && path.isAbsolute(input.cwd)
+        ? path.resolve(input.cwd, input.requestPath)
+        : undefined;
+    if (resolved === undefined) return yield* outside;
+    const real = yield* canonicalClientPath(input.fileSystem, path, resolved);
     const roots = yield* Effect.forEach(input.allowedRoots, (root) =>
       input.fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root)),
     );
@@ -83,6 +83,7 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
+    readonly cwd?: string | null;
     readonly allowedRoots: ReadonlyArray<string>;
     readonly request: EffectAcpSchema.ReadTextFileRequest;
   }): Effect.fn.Return<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError> {
@@ -164,7 +165,9 @@ export const writeAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.
   function* (input: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
+    readonly cwd?: string | null;
     readonly allowedRoots: ReadonlyArray<string>;
+    readonly readOnlyRoot?: string;
     readonly request: EffectAcpSchema.WriteTextFileRequest;
   }): Effect.fn.Return<EffectAcpSchema.WriteTextFileResponse, EffectAcpErrors.AcpError> {
     const filePath = yield* resolveClientFilePath({ ...input, requestPath: input.request.path });
@@ -174,6 +177,15 @@ export const writeAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.
     const outside = EffectAcpErrors.AcpRequestError.invalidParams(
       `Path '${input.request.path}' is outside the session workspace.`,
     );
+    // Uploads may be nested in a broad checkout or reachable through a link.
+    const readOnlyRoot = input.readOnlyRoot;
+    const protectedPath =
+      readOnlyRoot === undefined
+        ? undefined
+        : yield* canonicalClientPath(input.fileSystem, input.path, readOnlyRoot);
+    const isProtected = (candidate: string) =>
+      protectedPath !== undefined && isInsideRoot(input.path, protectedPath, candidate);
+    if (isProtected(filePath)) return yield* outside;
 
     yield* input.fileSystem
       .makeDirectory(input.path.dirname(filePath), { recursive: true })
@@ -234,12 +246,13 @@ export const writeAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.
                 `Could not write '${input.request.path}'.`,
               ),
           });
-          if (!stat.isFile()) {
+          if (!stat.isFile() || stat.nlink !== 1) {
             return yield* outside;
           }
           const reopenedPath = yield* input.fileSystem.realPath(filePath).pipe(Effect.option);
           if (
             reopenedPath._tag === "None" ||
+            isProtected(reopenedPath.value) ||
             !roots.some((r) => isInsideRoot(input.path, r, reopenedPath.value))
           ) {
             if (created) {
@@ -252,6 +265,7 @@ export const writeAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.
           );
           if (
             current._tag === "None" ||
+            current.value.nlink !== 1 ||
             current.value.dev !== stat.dev ||
             current.value.ino !== stat.ino
           ) {

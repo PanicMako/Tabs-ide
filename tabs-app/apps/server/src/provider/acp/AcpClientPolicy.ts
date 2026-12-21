@@ -1,18 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import type { ProviderRequestKind, RuntimeMode } from "@tabs/contracts";
+import type { RuntimeMode } from "@tabs/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-/**
- * Runtime-policy decisions for ACP work that T3 mediates.
- *
- * ACP agents run their own tools under their own permission model and ask
- * through `session/request_permission`, which T3 answers by policy. The one
- * client-mediated path left is Devin's `terminal/*`, which runs with the T3
- * server's own privileges; it resolves through {@link acpOperationDisposition}
- * so a client terminal can never do more than an execute permission request.
- */
+// ACP agents mediate native tools. Tabs also checks client terminal and file requests
+// because those operations run with the Tabs server's own privileges.
 
 /** Structural subset of the adapter runtime policy that decisions read. */
 export interface AcpRuntimePolicy {
@@ -32,11 +25,10 @@ export function unknownRecord(value: unknown): Record<string, unknown> | undefin
 }
 
 function resolveAcpPermissionPath(path: string, cwd: string | null): string | undefined {
-  const trimmed = path.trim();
-  if (trimmed.length === 0) return undefined;
-  if (NodePath.isAbsolute(trimmed)) return trimmed;
+  if (path.trim().length === 0) return undefined;
+  if (NodePath.isAbsolute(path)) return path;
   if (cwd === null || cwd.trim().length === 0) return undefined;
-  return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${trimmed}`;
+  return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
 }
 
 function acpPathIsWithinRoot(path: string, root: string): boolean {
@@ -49,26 +41,24 @@ function acpPathIsWithinRoot(path: string, root: string): boolean {
   );
 }
 
-/**
- * Canonicalize a path for an authorization containment check.
- *
- * `realpath` cannot resolve a file that has not been created yet, so walk up
- * to the deepest existing ancestor and append the missing suffix to that
- * ancestor's canonical path. This follows symlinked directories while still
- * allowing normal writes to new files. If an existing entry cannot be
- * canonicalized (for example, a broken symlink), fail closed.
- */
+// Canonicalize existing ancestors for symlink-aware checks of new paths; fail closed on errors.
 function acpCanonicalPathForContainment(path: string): string | undefined {
-  // Do not lexically normalize before realpath. For a path such as
-  // `workspace/link/../file`, the kernel resolves `link` before `..`; an
-  // eager NodePath.resolve would erase that symlink traversal and could turn
-  // an outside target into an apparently in-workspace path.
+  // realpath must resolve symlinks before ..; lexical normalization can hide traversal.
   let candidate = path;
   const missingSuffix: Array<string> = [];
 
   while (true) {
     try {
-      return NodePath.resolve(NodeFS.realpathSync.native(candidate), ...missingSuffix);
+      const existing = NodeFS.realpathSync.native(candidate);
+      if (missingSuffix.length === 0) {
+        const stat = NodeFS.statSync(existing);
+        // A hard link can change the same file through a different checkout.
+        if (stat.isFile() && stat.nlink !== 1) return undefined;
+        return existing;
+      }
+      const resolved = NodePath.resolve(existing, ...missingSuffix);
+      // A missing directory followed by ".." can re-enter a symlinked tree.
+      return missingSuffix.includes("..") ? acpCanonicalPathForContainment(resolved) : resolved;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
         return undefined;
@@ -77,8 +67,6 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
 
     try {
       NodeFS.lstatSync(candidate);
-      // The entry exists but realpath could not resolve it, as with a broken
-      // symlink. Treat it as untrusted rather than authorizing its lexical path.
       return undefined;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
@@ -93,10 +81,135 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
   }
 }
 
-/** The parts of a native operation the disposition logic reads. */
+/**
+ * Every path a file change touches, each exactly as the agent sent it, or "unknown" when any
+ * part of the change could not be read. An unknown change is never approved by a folder check.
+ */
+export type AcpChangedPaths = ReadonlyArray<string> | "unknown";
+
+/** A change that names more paths than this is treated as unknown rather than resolved one by one. */
+const MAX_ACP_CHANGED_PATHS = 256;
+
+/**
+ * The path as given when policy can resolve it the way the agent will. Blank strings, non-strings
+ * and NUL bytes name no file. A relative path that starts with `~`, has a URL scheme or drive
+ * prefix, or uses backslashes on a POSIX host may mean another file to the agent than it does
+ * when joined to the working directory.
+ */
+function acpCheckablePath(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim().length === 0 || value.includes("\0")) {
+    return undefined;
+  }
+  if (NodePath.isAbsolute(value)) return value;
+  if (value.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
+  if (NodePath.sep === "/" && value.includes("\\")) return undefined;
+  return value;
+}
+
+/** Both sets together; unknown stays unknown. */
+export function mergeAcpChangedPaths(
+  left: AcpChangedPaths | undefined,
+  right: AcpChangedPaths | undefined,
+): AcpChangedPaths {
+  if (left === "unknown" || right === "unknown") return "unknown";
+  if (left === undefined || left.length === 0) return right ?? [];
+  if (right === undefined || right.length === 0) return left;
+  const merged = [...new Set([...left, ...right])];
+  return merged.length > MAX_ACP_CHANGED_PATHS ? "unknown" : merged;
+}
+
+/** The keys of a tool call's raw input that name a file it changes. */
+export const ACP_RAW_INPUT_PATH_KEYS = [
+  "path",
+  "filePath",
+  "file_path",
+  "relativePath",
+  "filename",
+  "fileName",
+  "newPath",
+  "oldPath",
+  "absolute_path",
+  "AbsolutePath",
+  "TargetFile",
+  "target_file",
+] as const;
+
+/**
+ * The one reading of which files a tool call changes, for a permission request and for every
+ * notification of the call it names: its locations, its diffs and the path keys of its raw input.
+ * A part without a checkable path, or of a kind this client does not know, makes it all unknown.
+ */
+export function acpChangedPathsOfToolCall(toolCall: {
+  readonly locations?: unknown;
+  readonly content?: unknown;
+  readonly rawInput?: unknown;
+}): AcpChangedPaths {
+  const paths = new Set<string>();
+  let complete = true;
+  const requirePath = (value: unknown) => {
+    const path = acpCheckablePath(value);
+    if (path === undefined) complete = false;
+    else if (paths.size <= MAX_ACP_CHANGED_PATHS) paths.add(path);
+  };
+  const { locations, content, rawInput } = toolCall;
+  if (Array.isArray(locations)) {
+    for (const location of locations) requirePath(unknownRecord(location)?.path);
+  } else if (locations !== undefined && locations !== null) {
+    complete = false;
+  }
+  if (Array.isArray(content)) {
+    for (const value of content) {
+      const entry = unknownRecord(value);
+      if (entry?.type === "content" || entry?.type === "terminal") continue;
+      if (entry?.type !== "diff") {
+        complete = false;
+        continue;
+      }
+      if (entry.changes === undefined || entry.changes === null) {
+        requirePath(entry.path);
+        continue;
+      }
+      if (!Array.isArray(entry.changes)) {
+        complete = false;
+        continue;
+      }
+      if (entry.path !== undefined && entry.path !== null) requirePath(entry.path);
+      for (const value of entry.changes) {
+        const change = unknownRecord(value);
+        switch (change?.operation) {
+          case "move":
+            requirePath(change.oldPath);
+            requirePath(change.path);
+            break;
+          case "add":
+          case "delete":
+          case "modify":
+          // A copy only reads its source.
+          case "copy":
+            requirePath(change.path);
+            break;
+          default:
+            // An operation this client does not know may write where its fields do not show.
+            complete = false;
+        }
+      }
+    }
+  } else if (content !== undefined && content !== null) {
+    complete = false;
+  }
+  const input = unknownRecord(rawInput);
+  if (input !== undefined) {
+    for (const key of ACP_RAW_INPUT_PATH_KEYS) {
+      const value = input[key];
+      if (value !== undefined && value !== null) requirePath(value);
+    }
+  }
+  return complete && paths.size <= MAX_ACP_CHANGED_PATHS ? [...paths] : "unknown";
+}
+
 interface AcpPolicyOperation {
   readonly kind: string | null | undefined;
-  readonly locations: ReadonlyArray<{ readonly path: string }> | null | undefined;
+  readonly changedPaths: AcpChangedPaths;
 }
 
 function acpPolicyRequiresApproval(runtimePolicy: AcpRuntimePolicy): boolean {
@@ -111,14 +224,14 @@ function isAcpReadKind(toolKind: string): boolean {
 
 /**
  * Reads follow the sandbox alone and never ask. Approval policy governs writes
- * and commands, as it does for Codex and Claude, and every sandbox T3 knows
+ * and commands, as it does for Codex and Claude, and every sandbox Tabs knows
  * lets the agent read. That includes no explicit sandbox, since the strictest
  * runtime mode (approval-required) implies a read-only one. Unknown sandbox
  * types still fail closed.
  */
-function acpReadDisposition(runtimePolicy: AcpRuntimePolicy): "allow" | "deny" {
+export function acpReadDisposition(runtimePolicy: AcpRuntimePolicy): "allow" | "deny" {
+  if (runtimePolicy.sandboxPolicy === undefined) return "allow";
   switch (unknownRecord(runtimePolicy.sandboxPolicy)?.type) {
-    case undefined:
     case "readOnly":
     case "workspaceWrite":
     case "dangerFullAccess":
@@ -129,11 +242,12 @@ function acpReadDisposition(runtimePolicy: AcpRuntimePolicy): "allow" | "deny" {
   }
 }
 
-function acpWorkspaceWriteAllowsMutation(
+function acpMutationStaysInWorkspace(
   runtimePolicy: AcpRuntimePolicy,
   sandboxPolicy: Record<string, unknown>,
-  locations: AcpPolicyOperation["locations"],
+  changedPaths: AcpChangedPaths,
 ): boolean {
+  if (changedPaths === "unknown" || changedPaths.length === 0) return false;
   const cwd =
     typeof runtimePolicy.cwd === "string" && runtimePolicy.cwd.trim().length > 0
       ? (resolveAcpPermissionPath(runtimePolicy.cwd, process.cwd()) ?? null)
@@ -156,11 +270,8 @@ function acpWorkspaceWriteAllowsMutation(
   }
   if (roots.length === 0) return false;
 
-  if (locations === undefined || locations === null || locations.length === 0) {
-    return false;
-  }
-  for (const location of locations) {
-    const resolved = resolveAcpPermissionPath(location.path, cwd);
+  for (const changedPath of changedPaths) {
+    const resolved = resolveAcpPermissionPath(changedPath, cwd);
     const canonicalPath =
       resolved === undefined ? undefined : acpCanonicalPathForContainment(resolved);
     if (
@@ -195,10 +306,10 @@ function acpOperationDisposition(
       return "deny";
     case "workspaceWrite":
       if (isAcpMutationKind(toolKind)) {
-        return acpWorkspaceWriteAllowsMutation(
+        return acpMutationStaysInWorkspace(
           runtimePolicy,
           sandboxPolicy ?? {},
-          operation.locations,
+          operation.changedPaths,
         )
           ? "allow"
           : "deny";
@@ -208,15 +319,19 @@ function acpOperationDisposition(
     case "externalSandbox":
       return "allow";
     case undefined:
-      if (runtimePolicy.runtimeMode === "approval-required") return "deny";
-      // Auto-accept edits approves file changes wherever the agent makes them
-      // (ACP prompts need not carry locations to confine); other actions still ask.
       if (
-        runtimePolicy.runtimeMode === "auto-accept-edits" &&
-        runtimePolicy.approvalPolicy === undefined &&
-        !isAcpMutationKind(toolKind)
-      ) {
-        return "ask";
+        runtimePolicy.sandboxPolicy !== undefined ||
+        runtimePolicy.runtimeMode === "approval-required"
+      )
+        return "deny";
+      if (runtimePolicy.runtimeMode === "auto-accept-edits") {
+        // Auto-accept covers file changes in the thread's own folders; the user decides the rest.
+        return isAcpMutationKind(toolKind) &&
+          acpMutationStaysInWorkspace(runtimePolicy, {}, operation.changedPaths)
+          ? "allow"
+          : runtimePolicy.approvalPolicy === "never"
+            ? "deny"
+            : "ask";
       }
       return "allow";
     default:
@@ -233,12 +348,11 @@ export function acpPermissionDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
   return acpOperationDisposition(runtimePolicy, {
-    kind: request.toolCall.kind,
-    locations: request.toolCall.locations,
+    kind: request.subject?.type === "command" ? "execute" : request.toolCall.kind,
+    changedPaths: acpChangedPathsOfToolCall(request.toolCall),
   });
 }
 
-/** Resolve explicitly tagged MCP approvals through the thread's normal policy. */
 export function acpMcpToolApprovalElicitationDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.CreateElicitationRequest,
@@ -251,21 +365,36 @@ export function acpMcpToolApprovalElicitationDisposition(
   ) {
     return undefined;
   }
-  // This request comes from T3's authenticated, scope-checked MCP endpoint,
+  // This request comes from Tabs’ authenticated, scope-checked MCP endpoint,
   // not an arbitrary provider command. Let explicit approval mode surface it
   // to the user and otherwise allow the endpoint to enforce its own policy.
   return acpPolicyRequiresApproval(runtimePolicy) ? "ask" : "allow";
+}
+
+/** Client writes are already confined by the provider's file handler. Enforce any explicit sandbox as well. */
+export function acpClientWriteAllowed(policy: AcpRuntimePolicy, path: string): boolean {
+  const sandbox = unknownRecord(policy.sandboxPolicy);
+  if (policy.sandboxPolicy === undefined) return true;
+  if (sandbox?.type === "externalSandbox" || sandbox?.type === "dangerFullAccess") return true;
+  return (
+    sandbox?.type === "workspaceWrite" &&
+    acpMutationStaysInWorkspace(
+      policy,
+      sandbox,
+      acpChangedPathsOfToolCall({ locations: [{ path }] }),
+    )
+  );
 }
 
 /** Disposition of a client-mediated `terminal/create` (Devin's client terminals). */
 export function acpClientExecuteDisposition(
   runtimePolicy: AcpRuntimePolicy,
 ): AcpPermissionDisposition {
-  return acpOperationDisposition(runtimePolicy, { kind: "execute", locations: undefined });
+  return acpOperationDisposition(runtimePolicy, { kind: "execute", changedPaths: [] });
 }
 
 export interface AcpApprovalGrantInput {
-  readonly kind: ProviderRequestKind;
+  readonly toolKind: string;
   readonly scope: "session" | "turn";
   readonly turnKey: string;
 }
@@ -287,7 +416,8 @@ export function makeAcpClientPolicyGrants(): AcpClientPolicyGrants {
   let turnExecute: string | null = null;
   return {
     recordApproval: (input) => {
-      if (input.kind !== "command") return;
+      // Several non-execute kinds also use the command presentation.
+      if (input.toolKind !== "execute") return;
       if (input.scope === "session") {
         sessionExecute = true;
       } else {

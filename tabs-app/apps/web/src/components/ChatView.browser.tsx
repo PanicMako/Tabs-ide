@@ -2022,70 +2022,92 @@ describe("ChatView browser behavior (full app)", () => {
     expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
   });
 
-  it("sends a live Claude approval to its originating request from the narrow composer", async () => {
-    await using mounted = await mountChatView({
-      viewport: { ...DEFAULT_VIEWPORT, width: 424 },
-      snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
-      configureFixture: (fixture) => {
-        const requestId = "claude-approval";
-        fixture.pendingRequests = {
-          threadId: THREAD_ID,
-          records: {
-            runtimeRequests: [
-              {
-                id: requestId,
-                nodeId: "approval-node",
-                providerTurnId: null,
-                nativeRequestRef: null,
-                kind: "command",
-                status: "pending",
-                responseCapability: { type: "live", providerSessionId: "session-claude" },
-                createdAt: NOW_ISO,
-                resolvedAt: null,
-              },
-            ],
-            turnItems: [
-              {
-                type: "approval_request",
-                id: "approval-item",
-                threadId: THREAD_ID,
-                runId: null,
-                nodeId: "approval-node",
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 1,
-                status: "waiting",
-                title: null,
-                startedAt: NOW_ISO,
-                completedAt: null,
-                updatedAt: NOW_ISO,
-                requestId,
-                requestKind: "command",
-                prompt: "Inspect the working tree",
-              },
-            ],
-          },
-        };
-      },
-    });
-    const choices = page.getByRole("group", { name: "Approval choices" });
-    await expect.element(page.getByText("Inspect the working tree", { exact: true })).toBeVisible();
-    await expect.element(choices.getByRole("button", { name: "Approve once" })).toBeVisible();
-    const bounds = choices.element().getBoundingClientRect();
-    for (const button of choices.element().querySelectorAll("button")) {
-      const box = button.getBoundingClientRect();
-      expect(box.right).toBeLessThanOrEqual(bounds.right + 1);
-      expect(box.left).toBeGreaterThanOrEqual(bounds.left - 1);
-    }
-    await choices.getByRole("button", { name: "Decline" }).click();
-    await expect
-      .poll(() => wsRequests.filter((r) => r.type === "runtime-request.respond"))
-      .toMatchObject([{ threadId: THREAD_ID, requestId: "claude-approval", decision: "decline" }]);
-    expect(wsRequests.filter((r) => r.type === "message.dispatch")).toHaveLength(0);
-    expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
-  });
+  it.each(["Claude", "ACP"])(
+    "sends a live %s approval to its originating request from the narrow composer",
+    async (agent) => {
+      const isEdit = agent === "ACP";
+      const requestId = isEdit ? "acp-approval" : "claude-approval";
+      const kind = isEdit ? ("file-change" as const) : ("command" as const);
+      const prompt = isEdit ? "../notes/Orchard.md" : "Inspect the working tree";
+      await using mounted = await mountChatView({
+        viewport: { ...DEFAULT_VIEWPORT, width: 424 },
+        snapshot: createEmptyThreadSnapshot({ sessionStatus: "running" }),
+        configureFixture: (fixture) => {
+          fixture.pendingRequests = {
+            threadId: THREAD_ID,
+            records: {
+              runtimeRequests: [
+                {
+                  id: requestId,
+                  nodeId: "approval-node",
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind,
+                  status: "pending",
+                  responseCapability: {
+                    type: "live",
+                    providerSessionId: "session-" + agent.toLowerCase(),
+                  },
+                  createdAt: NOW_ISO,
+                  resolvedAt: null,
+                },
+              ],
+              turnItems: [
+                {
+                  type: "approval_request",
+                  id: "approval-item",
+                  threadId: THREAD_ID,
+                  runId: null,
+                  nodeId: "approval-node",
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "waiting",
+                  title: null,
+                  startedAt: NOW_ISO,
+                  completedAt: null,
+                  updatedAt: NOW_ISO,
+                  requestId,
+                  requestKind: kind,
+                  prompt,
+                  ...(isEdit
+                    ? {
+                        options: [
+                          { decision: "cancel" as const, label: "Cancel turn" },
+                          { decision: "decline" as const, label: "Decline" },
+                          { decision: "accept" as const, label: "Approve once" },
+                        ],
+                      }
+                    : {}),
+                },
+              ],
+            },
+          };
+        },
+      });
+      const choices = page.getByRole("group", { name: "Approval choices" });
+      await expect.element(page.getByText(prompt, { exact: true })).toBeVisible();
+      await expect.element(choices.getByRole("button", { name: "Approve once" })).toBeVisible();
+      if (isEdit) {
+        expect(choices.element().querySelectorAll("button")).toHaveLength(3);
+        expect(choices.element().textContent).not.toContain("Allow for session");
+      }
+      const bounds = choices.element().getBoundingClientRect();
+      for (const button of choices.element().querySelectorAll("button")) {
+        const box = button.getBoundingClientRect();
+        expect(box.right).toBeLessThanOrEqual(bounds.right + 1);
+        expect(box.left).toBeGreaterThanOrEqual(bounds.left - 1);
+      }
+      await choices.getByRole("button", { name: "Decline" }).click();
+      await expect
+        .poll(() => wsRequests.filter((r) => r.type === "runtime-request.respond"))
+        .toMatchObject([{ threadId: THREAD_ID, requestId, decision: "decline" }]);
+      expect(wsRequests.filter((r) => r.type === "message.dispatch")).toHaveLength(0);
+      expect(mounted.router.state.location.pathname).toContain(THREAD_ID);
+    },
+  );
 
   it("waits for dictation and sends the requested custom answer to its pending question", async () => {
     const recording = mockDictationTranscription();

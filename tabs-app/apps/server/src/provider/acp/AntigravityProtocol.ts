@@ -11,6 +11,11 @@ import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as AcpWireSchema from "effect-acp/schema-v1";
 
+import {
+  ACP_RAW_INPUT_PATH_KEYS,
+  acpChangedPathsOfToolCall,
+  unknownRecord,
+} from "./AcpClientPolicy.ts";
 import type { AcpToolCallState } from "./AcpRuntimeModel.ts";
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
@@ -329,6 +334,49 @@ export { boundText as boundAntigravityToolText };
 /** True when bounding cut some of this text. */
 export const isCutAntigravityToolText = (text: string) => text.includes(TOOL_TEXT_TRUNCATED);
 
+// A shortened path could point at a different file. Keep each original path
+// within the per-field limit, otherwise mark it unreadable for policy.
+function boundedToolInput(input: unknown): unknown {
+  const bounded = sanitizeAntigravityToolPayload(input);
+  const source = unknownRecord(input);
+  const target = unknownRecord(bounded);
+  if (source === undefined || target === undefined) return bounded;
+  for (const key of ACP_RAW_INPUT_PATH_KEYS) {
+    const path = source[key];
+    if (path == null || path === target[key]) continue;
+    target[key] =
+      typeof path === "string" && path.length <= TOOL_TEXT_LIMIT && !/^data:image\//i.test(path)
+        ? path
+        : "";
+  }
+  return bounded;
+}
+
+function boundedToolContent(entries: ReadonlyArray<EffectAcpSchema.ToolCallContent>) {
+  const budget = { nodes: 512, text: 32_000 };
+  const kept: Array<EffectAcpSchema.ToolCallContent> = [];
+  for (const entry of entries) {
+    if (budget.nodes <= 0) break;
+    const decoded = Option.getOrUndefined(
+      decodeToolCallContent(sanitizeToolValue(entry, budget, 0)),
+    );
+    if (decoded !== undefined) kept.push(decoded);
+  }
+  // An omitted or truncated diff makes the entire edit ineligible for
+  // automatic approval, even if another entry still names a workspace file.
+  const before = acpChangedPathsOfToolCall({ content: entries });
+  const after = acpChangedPathsOfToolCall({ content: kept });
+  if (
+    after !== "unknown" &&
+    (before === "unknown" ||
+      before.length !== after.length ||
+      before.some((path, index) => path !== after[index]))
+  ) {
+    kept.push({ type: "_t3_unknown", originalType: "unread", raw: null });
+  }
+  return kept;
+}
+
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
 ): EffectAcpSchema.SessionNotification {
@@ -336,26 +384,19 @@ export function normalizeAntigravitySessionUpdate(
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
     return notification;
   }
-  const contentBudget = { nodes: 512, text: 32_000 };
-  const content = update.content?.flatMap((entry) => {
-    const decoded = Option.getOrUndefined(
-      decodeToolCallContent(sanitizeToolValue(entry, contentBudget, 0)),
-    );
-    return decoded === undefined ? [] : [decoded];
-  });
   const meta = sanitizeAntigravityToolPayload(update._meta);
   return {
     ...notification,
     update: {
       ...update,
       ...(typeof update.title === "string" ? { title: boundText(update.title) } : {}),
-      ...(update.rawInput !== undefined
-        ? { rawInput: sanitizeAntigravityToolPayload(update.rawInput) }
-        : {}),
+      ...(update.rawInput !== undefined ? { rawInput: boundedToolInput(update.rawInput) } : {}),
       ...(update.rawOutput !== undefined
         ? { rawOutput: sanitizeAntigravityToolPayload(update.rawOutput) }
         : {}),
-      ...(update.content !== undefined ? { content: content ?? [] } : {}),
+      ...(update.content !== undefined
+        ? { content: boundedToolContent(update.content ?? []) }
+        : {}),
       ...(update._meta !== undefined
         ? { _meta: Schema.is(Schema.Record(Schema.String, Schema.Json))(meta) ? meta : null }
         : {}),

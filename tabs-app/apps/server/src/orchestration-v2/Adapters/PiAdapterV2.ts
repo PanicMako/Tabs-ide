@@ -390,6 +390,29 @@ export function makePiAdapterV2(
       ...(payload === undefined ? {} : { payload }),
     });
 
+  // Pi's injected tool hook can ask for confirmation. It cannot provide a
+  // sandbox or enforce a managed ceiling on user-installed extensions.
+  const permissionMode = Effect.fnUntraced(function* (
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) {
+    if (policy.interactionMode === "plan") {
+      return yield* protocolError("Pi does not support dedicated Plan mode");
+    }
+    if (policy.maxRuntimeMode !== undefined && policy.maxRuntimeMode !== "full-access") {
+      return yield* protocolError("Pi cannot enforce this environment's managed access limit");
+    }
+    if (
+      policy.sandboxPolicy !== undefined &&
+      recordString(policy.sandboxPolicy, "type") !== "dangerFullAccess"
+    ) {
+      return yield* protocolError("Pi cannot enforce the requested sandbox policy");
+    }
+    return policy.runtimeMode === "auto" ||
+      (policy.approvalPolicy !== undefined && policy.approvalPolicy !== "never")
+      ? ("approval-required" as const)
+      : policy.runtimeMode;
+  });
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver: PI_PROVIDER,
@@ -398,8 +421,21 @@ export function makePiAdapterV2(
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) {
+      const runtimeMode = yield* permissionMode(input.runtimePolicy);
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? options.serverConfig.cwd;
+      // The orchestrator normally replaces the process on a mode or workspace
+      // change. Refuse a stale process before it can run a less restrictive turn.
+      const checkSessionPolicy = Effect.fnUntraced(function* (
+        policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      ) {
+        if (
+          (yield* permissionMode(policy)) !== runtimeMode ||
+          (policy.cwd ?? options.serverConfig.cwd) !== cwd
+        ) {
+          return yield* protocolError("Pi workspace or permissions changed. Reopen the session");
+        }
+      });
       const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
@@ -428,7 +464,7 @@ export function makePiAdapterV2(
         environment: options.environment,
         mcpSession,
         extensionPath,
-        runtimeMode: input.runtimePolicy.runtimeMode,
+        runtimeMode,
       });
       const connection: PiRpcConnection = yield* makePiRpcConnection({
         command: options.settings.binaryPath || "pi",
@@ -1287,6 +1323,7 @@ export function makePiAdapterV2(
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
         const title = recordString(event, "title") ?? method;
+        const approvalKind = piApprovalRequestKind(title);
         const threadId =
           turn?.turnInput.threadId ?? state?.providerThread.appThreadId ?? input.threadId;
         const providerThreadId = state?.providerThread.id ?? null;
@@ -1296,7 +1333,7 @@ export function makePiAdapterV2(
           nodeId,
           providerTurnId,
           nativeRequestRef: providerRef(nativeRequestId),
-          kind: method === "confirm" ? "command" : "user_input",
+          kind: method === "confirm" ? approvalKind : "user_input",
           status: "pending",
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
           createdAt,
@@ -1343,7 +1380,7 @@ export function makePiAdapterV2(
                 ...itemBase,
                 type: "approval_request",
                 requestId,
-                requestKind: piApprovalRequestKind(title),
+                requestKind: approvalKind,
                 prompt: recordString(event, "message") ?? title,
               }
             : {
@@ -2059,6 +2096,7 @@ export function makePiAdapterV2(
         threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
         publish = true,
       ) {
+        yield* checkSessionPolicy(threadInput.runtimePolicy);
         if (threadState !== null && threadState.activeTurn !== null) {
           return yield* protocolError("Cannot register a Pi thread while a turn is active");
         }
@@ -2327,6 +2365,7 @@ export function makePiAdapterV2(
           }),
         startTurn: (turnInput) =>
           Effect.gen(function* () {
+            yield* checkSessionPolicy(turnInput.runtimePolicy);
             const state = threadState;
             if (state === null) {
               return yield* protocolError("Pi session has no registered thread");

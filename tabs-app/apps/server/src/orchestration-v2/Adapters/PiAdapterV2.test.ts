@@ -400,6 +400,7 @@ const startTurn = Effect.fnUntraced(function* (
   selection?: ModelSelection,
   runOrdinal = 1,
   threadId = THREAD_ID,
+  policy = runtimePolicy,
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -420,7 +421,7 @@ const startTurn = Effect.fnUntraced(function* (
       creationSource: "web",
     },
     modelSelection: selection ?? modelSelection(model),
-    runtimePolicy,
+    runtimePolicy: policy,
   });
 });
 
@@ -464,6 +465,92 @@ const expectModelFailure = (errorMessage: string) =>
   }).pipe(Effect.scoped, Effect.provide(layerTest));
 
 describe("PiAdapterV2", () => {
+  it.effect(
+    "refuses unsupported Plan and sandbox policies before launch and before a live prompt",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const adapter = yield* makeAdapter(fake);
+        const unsupported = [
+          [{ interactionMode: "plan" }, /does not support dedicated Plan mode/],
+          [{ sandboxPolicy: { type: "readOnly" } }, /sandbox/],
+          [{ sandboxPolicy: { type: "workspaceWrite" } }, /sandbox/],
+          [{ sandboxPolicy: { type: "unknown" } }, /sandbox/],
+          [{ maxRuntimeMode: "approval-required" }, /managed access/],
+        ] as const;
+        for (const [override, message] of unsupported) {
+          const error = yield* adapter
+            .openSession({
+              threadId: THREAD_ID,
+              providerSessionId: SESSION_ID,
+              modelSelection: modelSelection("default"),
+              runtimePolicy: { ...runtimePolicy, ...override },
+            })
+            .pipe(Effect.flip);
+          assert.match(error.message, message);
+        }
+        assert.isEmpty(fake.lastSpawn().args);
+        assert.isEmpty(fake.allRequests());
+
+        const { runtime } = yield* openRuntime(fake);
+        const thread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        assert.isFalse(
+          runtime.providerSession.capabilities.sessions.supportsRuntimeModeSwitchInSession,
+        );
+        const liveCases = [
+          ...unsupported,
+          [{ runtimeMode: "auto-accept-edits" }, /permissions changed/],
+          [{ approvalPolicy: "on-request" }, /permissions changed/],
+          [{ cwd: "/other-workspace" }, /workspace or permissions changed/],
+        ] as const;
+        for (const [override, detail] of liveCases) {
+          const error = yield* startTurn(
+            runtime,
+            thread,
+            "default",
+            [],
+            "Review my changes",
+            undefined,
+            1,
+            THREAD_ID,
+            { ...runtimePolicy, ...override },
+          ).pipe(Effect.flip);
+          assert.match(String(error.cause), detail);
+        }
+        assert.isFalse(fake.allRequests().some((request) => request["type"] === "prompt"));
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("only narrows Pi permissions when an explicit approval policy is supplied", () =>
+    Effect.gen(function* () {
+      for (const [mode, approvalPolicy, expected] of [
+        ["auto-accept-edits", "on-request", "approval-required"],
+        ["full-access", "untrusted", "approval-required"],
+        ["approval-required", "never", "approval-required"],
+        ["auto-accept-edits", "never", "auto-accept-edits"],
+      ] as const) {
+        const fake = yield* makeFakePi;
+        const adapter = yield* makeAdapter(fake);
+        yield* adapter.openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy: {
+            ...runtimePolicy,
+            runtimeMode: mode,
+            approvalPolicy,
+            sandboxPolicy: { type: "dangerFullAccess" },
+          },
+        });
+        assert.equal(fake.lastSpawn().env.T3_PI_RUNTIME_MODE, expected);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("stops provider-initiated work that has no Tabs turn owner", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1749,6 +1836,7 @@ describe("PiAdapterV2", () => {
       yield* fake.takeRequest("prompt");
       for (const [id, title, requestKind] of [
         ["ui-edit", "Allow edit?", "file-change"],
+        ["ui-write", "Allow write?", "file-change"],
         ["ui-bash", "Allow bash?", "command"],
         ["ui-ext", "Deploy to staging?", "command"],
       ] as const) {
@@ -1762,6 +1850,22 @@ describe("PiAdapterV2", () => {
             item.turnItem.type === "approval_request" &&
             item.turnItem.requestKind === requestKind,
           `${title} should be ${requestKind}`,
+        );
+        const pending = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        if (
+          pending.type !== "runtime_request.updated" ||
+          item.type !== "turn_item.updated" ||
+          item.turnItem.type !== "approval_request"
+        )
+          return yield* Effect.die("Missing approval");
+        assert.equal(pending.runtimeRequest.id, item.turnItem.requestId);
+        assert.equal(
+          pending.runtimeRequest.kind,
+          item.turnItem.requestKind,
+          "The composer matches on both the request id and kind",
         );
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),

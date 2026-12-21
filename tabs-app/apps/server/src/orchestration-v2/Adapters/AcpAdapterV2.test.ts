@@ -2465,7 +2465,14 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
-  it.effect("does not turn an unknown permission approval into an execute grant", () =>
+  it.effect.each([
+    "unknown",
+    "switch_mode",
+    "replaced file",
+    "streamed diff",
+    "persistent grant only",
+    "another session",
+  ] as const)("does not grant terminal access for $0 permissions", (scenario) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2477,6 +2484,8 @@ describe("AcpAdapterV2", () => {
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const promptStarted = yield* Deferred.make<void>();
+      let updateSession: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
       let createTerminal: Parameters<RuntimeService["handleCreateTerminal"]>[0] | undefined;
       let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
@@ -2486,6 +2495,14 @@ describe("AcpAdapterV2", () => {
         environment: { T3_ACP_HANG_PROMPT_FOREVER: "1" },
         wrapRuntime: (runtime) => ({
           ...runtime,
+          prompt: (...args) =>
+            Deferred.succeed(promptStarted, undefined).pipe(
+              Effect.andThen(runtime.prompt(...args)),
+            ),
+          handleSessionUpdate: (handler) =>
+            Effect.sync(() => {
+              updateSession = handler;
+            }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
           handleRequestPermission: (handler) =>
             Effect.sync(() => {
               requestPermission = handler;
@@ -2517,7 +2534,10 @@ describe("AcpAdapterV2", () => {
       });
       const threadId = ThreadId.make("thread-acp-unknown-permission-grant");
       const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "approval-required",
+        runtimeMode:
+          scenario === "unknown" || scenario === "switch_mode"
+            ? "approval-required"
+            : "auto-accept-edits",
         interactionMode: "default",
         cwd: process.cwd(),
       });
@@ -2544,18 +2564,63 @@ describe("AcpAdapterV2", () => {
           }),
         )
         .pipe(Effect.forkScoped);
-      if (requestPermission === undefined || createTerminal === undefined) {
+      if (
+        requestPermission === undefined ||
+        createTerminal === undefined ||
+        updateSession === undefined
+      ) {
         return yield* Effect.die("ACP runtime must register permission and terminal handlers");
       }
 
+      yield* Deferred.await(promptStarted);
+      const sessionId = providerThread.nativeThreadRef?.nativeId;
+      if (!sessionId) return yield* Effect.die("Expected a live native ACP session");
+      const toolCallId = "unknown-permission-tool";
+      const inside = "src/index.ts";
+      const outside = "../another-project.ts";
+      const edit = runtimePolicy.runtimeMode === "auto-accept-edits";
+      if (edit) {
+        yield* updateSession({
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId,
+            kind: "edit",
+            title: "Edit project file",
+            locations: [{ path: scenario === "replaced file" ? outside : inside }],
+          },
+        });
+        if (scenario === "streamed diff") {
+          yield* updateSession({
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_content_chunk",
+              toolCallId,
+              content: { type: "diff", changes: [{ operation: "modify", path: outside }] },
+            },
+          });
+        } else {
+          yield* updateSession({
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              locations: [{ path: inside }],
+            },
+          });
+        }
+      }
       const permissionFiber = yield* requestPermission(
         {
-          sessionId: "mock-session-1",
+          sessionId: scenario === "another session" ? "separate-session" : sessionId,
           toolCall: {
-            toolCallId: "unknown-permission-tool",
-            title: "Unknown permission kind",
+            toolCallId,
+            ...(scenario === "switch_mode" ? { kind: "switch_mode" } : {}),
           },
-          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+          options:
+            scenario === "persistent grant only"
+              ? [{ optionId: "persistent", name: "Always allow", kind: "allow_always" }]
+              : [{ optionId: " allow-once ", name: "Allow once", kind: "allow_once" }],
         },
         { requestId: "unknown-permission-request", method: "session/request_permission" },
       ).pipe(Effect.forkScoped);
@@ -2574,10 +2639,21 @@ describe("AcpAdapterV2", () => {
       ) {
         return yield* Effect.die("Expected an unknown ACP permission request");
       }
+      if (edit && scenario !== "another session")
+        assert.equal(pending.runtimeRequest.kind, "file-change");
       const responseFiber = yield* runtime
-        .respondToRuntimeRequest({ requestId: pending.runtimeRequest.id, decision: "accept" })
+        .respondToRuntimeRequest({
+          requestId: pending.runtimeRequest.id,
+          decision:
+            scenario === "switch_mode" || scenario === "persistent grant only"
+              ? "acceptForSession"
+              : "accept",
+        })
         .pipe(Effect.forkScoped);
-      assert.equal((yield* Fiber.join(permissionFiber)).outcome.outcome, "selected");
+      assert.deepEqual((yield* Fiber.join(permissionFiber)).outcome, {
+        outcome: "selected",
+        optionId: scenario === "persistent grant only" ? "persistent" : " allow-once ",
+      });
       if (runtimeInput?.onOutgoingResponse === undefined) {
         return yield* Effect.die("ACP runtime must expose native response acknowledgements");
       }

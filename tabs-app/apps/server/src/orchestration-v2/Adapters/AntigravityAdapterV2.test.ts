@@ -100,6 +100,22 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.equal(mode("full-access"), "yolo");
   });
 
+  it("keeps native permission prompts enabled when Tabs must enforce explicit policy", () => {
+    for (const override of [
+      { approvalPolicy: "on-request" },
+      { sandboxPolicy: { type: "readOnly" } },
+      { approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite" } },
+    ]) {
+      const policy = ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+        ...override,
+      });
+      assert.equal(flavor.sessionModeForPolicy?.(policy), "default");
+    }
+  });
+
   it("exposes Antigravity's /compact command through the v2 compaction path", () => {
     assert.isTrue(flavor.supportsCompaction);
   });
@@ -163,6 +179,7 @@ describe("AntigravityAdapterV2 client file system", () => {
       // effect-acp keeps the last handler registered per method; so does this.
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
+      let advertisedRoots: ReadonlyArray<string> | undefined;
       const crypto = yield* Crypto.Crypto;
       const instanceId = ProviderInstanceId.make("antigravity-containment-test");
       const adapter = makeAntigravityAdapterV2({
@@ -173,8 +190,9 @@ describe("AntigravityAdapterV2 client file system", () => {
         path,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
         serverConfig,
-        makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+        makeRuntime: (input) => {
+          advertisedRoots = input.additionalDirectories;
+          return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -198,7 +216,8 @@ describe("AntigravityAdapterV2 client file system", () => {
                   }).pipe(Effect.andThen(runtime.handleWriteTextFile(handler))),
               }),
             ),
-          ),
+          );
+        },
         withProcess: (_stop, task) => task,
         defaultModel: Effect.succeed(undefined),
       });
@@ -227,6 +246,7 @@ describe("AntigravityAdapterV2 client file system", () => {
         runtimePolicy,
       });
       yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+      assert.notInclude(advertisedRoots ?? [], serverConfig.attachmentsDir);
       if (readTextFile === undefined || writeTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file requests");
       }
@@ -243,6 +263,12 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(pasted.content, "pasted");
+      const editAttachment = yield* writeTextFile(
+        { sessionId: "mock-session-1", path: attachment, content: "changed" },
+        context("fs/write_text_file"),
+      ).pipe(Effect.flip);
+      assert.equal(editAttachment._tag, "AcpRequestError");
+      assert.equal(yield* fileSystem.readFileString(attachment), "pasted");
 
       const outsideRead = yield* readTextFile(
         { sessionId: "mock-session-1", path: outsideFile },
@@ -453,9 +479,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
 });
 
 describe("AntigravityAdapterV2 client file system under restrictive policies", () => {
-  // Antigravity asks before each of its own edits, so T3 serves an opted-in
-  // write whatever the thread's policy says, confined to the workspace.
-  it.effect("serves in-workspace reads and writes and still refuses outside paths", () =>
+  it.effect("honors explicit sandboxes alongside Antigravity's own edit prompts", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -469,15 +493,41 @@ describe("AntigravityAdapterV2 client file system under restrictive policies", (
       const policies = [
         {
           name: "read-only sandbox",
+          readable: true,
+          writable: false,
           policy: {
             runtimeMode: "full-access",
             approvalPolicy: "never",
             sandboxPolicy: { type: "readOnly" },
           },
         },
-        { name: "approval-required", policy: { runtimeMode: "approval-required" } },
+        {
+          name: "unknown sandbox",
+          readable: false,
+          writable: false,
+          policy: {
+            runtimeMode: "auto-accept-edits",
+            sandboxPolicy: { type: "futureSandbox" },
+          },
+        },
+        {
+          name: "workspace sandbox",
+          readable: true,
+          writable: true,
+          policy: {
+            runtimeMode: "full-access",
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "workspaceWrite" },
+          },
+        },
+        {
+          name: "approval-required",
+          readable: true,
+          writable: true,
+          policy: { runtimeMode: "approval-required" },
+        },
       ] as const;
-      for (const { name, policy } of policies) {
+      for (const { name, policy, readable, writable } of policies) {
         let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
         let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
         const instanceId = ProviderInstanceId.make(`antigravity-restrictive-${policy.runtimeMode}`);
@@ -545,17 +595,27 @@ describe("AntigravityAdapterV2 client file system under restrictive policies", (
           return yield* Effect.die("Antigravity sessions must serve client file requests");
         }
         const context = (method: string) => ({ requestId: `test-${method}`, method });
-        const read = yield* readTextFile(
+        const read = readTextFile(
           { sessionId: "mock-session-1", path: path.join(workspace, "existing.ts") },
           context("fs/read_text_file"),
         );
-        assert.equal(read.content, "existing", name);
+        if (readable) {
+          assert.equal((yield* read).content, "existing", name);
+        } else {
+          assert.equal((yield* Effect.flip(read))._tag, "AcpRequestError", name);
+        }
         const written = path.join(workspace, "src", "edited.ts");
-        yield* writeTextFile(
+        const write = writeTextFile(
           { sessionId: "mock-session-1", path: written, content: "edited" },
           context("fs/write_text_file"),
         );
-        assert.equal(yield* fileSystem.readFileString(written), "edited", name);
+        if (writable) {
+          yield* write;
+          assert.equal(yield* fileSystem.readFileString(written), "edited", name);
+        } else {
+          assert.equal((yield* Effect.flip(write))._tag, "AcpRequestError", name);
+          assert.isFalse(yield* fileSystem.exists(written), name);
+        }
         const outsideWrite = yield* writeTextFile(
           { sessionId: "mock-session-1", path: path.join(outside, "x.ts"), content: "x" },
           context("fs/write_text_file"),

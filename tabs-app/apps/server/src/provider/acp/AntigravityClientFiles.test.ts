@@ -1,6 +1,5 @@
-import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,6 +16,76 @@ it.layer(platform, { excludeTestServices: true })(
   "AntigravityClientFiles containment and race hardening",
   (it) => {
     describe("containment boundaries", () => {
+      it.effect("resolves relative paths against the session and requires a known cwd", () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* fileSystem.makeTempDirectoryScoped();
+          const options = { fileSystem, path, allowedRoots: [cwd] };
+          const request = { sessionId: "relative", path: "..notes.txt", content: "ok" };
+          yield* writeAntigravityClientTextFile({ ...options, cwd, request });
+          expect(yield* fileSystem.readFileString(path.join(cwd, "..notes.txt"))).toBe("ok");
+          const read = yield* readAntigravityClientTextFile({ ...options, cwd, request });
+          expect(read.content).toBe("ok");
+          const error = yield* readAntigravityClientTextFile({
+            ...options,
+            allowedRoots: [process.cwd()],
+            cwd: null,
+            request: { sessionId: "relative", path: "package.json" },
+          }).pipe(Effect.flip);
+          expect(error._tag).toBe("AcpRequestError");
+        }),
+      );
+
+      it.effect("refuses writes to protected uploads and multiply linked files", () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const workspace = yield* fileSystem.makeTempDirectoryScoped();
+          const readOnlyRoot = path.join(workspace, "uploads");
+          yield* fileSystem.makeDirectory(readOnlyRoot);
+          const attachment = path.join(readOnlyRoot, "pasted.txt");
+          yield* fileSystem.writeFileString(attachment, "original");
+          const link = path.join(workspace, "alias.txt");
+          yield* fileSystem.link(attachment, link);
+          const newUpload = path.join(readOnlyRoot, "new.txt");
+          for (const target of [attachment, link, newUpload]) {
+            const error = yield* writeAntigravityClientTextFile({
+              fileSystem,
+              path,
+              allowedRoots: [workspace],
+              readOnlyRoot,
+              request: { sessionId: "linked", path: target, content: "changed" },
+            }).pipe(Effect.flip);
+            expect(error._tag).toBe("AcpRequestError");
+          }
+          expect(yield* fileSystem.readFileString(attachment)).toBe("original");
+          expect(yield* fileSystem.exists(newUpload)).toBe(false);
+        }),
+      );
+
+      it.effect("protects an uncreated upload directory under a linked parent", () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const workspace = yield* fileSystem.makeTempDirectoryScoped();
+          const linkedParent = path.join(workspace, "linked");
+          const realParent = path.join(workspace, "real");
+          yield* fileSystem.makeDirectory(realParent);
+          yield* fileSystem.symlink(realParent, linkedParent);
+          const target = path.join(realParent, "uploads", "new.txt");
+          const error = yield* writeAntigravityClientTextFile({
+            fileSystem,
+            path,
+            allowedRoots: [workspace],
+            readOnlyRoot: path.join(linkedParent, "uploads"),
+            request: { sessionId: "uploads", path: target, content: "changed" },
+          }).pipe(Effect.flip);
+          expect(error._tag).toBe("AcpRequestError");
+          expect(yield* fileSystem.exists(path.dirname(target))).toBe(false);
+        }),
+      );
+
       it.effect("reads and writes valid files within the allowed root", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
