@@ -84,3 +84,17 @@ describe("provider auth state", () => {
     });
   });
 });
+
+describe("provider terminal replies", () => {
+  it("preserves Unicode text and only permits byte strings in binary mode", () => {
+    const terminal = { type: "terminal", data: "\x1b[M \x80(", binary: true };
+    expect(decodeResponse(terminal)).toEqual(terminal);
+    expect(decodeResponse({ type: "terminal", data: "東京" })).toEqual({
+      type: "terminal",
+      data: "東京",
+    });
+    expect(() => decodeResponse({ ...terminal, data: "東京" })).toThrow();
+    expect(() => decodeResponse({ ...terminal, data: "x".repeat(4097) })).toThrow();
+    expect(() => decodeResponse({ ...terminal, size: { cols: 501, rows: 20 } })).toThrow();
+  });
+});

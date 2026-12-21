@@ -28,7 +28,7 @@ import { ProviderAccentPicker } from "./ProviderAccentPicker";
 import { withProviderAccent } from "./providerAccent";
 import { instanceLoginCommand, providerSetupAccounts } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
-import { AntigravityAccount } from "./AntigravityAccount";
+import { ProviderSignInButton, supportsProviderSignIn } from "./ProviderAccountDialog";
 import { CodexAccountDialog } from "./CodexAccountDialog";
 import { managedCodexConfig } from "./codexSetup.logic";
 import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
@@ -210,6 +210,7 @@ export function CustomAgentProviders(props: {
             const baseLogin = live?.lifecycleActions?.find((action) => action.kind === "login");
             const loginCommand =
               isChatGpt ||
+              supportsProviderSignIn(live) ||
               !enabled ||
               instance.driver === "antigravity" ||
               instance.driver === ACP_DRIVER
@@ -275,6 +276,13 @@ export function CustomAgentProviders(props: {
                           : "Connect ChatGPT"}
                       </Button>
                     )}
+                    {enabled && live && supportsProviderSignIn(live) && (
+                      <ProviderSignInButton
+                        config={props.serverConfig}
+                        provider={live}
+                        name={instance.displayName ?? instanceId}
+                      />
+                    )}
                     {loginCommand && props.startProviderAction ? (
                       <Button
                         size="xs"
@@ -332,15 +340,6 @@ export function CustomAgentProviders(props: {
                     Managed by {props.managedPolicy?.organization}.{" "}
                     {managedProviderFieldLabels(fields)}.
                   </p>
-                ) : null}
-                {instance.driver === "antigravity" && enabled && live?.installed ? (
-                  <div className="-mx-4 mt-3 sm:-mx-5">
-                    <AntigravityAccount
-                      instanceId={ProviderInstanceId.make(instanceId)}
-                      authenticated={live.auth.status === "authenticated"}
-                      onComplete={() => void refreshServerConfig()}
-                    />
-                  </div>
                 ) : null}
               </SettingsRow>
             );

@@ -139,7 +139,11 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
   const usesBrowser = options.usesBrowser ?? true;
   const lock = yield* Semaphore.make(1);
   const closed = yield* Deferred.make<void>();
+  const method = usesBrowser
+    ? { id: "google", name: "Sign in with Google", type: "agent" as const }
+    : { id: "configured", name: "Check configured credentials", type: "credentials" as const };
   const emptyState: ProviderAuthState = {
+    methods: [{ ...method, description: null }],
     instanceId: options.instanceId,
     phase: "idle",
     flowId: null,
@@ -339,10 +343,16 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
     });
 
   const controller: ProviderAuthController = {
-    start: (ownerSessionId, stopSessions = Effect.void) =>
+    start: (ownerSessionId, stopSessions = Effect.void, methodId) =>
       lock.withPermits(1)(
         Effect.uninterruptible(
           Effect.gen(function* () {
+            if (methodId !== undefined && methodId !== method.id) {
+              return yield* setupError(
+                "start",
+                "The configured sign-in method changed. Check the account and try again.",
+              );
+            }
             if (activeFlow?.ownerSessionId === ownerSessionId && operation === "auth") {
               return activeFlow.state;
             }
@@ -538,6 +548,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
                     url: state.authorizationUrl,
                     requiresConsent: false,
                     acceptsCallback: true,
+                    callbackKind: "url" as const,
                   }
                 : null,
           };

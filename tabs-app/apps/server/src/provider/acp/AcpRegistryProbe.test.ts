@@ -20,6 +20,7 @@ import {
   logoutAcpRegistry,
   normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
+  normalizeAcpRegistryWebUrl,
   probeAcpRegistryConfiguration,
 } from "./AcpRegistryProbe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -30,6 +31,13 @@ const mockAgentPath = NodePath.join(__dirname, "../../../scripts/acp-mock-agent.
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 
 describe("ACP Registry probe", () => {
+  it("rejects links with embedded credentials and non-web schemes before sign-in", () => {
+    expect(normalizeAcpRegistryWebUrl("https://login.example.test")).toBe(
+      "https://login.example.test/",
+    );
+    expect(normalizeAcpRegistryWebUrl("https://login.example.test@other.test")).toBeUndefined();
+    expect(normalizeAcpRegistryWebUrl("file:///tmp/info")).toBeUndefined();
+  });
   it("returns advertised auth methods and de-duplicated models", () => {
     const result = acpRegistryProbeResult(instanceId, {
       sessionId: "probe-session",

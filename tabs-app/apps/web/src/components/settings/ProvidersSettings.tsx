@@ -6,7 +6,7 @@ import { providerNextAction, isProviderDetectionPending } from "./providerNextAc
 import { ProviderFocusBar, type ProviderView } from "./ProviderFocusBar";
 import { CodexAccountDialog } from "./CodexAccountDialog";
 import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
-import { AntigravityAccount } from "./AntigravityAccount";
+import { ProviderSignInButton, supportsProviderSignIn } from "./ProviderAccountDialog";
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
 import { ProviderDirectory } from "./ProviderDirectory";
 import { applyProviderOrder, isCustomProviderOrder } from "./providerOrder";
@@ -682,7 +682,10 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       const usesManagedCodex =
         providerSettings.provider === "codex" &&
         (instanceConfig ?? providerConfig)?.setupMode === "managed";
-      const canManageCliAccount = liveProvider?.installed === true && !usesManagedCodex;
+      const canManageCliAccount =
+        liveProvider?.installed === true &&
+        !usesManagedCodex &&
+        !supportsProviderSignIn(liveProvider);
       const authStatus = liveProvider?.auth.status;
 
       return {
@@ -1513,14 +1516,24 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           </>
                         ) : null}
 
-                        {providerCard.provider === "antigravity" &&
-                        providerCard.liveProvider?.installed ? (
-                          <AntigravityAccount
-                            instanceId={providerCard.liveProvider.instanceId}
-                            authenticated={providerCard.isAuthenticated}
-                            onComplete={refreshProviders}
-                          />
-                        ) : null}
+                        {providerCard.liveProvider &&
+                          supportsProviderSignIn(providerCard.liveProvider) && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-4 py-3 sm:px-5">
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <h4 className="text-xs font-medium">Account</h4>
+                                <p className="text-xs text-muted-foreground">
+                                  {providerCard.isAuthenticated
+                                    ? "Connected on this machine."
+                                    : "Sign in to discover the models available to this account."}
+                                </p>
+                              </div>
+                              <ProviderSignInButton
+                                config={serverConfig}
+                                provider={providerCard.liveProvider}
+                                name={providerDisplayName}
+                              />
+                            </div>
+                          )}
 
                         {providerCard.usesManagedCodex && (
                           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-4 py-3 sm:px-5">

@@ -36,7 +36,7 @@ export interface PtyExitEvent {
 
 export interface PtyProcess {
   readonly pid: number;
-  write(data: string): void;
+  write(data: string | Buffer): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
   onData(callback: (data: string) => void): () => void;

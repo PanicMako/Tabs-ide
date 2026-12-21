@@ -54,6 +54,7 @@ const phase = (auth: AntigravityAuth, value: ProviderAuthState["phase"], session
 const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   options: {
     readonly interactive?: boolean;
+    readonly usesBrowser?: boolean;
     readonly authorizationUrls?: ReadonlyArray<string>;
     readonly supportsLogout?: boolean;
     readonly beforeInitialize?: Effect.Effect<void>;
@@ -71,6 +72,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   let catalog = ["previous-account-model"];
   const auth = yield* makeAntigravityAuth({
     instanceId,
+    usesBrowser: options.usesBrowser ?? true,
     makeRuntime: (input) =>
       Effect.gen(function* () {
         receiveAuthorizationUrl = input.onAuthorizationUrl;
@@ -143,6 +145,24 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
 });
 
 it.layer(NodeServices.layer)("AntigravityAuth", (it) => {
+  it.effect(
+    "advertises only the configured method and rejects a stale one before stopping sessions",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ usesBrowser: false });
+        const idle = yield* phase(h.auth, "idle");
+        assert.deepEqual(
+          idle.methods?.map(({ id, type }) => [id, type]),
+          [["configured", "credentials"]],
+        );
+        const result = yield* h.auth.controller
+          .start(owner, Effect.die("must not stop sessions"), "google")
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(result));
+        assert.deepEqual(h.events, []);
+      }),
+  );
+
   it.effect("accepts the same authorization URL from stderr and stdout", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -196,6 +216,11 @@ it.layer(NodeServices.layer)("AntigravityAuth", (it) => {
       assert.isNotNull(state.flowId);
       const waiting = yield* phase(harness.auth, "waiting");
       assert.equal(waiting.authorizationUrl, authorizationUrl);
+      assert.equal(waiting.methods?.[0]?.id, "google");
+      assert.equal(
+        waiting.interaction?.type === "browser" && waiting.interaction.callbackKind,
+        "url",
+      );
 
       const other = yield* phase(harness.auth, "waiting", otherOwner);
       assert.isNull(other.authorizationUrl);

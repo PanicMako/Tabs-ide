@@ -52,6 +52,7 @@ const boundedOpaqueValue = (value: string, maximumLength: number): string | unde
 export function normalizeAcpRegistryWebUrl(value: string): string | undefined {
   if (value.length > 2_048 || !URL.canParse(value)) return undefined;
   const url = new URL(value);
+  if (url.username || url.password) return undefined;
   return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
 }
 

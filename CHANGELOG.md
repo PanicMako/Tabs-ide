@@ -18,6 +18,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Browse every compatible ACP agent on the selected machine, search without downloading the catalog again on each change, and retry a failed lookup from the picker.
 - Provider sign-in and installation changes require settings access on the selected machine. Sign-in callbacks now stay with the initiating connection, ignore stray redirects and release their local port on cancellation.
 - Connect a ChatGPT account from the composer or provider settings, reconnect a saved account, and manage plan usage. Sign-in stays on the selected machine. Switching back to the CLI keeps extra accounts in separate login folders.
+- Complete provider sign-in on the selected machine with browser consent, device codes, masked credential fields or the agent’s own terminal. Tabs checks the account before showing it as connected.
 
 ## [v2.16.0] - 2026-12-19
 

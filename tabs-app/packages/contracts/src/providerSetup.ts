@@ -98,13 +98,20 @@ export const ProviderAuthResponse = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("terminal"),
     data: Schema.String.check(Schema.isMaxLength(4_096)),
+    // xterm reports mouse and other binary packets as one byte per character.
+    binary: Schema.optionalKey(Schema.Boolean),
     size: Schema.optionalKey(
       Schema.Struct({
         cols: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })),
         rows: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })),
       }),
     ),
-  }),
+  }).check(
+    Schema.makeFilter(
+      ({ binary, data }) =>
+        !binary || !/[\u0100-\u{10ffff}]/u.test(data) || "Expected a byte string.",
+    ),
+  ),
   Schema.Struct({
     type: Schema.Literal("credentials"),
     values: Schema.Record(SetupOperationId, Schema.String.check(Schema.isMaxLength(16_384))).check(

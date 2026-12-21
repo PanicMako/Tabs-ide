@@ -54,7 +54,7 @@ export function useProviderSignIn({
     const stop = setup.subscribeAuth(
       { instanceId },
       (next) => {
-        if (!active.current) return;
+        if (!active.current || next.instanceId !== instanceId) return;
         remember(next);
       },
       () => {
@@ -115,7 +115,7 @@ export function useProviderSignIn({
       if (provider.auth.status === "authenticated") {
         if (
           !(await showCustomConfirm(
-            "Changing this sign-in stops active sessions for the account. Threads keep their history. Continue?",
+            "Changing this sign-in stops sessions that share it on this machine. Threads keep their history. Continue?",
           ))
         )
           return;
@@ -131,7 +131,7 @@ export function useProviderSignIn({
       const before = latest.current;
       const result = await setup.start({ instanceId, methodId, callbackMode });
       const id = result.flowId;
-      if (!id) throw new Error("No sign-in flow.");
+      if (!id || result.instanceId !== instanceId) throw new Error("No sign-in flow.");
       if (!current()) {
         if (connection.current() && signingIn(result))
           await setup.cancel({ instanceId, flowId: id });
@@ -169,12 +169,36 @@ export function useProviderSignIn({
       }
     }, "Could not verify that response. Try again or restart sign-in.");
 
-  const respond = (flowId: string, interactionId: string, response: ProviderAuthResponse) =>
-    run(async () => {
+  const matches = (flowId: string, interactionId: string, type: ProviderAuthResponse["type"]) =>
+    waitingFor(flowId) &&
+    latest.current?.interaction?.id === interactionId &&
+    latest.current.interaction.type === type;
+
+  const respond = async (flowId: string, interactionId: string, response: ProviderAuthResponse) => {
+    let accepted = false;
+    await run(async () => {
       await check();
-      if (!waitingFor(flowId) || latest.current?.interaction?.id !== interactionId) return;
+      if (!matches(flowId, interactionId, response.type)) return;
       await setup.respond({ instanceId, flowId, interactionId, response });
+      accepted =
+        current() &&
+        latest.current?.flowId === flowId &&
+        (matches(flowId, interactionId, response.type) || latest.current.phase === "verifying");
     }, "Could not submit the response. Try again.");
+    return accepted;
+  };
+
+  // A keystroke must not lock out the next one or prevent cancellation. The terminal
+  // serializes writes and the server checks the grant on each request.
+  const sendTerminal = async (
+    flowId: string,
+    interactionId: string,
+    response: Extract<ProviderAuthResponse, { type: "terminal" }>,
+  ) => {
+    if (busy.current || !matches(flowId, interactionId, "terminal")) return false;
+    await setup.respond({ instanceId, flowId, interactionId, response });
+    return matches(flowId, interactionId, "terminal");
+  };
 
   const cancel = () =>
     run(async () => {
@@ -188,7 +212,7 @@ export function useProviderSignIn({
     run(async () => {
       if (
         !(await showCustomConfirm(
-          "Disconnect this account? Active sessions will stop. Threads and saved sign-in choices will stay on this machine.",
+          "Disconnect this account? Sessions that share this sign-in on this machine will stop. Threads keep their history.",
         ))
       )
         return;
@@ -230,6 +254,7 @@ export function useProviderSignIn({
     start,
     complete,
     respond,
+    sendTerminal,
     cancel,
     logout,
     remove,

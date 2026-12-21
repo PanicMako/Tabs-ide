@@ -72,7 +72,7 @@ const makeHarness = (
     let exit: ((event: PtyAdapter.PtyExitEvent) => void) | undefined;
     let killed = false;
     let closedBeforeTerminal = false;
-    const written: string[] = [];
+    const written: (string | Buffer)[] = [];
     const sizes: number[][] = [];
     const controller = yield* makeAcpRegistryAuth({
       instanceId: providerInstanceId,
@@ -297,7 +297,13 @@ it.effect(
         interactionId: "terminal",
         response: { type: "terminal", data: "123\r", size: { cols: 100, rows: 30 } },
       });
-      assert.deepEqual(h.written, ["123\r"]);
+      yield* h.controller.respond!("owner", {
+        instanceId,
+        flowId: flow.flowId!,
+        interactionId: "terminal",
+        response: { type: "terminal", binary: true, data: "\x1b[M \x80(" },
+      });
+      assert.deepEqual(h.written, ["123\r", Buffer.from([27, 91, 77, 32, 128, 40])]);
       assert.deepEqual(h.sizes, [[100, 30]]);
       h.exit(0);
       yield* h.phase("verifying");

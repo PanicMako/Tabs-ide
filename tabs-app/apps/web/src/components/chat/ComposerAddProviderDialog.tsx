@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { isElectron } from "../../env";
 import { serverQueryKeys } from "../../lib/serverReactQuery";
 import { CodexAccountDialog } from "../settings/CodexAccountDialog";
+import { ProviderAccountDialog, supportsProviderSignIn } from "../settings/ProviderAccountDialog";
 import { managedCodexConfig } from "../settings/codexSetup.logic";
 import { AddProviderDialog } from "../settings/AddProviderDialog";
 import { providerSetupAccounts } from "../settings/addProvider.logic";
@@ -119,6 +120,30 @@ export function ComposerAddProviderDialog(props: {
     return (
       <CodexAccountDialog
         key={created.id}
+        connection={connection}
+        name={created.name}
+        machine={machine}
+        instanceId={created.id}
+        onClose={props.onClose}
+        onBrowse={props.onBrowse}
+        onConfig={(next) =>
+          queryClient.setQueryData(serverQueryKeys.config(props.environmentId), next)
+        }
+      />
+    );
+  }
+  if (
+    !unavailable &&
+    !error &&
+    !checking &&
+    connection?.setup &&
+    created?.snapshot &&
+    supportsProviderSignIn(created.snapshot)
+  ) {
+    return (
+      <ProviderAccountDialog
+        key={created.id}
+        driver={created.snapshot.driver}
         connection={connection}
         name={created.name}
         machine={machine}
