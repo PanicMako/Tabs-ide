@@ -42,7 +42,17 @@ describe("providerAccounts", () => {
     expect(extras.map((info) => info.instanceId)).toEqual(["codex_work"]);
   });
 
-  it("titles accounts only when a provider has more than one", () => {
+  it("uses saved names even for the default or only account", () => {
+    const personal = provider("codex", "codex", { displayName: " Personal " });
+    const work = provider("other", "codex", { displayName: "Work 24" });
+    expect(accountTitle("Codex", providerAccounts([personal]).get("codex"))).toBe("Personal");
+    expect(accountTitle("Codex", providerAccounts([work]).get("other"))).toBe("Work 24");
+    const accounts = providerAccounts([personal, work]);
+    expect(accountTitle("Codex", accounts.get("codex"))).toBe("Personal 1");
+    expect(accountTitle("Codex", accounts.get("other"))).toBe("Work 24");
+  });
+
+  it("numbers accounts only when a provider has more than one", () => {
     const accounts = providerAccounts(providers);
     expect(accountTitle("Codex", accounts.get("codex"))).toBe("Codex 1");
     expect(accountTitle("Codex", accounts.get("codex_work"))).toBe("Work 2");

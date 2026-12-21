@@ -69,6 +69,22 @@ function mount(onModel = vi.fn(), onOptions = vi.fn()) {
 }
 
 describe("CompactModelPicker", () => {
+  it("finds the only account by its saved name and keeps the full label accessible", async () => {
+    await render(
+      <CompactModelPicker
+        provider="claudeAgent"
+        model="claude-opus-4-6"
+        lockedProvider={null}
+        providers={[{ ...PROVIDERS[0]!, displayName: "Personal" }]}
+        modelOptionsByProvider={OPTIONS}
+        onProviderModelChange={vi.fn()}
+      />,
+    );
+    await page.getByRole("button", { name: /Claude Opus/ }).click();
+    await page.getByRole("textbox", { name: "Search models" }).fill("personal haiku");
+    await expect.element(page.getByRole("option", { name: /Haiku.*Personal/ })).toBeVisible();
+  });
+
   it("moves between search, the account rail and model rows without committing a composition", async () => {
     const choose = vi.fn();
     const extra = makeTestServerProvider({

@@ -64,7 +64,7 @@ export function extraAccounts(
 
 /** The tab name: the account's own name, numbered quietly only when a provider has several. */
 export function accountTitle(baseLabel: string, info: ProviderAccountInfo | undefined): string {
-  if (!info || info.total < 2) return baseLabel;
-  const name = info.isDefault ? baseLabel : info.label;
-  return /\d/.test(name) ? name : `${name} ${info.ordinal}`;
+  if (!info) return baseLabel;
+  const name = info.label === info.instanceId ? baseLabel : info.label;
+  return info.total < 2 || /\d/.test(name) ? name : `${name} ${info.ordinal}`;
 }

@@ -6,7 +6,9 @@ The message box takes plain Markdown. Tabs can write the symbols for you.
 
 Open the model name below your draft or type `/model`. Choose an account and a
 model. When you have several accounts for one provider, a small number beside
-the icon identifies the account. Hover over it to check its name.
+the icon identifies the account. Hover over it to check its name. The picker
+uses your saved account name even for the default account or the only
+account on a machine. A name that already contains a number keeps it.
 
 Type in the open picker to search all available accounts on this machine.
 Use a model ID or combine the account and model names, such as `Studio Opus`.

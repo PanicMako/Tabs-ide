@@ -135,6 +135,25 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
+// The two legacy defaults shipped with a literal name. Let them follow the driver's
+// label again, without changing named accounts or overriding a later explicit edit.
+// Like enabled flags, the marker is persisted with the next settings write.
+function migrateProviderDisplayNames(settings: ServerSettings): ServerSettings {
+  if (settings.providerDisplayNamesMigrated) return settings;
+  const providerInstances = { ...settings.providerInstances };
+  for (const [driver, label] of [
+    ["cursor", "Cursor"],
+    ["grok", "Grok"],
+  ] as const) {
+    const id = ProviderInstanceId.make(driver);
+    const instance = providerInstances[id];
+    if (instance?.driver !== driver || instance.displayName !== label) continue;
+    const { displayName: _legacyName, ...rest } = instance;
+    providerInstances[id] = rest;
+  }
+  return { ...settings, providerInstances, providerDisplayNamesMigrated: true };
+}
+
 const normalizeIdleCompaction = (settings: ServerSettings): ServerSettings =>
   settings.idleCompaction !== undefined || settings.compactIdleThreads !== false
     ? withIdleCompaction(settings, globalIdleCompaction(settings))
@@ -1054,8 +1073,12 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = normalizeIdleCompaction(
-      foldProviderInstanceEnabledFlags(restoreUsedProviders(settings, persisted, providerHistory)),
+    const loaded = migrateProviderDisplayNames(
+      normalizeIdleCompaction(
+        foldProviderInstanceEnabledFlags(
+          restoreUsedProviders(settings, persisted, providerHistory),
+        ),
+      ),
     );
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)

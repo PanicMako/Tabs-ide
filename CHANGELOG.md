@@ -13,6 +13,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - The composer explains Claude permission restrictions for the selected account and folder. Codex shows modes allowed by its managed sandbox settings. Restricted runs preserve the thread’s saved choice and keep approval requests visible.
 - Keep model favorites, visibility and order separate for each account when several devices edit a machine’s model list. Pins stay on the current device.
 - Search by account and model together in either composer size. Navigate accounts, results and thinking levels with the keyboard, including when different accounts share a model ID.
+- The model picker now shows saved names for default and single accounts. Long names fit beside search, and right-to-left names keep their reading order.
 
 ## [v2.16.0] - 2026-12-19
 

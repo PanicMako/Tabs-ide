@@ -1074,7 +1074,9 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                     <HeadingIcon aria-hidden="true" className="size-6 shrink-0 text-foreground" />
                     <h3
                       data-fused-provider-heading="true"
-                      className="text-2xl sm:text-3xl font-normal tracking-tight text-foreground transition select-none overflow-visible"
+                      dir="auto"
+                      title={activeTabHeading}
+                      className="min-w-0 truncate py-1 pr-1 text-2xl sm:text-3xl font-normal tracking-tight text-foreground transition select-none"
                       style={{
                         fontFamily: "var(--font-section, var(--font-sans))",
                         fontStyle: "var(--font-section-style, italic)",

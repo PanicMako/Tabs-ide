@@ -436,7 +436,11 @@ export const CompactModelPicker = memo(function CompactModelPicker(
                       ) : null}
                       <span className="min-w-0 flex-1 truncate">{row.name}</span>
                       {query && account && (
-                        <span className="max-w-24 truncate text-xs text-muted-foreground">
+                        <span
+                          dir="auto"
+                          title={account.label}
+                          className="max-w-24 truncate text-xs text-muted-foreground"
+                        >
                           {account.label}
                         </span>
                       )}

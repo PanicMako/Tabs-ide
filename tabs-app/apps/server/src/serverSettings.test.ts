@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   SecretProviderId,
   ServerSettingsPatch,
+  ProviderDriverKind,
   ProviderInstanceId,
 } from "@tabs/contracts";
 import { assert, it } from "@effect/vitest";
@@ -59,6 +60,71 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       );
       assert.equal(settings.continueThreadsAfterServerUpdate, expected);
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("resets only original built-in names, once, on the next settings write", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const cursor = ProviderInstanceId.make("cursor");
+      const grok = ProviderInstanceId.make("grok");
+      const extra = ProviderInstanceId.make("cursor-work");
+      const raw = JSON.stringify({
+        projectSettingsFolded: true,
+        providerInstances: {
+          [cursor]: {
+            driver: "cursor",
+            displayName: "Cursor",
+            enabled: false,
+            config: { binaryPath: "/custom" },
+          },
+          [grok]: { driver: "grok", displayName: "Grok" },
+          [extra]: { driver: "cursor", displayName: "Cursor", accentColor: "#4499dd" },
+        },
+      });
+      yield* fs.writeFileString(settingsPath, raw);
+      const service = yield* ServerSettingsService;
+      const loaded = yield* service.getSettings;
+      assert.isTrue(loaded.providerDisplayNamesMigrated);
+      assert.deepEqual(loaded.providerInstances[cursor], {
+        driver: ProviderDriverKind.make("cursor"),
+        enabled: false,
+        config: { binaryPath: "/custom" },
+      });
+      assert.isUndefined(loaded.providerInstances[grok]?.displayName);
+      assert.equal(loaded.providerInstances[extra]?.displayName, "Cursor");
+      assert.equal(yield* fs.readFileString(settingsPath), raw);
+
+      yield* service.updateSettings({ continueThreadsAfterServerUpdate: false });
+      const saved = JSON.parse(yield* fs.readFileString(settingsPath));
+      assert.isTrue(saved.providerDisplayNamesMigrated);
+      assert.isUndefined(saved.providerInstances[cursor].displayName);
+      yield* service.updateProviderInstance({
+        operation: "upsert",
+        instanceId: cursor,
+        instance: { ...loaded.providerInstances[cursor]!, displayName: "Cursor" },
+      });
+      const reloaded = yield* Layer.build(Layer.fresh(ServerSettingsLive));
+      const after = yield* ServerSettingsService.use((current) => current.getSettings).pipe(
+        Effect.provideContext(reloaded),
+      );
+      assert.equal(after.providerInstances[cursor]?.displayName, "Cursor");
+      assert.equal(after.providerInstances[extra]?.accentColor, "#4499dd");
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("preserves custom names and other drivers on legacy built-in IDs", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const providerInstances = {
+        cursor: { driver: "cursor", displayName: "My Cursor" },
+        grok: { driver: "other", displayName: "Grok" },
+      };
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ providerInstances }));
+      const service = yield* ServerSettingsService;
+      assert.deepEqual((yield* service.getSettings).providerInstances, providerInstances);
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
@@ -369,6 +435,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
 
       const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
       assert.deepEqual(JSON.parse(raw), {
+        providerDisplayNamesMigrated: true,
         providers: {
           codex: {
             binaryPath: "/opt/homebrew/bin/codex",

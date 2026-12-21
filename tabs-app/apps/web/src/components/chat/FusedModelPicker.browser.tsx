@@ -449,6 +449,39 @@ test("shows all ten providers, permits a live retry after a status error, and la
   await screen.unmount();
 });
 
+test("keeps a long, right-to-left default account name within the heading", async () => {
+  const displayName = "فريق العمل " + "Studio ".repeat(24).trim();
+  const view = await render(
+    <FusedModelPicker
+      provider="codex"
+      lockedProvider={null}
+      model="local"
+      providers={[
+        makeTestServerProvider({
+          displayName,
+          models: [{ slug: "local", name: "Local", isCustom: false, capabilities: {} }],
+        }),
+      ]}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={vi.fn()}
+      onModelOptionsChange={vi.fn()}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: "Local", exact: true }).click();
+    const heading = page.getByRole("heading", { name: displayName, exact: true });
+    await expect.element(heading).toBeVisible();
+    const el = heading.element();
+    expect(getComputedStyle(el).direction).toBe("rtl");
+    expect(el.scrollWidth).toBeGreaterThan(el.clientWidth);
+    expect(getComputedStyle(el).textOverflow).toBe("ellipsis");
+    await expect.element(page.getByRole("button", { name: "Search", exact: true })).toBeVisible();
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("shows a capitalized provider heading with an unboxed logo and quiet model-default metadata", async () => {
   const themeSnapshot = snapshotThemeState();
   const storedTheme = localStorage.getItem("tabs:theme");
