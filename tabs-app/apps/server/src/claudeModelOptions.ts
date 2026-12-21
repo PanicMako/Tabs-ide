@@ -1,6 +1,5 @@
 import type { ModelSelection } from "@tabs/contracts";
 import {
-  getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
   resolvePromptInjectedEffort,
@@ -34,8 +33,10 @@ export function compileClaudeModelSelection(
     caps: capabilities,
     selections: selection.options,
   });
-  const supportsBoolean = (id: string) =>
-    descriptors.some((descriptor) => descriptor.type === "boolean" && descriptor.id === id);
+  const booleanOption = (id: string, fallback?: boolean) => {
+    const descriptor = descriptors.find((option) => option.id === id);
+    return descriptor?.type === "boolean" ? (descriptor.currentValue ?? fallback) : undefined;
+  };
   const rawEffort = getModelSelectionStringOptionValue(selection, "effort");
   const promptEffort = resolvePromptInjectedEffort(capabilities, rawEffort) ?? undefined;
   const resolvedEffort = resolveClaudeCatalogEffort(
@@ -44,12 +45,8 @@ export function compileClaudeModelSelection(
     promptEffort ? undefined : rawEffort,
   );
   const effort = normalizeClaudeCatalogEffort(catalog, resolvedEffort, selection.model);
-  const fastMode = supportsBoolean("fastMode")
-    ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
-    : undefined;
-  const thinking = supportsBoolean("thinking")
-    ? getModelSelectionBooleanOptionValue(selection, "thinking")
-    : undefined;
+  const fastMode = booleanOption("fastMode", false);
+  const thinking = booleanOption("thinking");
   const ultracodeToggle = descriptors.find((descriptor) => descriptor.id === "ultracode");
   const ultracode =
     ultracodeToggle?.type === "boolean"

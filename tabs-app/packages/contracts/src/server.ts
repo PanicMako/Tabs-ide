@@ -411,6 +411,8 @@ export const ServerProvider = Schema.Struct({
   status: ServerProviderState,
   auth: ServerProviderAuth,
   checkedAt: IsoDateTime,
+  /** A successful account check can still lack the gateway’s cached model list. */
+  modelsIncomplete: Schema.optional(Schema.Boolean),
   catalogStatus: Schema.optional(ServerProviderCatalogStatus),
   catalogSource: Schema.optional(TrimmedNonEmptyString),
   catalogCheckedAt: Schema.optional(IsoDateTime),

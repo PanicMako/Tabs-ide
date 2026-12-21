@@ -202,6 +202,10 @@ export function upsertProviderWorkspaceSnapshot(
 }
 
 const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean => {
+  if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
+    if (!provider.enabled || provider.auth.status === "unauthenticated") return false;
+    return provider.status !== "ready" || provider.modelsIncomplete === true;
+  }
   if (provider.driver === ProviderDriverKind.make("acpRegistry")) {
     // ACP Registry discovery probes return the agent's complete inventory, so
     // a completed probe (ready and authenticated) replaces the model list —

@@ -1,3 +1,5 @@
+// Model discovery and routing adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
+import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import {
   type CustomModelSetting,
   type ModelCapabilities,
@@ -34,6 +36,7 @@ export interface ClaudeCatalogModel {
   readonly model: ServerProviderModel;
   readonly runtime: ClaudeCodeProfile;
   readonly compatibility: ClaudeCodeCompatibility;
+  readonly apiModel?: string;
 }
 
 export interface ClaudeModelCatalog {
@@ -164,7 +167,110 @@ export function scopeClaudeModelCatalog(
   return { models: [...builtInModels, ...customCatalogModels] };
 }
 
-function resolveClaudeCatalogModel(
+const CLAUDE_CODE_FAMILY_ALIASES: ReadonlySet<string> = new Set([
+  "opus",
+  "sonnet",
+  "haiku",
+  "fable",
+]);
+
+const CLAUDE_EFFORT_LABELS: Readonly<Record<string, string>> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  max: "Max",
+};
+
+function stripClaudeContextWindowSuffix(value: string): string {
+  return value.replace(/\[\d+[km]\]$/i, "").trim();
+}
+
+export function claudeReportedModels(
+  catalog: ClaudeModelCatalog,
+  customModels: ReadonlyArray<CustomModelSetting>,
+  reported: ReadonlyArray<ClaudeModelInfo> | undefined,
+): { models: ReadonlyArray<ServerProviderModel>; hasNonCatalogModels: boolean } {
+  if (!reported?.length) return { models: [], hasNonCatalogModels: false };
+  const catalogIds = new Set(
+    catalog.models
+      .flatMap(({ model }) => [model.slug, ...(model.aliases ?? [])])
+      .map((id) => stripClaudeContextWindowSuffix(id).toLowerCase()),
+  );
+  const customIds = new Set(
+    readCustomModelEntries(customModels).map((entry) =>
+      stripClaudeContextWindowSuffix(entry.slug).toLowerCase(),
+    ),
+  );
+  const known = new Set([...catalogIds, ...customIds]);
+  // A family row's target can also be listed on its own with a modelPicker label.
+  const labels = new Map<string, string>();
+  for (const info of reported) {
+    const value = info.value.trim();
+    const id = stripClaudeContextWindowSuffix(value).toLowerCase();
+    const label = info.displayName.trim();
+    if (CLAUDE_CODE_FAMILY_ALIASES.has(id) || !label || label === value || labels.has(id)) continue;
+    labels.set(id, label);
+  }
+  let hasNonCatalogModels = false;
+  const models: Array<ServerProviderModel> = [];
+  for (const info of reported) {
+    const slug = info.value.trim();
+    // `default` is Claude Code's pointer at its own default model, not a model.
+    if (!slug || slug === "default") continue;
+    const valueId = stripClaudeContextWindowSuffix(slug).toLowerCase();
+    const resolvedId = stripClaudeContextWindowSuffix(info.resolvedModel ?? "").toLowerCase();
+    const ids = [valueId, resolvedId].filter((id) => id.length > 0);
+    const gatewayValue = !catalogIds.has(valueId);
+    // Claude Code can report family routes from environment settings even on a gateway cache miss.
+    const reportsGatewayModel = gatewayValue
+      ? customIds.has(valueId) || !catalogIds.has(resolvedId)
+      : resolvedId !== "" &&
+        (customIds.has(valueId) || customIds.has(resolvedId)) &&
+        !catalogIds.has(resolvedId) &&
+        !catalogIds.has(stripClaudeBackendDecoration(resolvedId));
+    if (reportsGatewayModel && !CLAUDE_CODE_FAMILY_ALIASES.has(valueId)) {
+      hasNonCatalogModels = true;
+    }
+    // Claude Code lists a model that ANTHROPIC_DEFAULT_*_MODEL names only as the family rows.
+    const routedModel =
+      CLAUDE_CODE_FAMILY_ALIASES.has(valueId) &&
+      resolvedId !== "" &&
+      !catalogIds.has(resolvedId) &&
+      !catalogIds.has(stripClaudeBackendDecoration(resolvedId)) &&
+      !catalogIds.has(resolvedId.replace(/-\d{8}$/, ""))
+        ? stripClaudeContextWindowSuffix(info.resolvedModel ?? "")
+        : undefined;
+    const rowIds = routedModel ? [resolvedId] : ids;
+    if (rowIds.some((id) => known.has(id))) continue;
+    for (const id of rowIds) known.add(id);
+    const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
+    models.push({
+      slug: routedModel ?? slug,
+      name: routedModel ? (labels.get(resolvedId) ?? routedModel) : info.displayName.trim() || slug,
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: efforts.length
+          ? [
+              {
+                id: "effort",
+                label: "Reasoning",
+                type: "select",
+                // `default` is not an effort, so choosing it sends none and Claude Code picks.
+                options: [
+                  { id: "default", label: "Default", isDefault: true },
+                  ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
+                ],
+              },
+            ]
+          : [],
+      },
+    });
+  }
+  return { models, hasNonCatalogModels };
+}
+
+export function resolveClaudeCatalogModel(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,
 ): ClaudeCatalogModel | undefined {
@@ -178,8 +284,62 @@ function resolveClaudeCatalogModel(
   );
 }
 
+// Cloud backends decorate first-party ids: Bedrock adds a region prefix and a
+// version ("us.anthropic.claude-opus-4-6-v1"), Vertex adds "@<date>".
+function stripClaudeBackendDecoration(wireModel: string): string {
+  return wireModel
+    .replace(/^(?:[a-z-]+\.)?anthropic\./, "")
+    .replace(/-v\d+(?::\d+)?$/, "")
+    .replace(/@[^@]*$/, "");
+}
+
+/**
+ * On Bedrock, Vertex and similar backends Claude Code does not accept the first-party slug: it
+ * either sends it verbatim or, when `availableModels` excludes it, silently runs the default
+ * model instead. Its model list names the id that does work, often a family alias that
+ * `ANTHROPIC_DEFAULT_*_MODEL` points at a backend id.
+ */
+export function withClaudeCodeModelRoutes(
+  catalog: ClaudeModelCatalog,
+  reportedModels: ReadonlyArray<Pick<ClaudeModelInfo, "value" | "resolvedModel">>,
+): ClaudeModelCatalog {
+  const apiModels = new Map<string, string>();
+  for (const reported of reportedModels) {
+    if (reported.value === "default") continue;
+    const wireModel = stripClaudeContextWindowSuffix(reported.resolvedModel ?? reported.value);
+    const firstPartyModel = stripClaudeBackendDecoration(wireModel);
+    if (firstPartyModel === wireModel) continue;
+    const entry = resolveClaudeCatalogModel(
+      catalog,
+      resolveClaudeReportedModelSlug(catalog, firstPartyModel),
+    );
+    if (!entry || entry.model.isCustom || apiModels.has(entry.model.slug)) continue;
+    apiModels.set(entry.model.slug, stripClaudeContextWindowSuffix(reported.value));
+  }
+  if (apiModels.size === 0) return catalog;
+  return {
+    models: catalog.models.map((entry) => {
+      const apiModel = apiModels.get(entry.model.slug);
+      return apiModel ? { ...entry, apiModel } : entry;
+    }),
+  };
+}
+
 export function resolveClaudeModelSlug(catalog: ClaudeModelCatalog, slugOrAlias: string): string {
   return resolveClaudeCatalogModel(catalog, slugOrAlias)?.model.slug ?? slugOrAlias;
+}
+
+/** Claude reports dated IDs, such as `claude-opus-4-5-20251101`, that the catalog may not list. */
+export function resolveClaudeReportedModelSlug(
+  catalog: ClaudeModelCatalog,
+  reported: string,
+): string {
+  return (
+    (
+      resolveClaudeCatalogModel(catalog, reported) ??
+      resolveClaudeCatalogModel(catalog, reported.replace(/-\d{8}$/, ""))
+    )?.model.slug ?? reported
+  );
 }
 
 export function getClaudeCatalogModelCapabilities(
@@ -257,6 +417,11 @@ export function resolveClaudeCatalogEffort(
   model: string | null | undefined,
   raw: string | null | undefined,
 ): string | undefined {
+  if (!resolveClaudeCatalogModel(catalog, model)) {
+    // A gateway can publish its own effort choices without a bundled model profile.
+    const effort = raw?.trim();
+    return effort && Object.hasOwn(CLAUDE_EFFORT_LABELS, effort) ? effort : undefined;
+  }
   const caps = getClaudeCatalogModelCapabilities(catalog, model);
   const descriptors = getProviderOptionDescriptors({
     caps,
@@ -302,7 +467,7 @@ export function resolveClaudeCatalogApiModelId(
   modelSelection: ModelSelection,
 ): string {
   const entry = resolveClaudeCatalogModel(catalog, modelSelection.model);
-  const slug = entry?.model.slug ?? modelSelection.model;
+  const slug = entry?.apiModel ?? entry?.model.slug ?? modelSelection.model;
   const descriptors = getProviderOptionDescriptors({
     caps: entry?.model.capabilities ?? EMPTY_CAPABILITIES,
     selections: modelSelection.options,

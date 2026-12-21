@@ -803,6 +803,38 @@ it.layer(
       );
     });
 
+    it("only carries Claude gateway models across incomplete or failed probes", () => {
+      const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+      const previous = {
+        instanceId: ProviderInstanceId.make("claude-gateway"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: "2.1.310",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-08-13T00:00:00.000Z",
+        models: [model("old/gateway")],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const merge = (patch: Partial<ServerProvider>) =>
+        ProviderRegistry.mergeProviderSnapshot(previous, {
+          ...previous,
+          checkedAt: "2026-08-13T00:01:00.000Z",
+          models: [model("current")],
+          ...patch,
+        }).models.map((entry) => entry.slug);
+      assert.deepEqual(merge({ modelsIncomplete: true }), ["current", "old/gateway"]);
+      assert.deepEqual(merge({ status: "warning" }), ["current", "old/gateway"]);
+      assert.deepEqual(merge({}), ["current"]);
+      assert.deepEqual(merge({ models: [model("new/gateway")] }), ["new/gateway"]);
+      assert.deepEqual(
+        merge({ status: "error", auth: { status: "unauthenticated" }, models: [] }),
+        [],
+      );
+    });
+
     it("retains ACP Registry models while discovery has not completed", () => {
       const previousProvider = {
         instanceId: ProviderInstanceId.make("acpRegistry_codex"),

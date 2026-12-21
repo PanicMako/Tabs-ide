@@ -6,6 +6,24 @@ import { ServerProvider } from "./server.ts";
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 
 describe("ServerProvider", () => {
+  it("preserves an incomplete gateway inventory without requiring it on old snapshots", () => {
+    const provider = {
+      instanceId: "claude-gateway",
+      driver: "claudeAgent",
+      enabled: true,
+      installed: true,
+      version: "2.1.310",
+      status: "ready",
+      auth: { status: "unknown" },
+      checkedAt: "2026-04-10T00:00:00.000Z",
+      models: [],
+    };
+    expect(decodeServerProvider(provider).modelsIncomplete).toBeUndefined();
+    expect(decodeServerProvider({ ...provider, modelsIncomplete: true }).modelsIncomplete).toBe(
+      true,
+    );
+  });
+
   it("defaults capability arrays when decoding provider snapshots", () => {
     const parsed = decodeServerProvider({
       instanceId: "codex",

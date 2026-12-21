@@ -1,4 +1,5 @@
 import { loadClaudeAgentSdk } from "./claudeAgentSdk.ts";
+import { isCustomClaudeEndpoint } from "./ClaudeCodeModelRoutes.ts";
 import {
   type ClaudeSettings,
   type ModelCapabilities,
@@ -17,6 +18,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { createModelCapabilities } from "@tabs/shared/model";
 import { resolveSpawnCommand } from "@tabs/shared/shell";
 import type {
+  ModelInfo as ClaudeModelInfo,
   Options as ClaudeQueryOptions,
   SlashCommand as ClaudeSlashCommand,
   SDKControlGetUsageResponse,
@@ -47,6 +49,8 @@ import {
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
+  claudeReportedModels,
+  withUltracodeToggle,
   formatClaudeVersionUpgradeMessage,
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
@@ -229,6 +233,8 @@ function nonEmptyProbeString(value: string): string | undefined {
 }
 
 type ClaudeCapabilitiesProbe = {
+  readonly models?: ReadonlyArray<ClaudeModelInfo>;
+  readonly customEndpoint?: boolean;
   readonly email: string | undefined;
   readonly subscriptionType: string | undefined;
   readonly tokenSource: string | undefined;
@@ -398,6 +404,7 @@ const probeClaudeCapabilities = (
           tokenSource: account?.tokenSource,
           apiProvider: account?.apiProvider,
           slashCommands: parseClaudeInitializationCommands(init.commands),
+          ...(init.models?.length ? { models: init.models } : {}),
           ...(usage ? { usage } : {}),
         } satisfies ClaudeCapabilitiesProbe;
       }),
@@ -592,17 +599,24 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  const models = providerModelsFromSettings(
-    resolveClaudeModelsForVersion(modelCatalog, parsedVersion),
-    claudeSettings.customModels,
-    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
-  );
   const updateRequiredModels = resolveClaudeUpdateRequiredModels(modelCatalog, parsedVersion);
   const versionUpgradeMessage = formatClaudeVersionUpgradeMessage(modelCatalog, parsedVersion);
 
   const capabilities = resolveCapabilities
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.orElseSucceed(() => undefined))
     : undefined;
+  const reported = claudeReportedModels(
+    modelCatalog,
+    claudeSettings.customModels,
+    capabilities?.models,
+  );
+  const models = providerModelsFromSettings(
+    [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reported.models],
+    claudeSettings.customModels,
+    DEFAULT_CLAUDE_MODEL_CAPABILITIES,
+  ).map((model) =>
+    model.isCustom ? { ...model, capabilities: withUltracodeToggle(model.capabilities) } : model,
+  );
   const skills = yield* discoverClaudeSkills(claudeSettings, cwd, resolvedEnvironment);
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
@@ -626,13 +640,15 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  // Signed out: no model should be selectable. The probe above succeeds even with no login.
-  if (
-    !hasClaudeCredentialEvidence(
-      capabilities,
-      yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment),
-    )
-  ) {
+  // A local router may not require credentials. Initializing the SDK alone does
+  // not establish an Anthropic login or verify that the endpoint is reachable.
+  const custom =
+    capabilities.customEndpoint ?? isCustomClaudeEndpoint(resolvedEnvironment.ANTHROPIC_BASE_URL);
+  const credentials = hasClaudeCredentialEvidence(
+    capabilities,
+    yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment),
+  );
+  if (!custom && !credentials) {
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
@@ -649,10 +665,17 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   const authMetadata =
-    claudeAuthMetadata({
-      subscriptionType: capabilities.subscriptionType,
-      authMethod: capabilities.tokenSource,
-    }) ?? apiProviderAuthMetadata(capabilities.apiProvider);
+    apiProviderAuthMetadata(capabilities.apiProvider) ??
+    (custom
+      ? {
+          type: "customEndpoint",
+          label: "Custom API endpoint",
+          credentialSource: credentials ? ("byok" as const) : ("unknown" as const),
+        }
+      : claudeAuthMetadata({
+          subscriptionType: capabilities.subscriptionType,
+          authMethod: capabilities.tokenSource,
+        }));
   const usageLimits = !capabilities.usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
     : scopedLimitNames
@@ -668,7 +691,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
-  return buildServerProvider({
+  const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
     checkedAt,
@@ -681,14 +704,19 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       version: parsedVersion,
       status: "ready",
       auth: {
-        status: "authenticated",
-        ...(capabilities.email ? { email: capabilities.email } : {}),
+        status: credentials ? "authenticated" : "unknown",
+        ...(!custom && capabilities.email ? { email: capabilities.email } : {}),
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
       usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
     },
   });
+  // Claude Code caches one endpoint's list at a time in each config directory.
+  // An empty gateway response can mean another account just refreshed that cache.
+  return custom && !reported.hasNonCatalogModels
+    ? { ...provider, modelsIncomplete: true }
+    : provider;
 });
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);

@@ -1,9 +1,14 @@
+// Model discovery and routing adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
 import { assert, describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@tabs/contracts";
 
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import type { ModelManifestData } from "./ModelManifest.ts";
 import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  claudeReportedModels,
+  withClaudeCodeModelRoutes,
+  resolveClaudeReportedModelSlug,
   formatClaudeVersionUpgradeMessage,
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
@@ -188,6 +193,137 @@ describe("Claude model catalog", () => {
       },
     };
     assert.isFalse(hasValidClaudeManifestAdapters(malformed));
+  });
+
+  it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
+    const catalog = resolveClaudeModelCatalog(manifest());
+    const reported = [
+      {
+        value: "gateway/current[1m]",
+        resolvedModel: "claude-synthetic-next",
+        displayName: "Current",
+        description: "",
+      },
+    ];
+
+    assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), {
+      models: [],
+      hasNonCatalogModels: true,
+    });
+    assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), {
+      models: [],
+      hasNonCatalogModels: false,
+    });
+  });
+
+  it("lists a modelPicker model that the family aliases resolve to", () => {
+    // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "codex-2/gpt-6.1-sol[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "sonnet", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "haiku", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "codex-2/gpt-6-astra",
+      },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.map(
+      (model) => model.slug,
+    );
+
+    assert.include(slugs, "codex-2/gpt-6-astra");
+    assert.include(slugs, "codex-2/gpt-6.1-sol");
+  });
+
+  it("keeps the modelPicker label of a model the family aliases resolve to", () => {
+    // Claude Code 2.1.352 lists the alias rows first, then the labeled modelPicker row for the same id.
+    const reported = [
+      { value: "default", resolvedModel: "acme/route[1m]", displayName: "Default (recommended)" },
+      { value: "opus", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "sonnet", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "haiku", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "acme/route[1m]", resolvedModel: "acme/route[1m]", displayName: "route · gateway" },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const route = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.find(
+      (model) => model.slug.startsWith("acme/route"),
+    );
+
+    assert.strictEqual(route?.name, "route · gateway");
+  });
+
+  it.each([
+    ["synthetic", "gateway/current", ["synthetic"], true],
+    ["synthetic", "gateway/current", [], false],
+    ["sonnet", "gateway/current", ["sonnet"], false],
+  ])(
+    "checks gateway inventory for %s resolving to %s with custom models %j",
+    (value, resolvedModel, customModels, hasNonCatalogModels) => {
+      const catalog =
+        value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : resolveClaudeModelCatalog(manifest());
+      const reported = [{ value, resolvedModel, displayName: "", description: "" }];
+
+      assert.strictEqual(
+        claudeReportedModels(catalog, customModels, reported).hasNonCatalogModels,
+        hasNonCatalogModels,
+      );
+    },
+  );
+
+  it("keeps catalog identities while routing Bedrock and Vertex and applying context once", () => {
+    const catalog = resolveClaudeModelCatalog(manifest());
+    const selection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "synthetic" };
+    const resolved = "claude-synthetic-next";
+    const routed = withClaudeCodeModelRoutes(catalog, [
+      { value: "default", resolvedModel: "global.anthropic." + resolved },
+      { value: "sonnet[1m]", resolvedModel: "us.anthropic." + resolved + "-v1:0" },
+      { value: "opus", resolvedModel: resolved + "@20260102" },
+    ]);
+    assert.equal(resolveClaudeCatalogApiModelId(routed, selection), "sonnet[large]");
+    assert.equal(
+      resolveClaudeCatalogApiModelId(
+        withClaudeCodeModelRoutes(catalog, [
+          { value: "opus", resolvedModel: resolved + "@20260102" },
+        ]),
+        selection,
+      ),
+      "opus[large]",
+    );
+    assert.equal(resolveClaudeReportedModelSlug(catalog, resolved + "-20260102"), resolved);
+    assert.equal(resolveClaudeReportedModelSlug(catalog, "custom-20260102"), "custom-20260102");
+    assert.equal(
+      resolveClaudeCatalogApiModelId(scopeClaudeModelCatalog(routed, ["synthetic"]), selection),
+      "synthetic",
+    );
+    assert.strictEqual(
+      withClaudeCodeModelRoutes(catalog, [{ value: "sonnet", resolvedModel: resolved }]),
+      catalog,
+    );
+  });
+
+  it("preserves opaque gateway parameters and only forwards known effort levels", () => {
+    const catalog = resolveClaudeModelCatalog(manifest());
+    const result = claudeReportedModels(
+      catalog,
+      [],
+      ["acme/a[fast]", "acme/a[slow]"].map((value) => ({
+        value,
+        displayName: value,
+        description: "",
+        supportsEffort: true,
+        supportedEffortLevels: ["high", "low"],
+      })),
+    );
+    assert.deepEqual(
+      result.models.map((model) => model.slug),
+      ["acme/a[fast]", "acme/a[slow]"],
+    );
+    assert.equal(resolveClaudeCatalogEffort(catalog, "acme/a", "default"), undefined);
+    assert.equal(resolveClaudeCatalogEffort(catalog, "acme/a", "high"), "high");
+    assert.equal(resolveClaudeCatalogEffort(catalog, "acme/a", "bogus"), undefined);
   });
 
   it("appends custom models with their own descriptors and keeps bare slugs opaque", () => {

@@ -126,6 +126,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import { planClaudeSkillDispatch } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
 import { discoverClaudeSkills } from "../../provider/Drivers/ClaudeSkills.ts";
+import type { ClaudeCatalogRoute } from "../../provider/ClaudeCodeModelRoutes.ts";
 import { compileClaudeModelSelection } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -137,6 +138,8 @@ import {
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
+  type ClaudeModelCatalog,
+  scopeClaudeModelCatalog,
   resolveClaudeCatalogContextWindow,
   resolveClaudeCatalogContextWindowTokens,
 } from "../../provider/ClaudeModelCatalog.ts";
@@ -1145,6 +1148,7 @@ export const layerQueryRunner: Layer.Layer<
 );
 
 export function makeClaudeQueryOptions(input: {
+  readonly modelCatalog?: ClaudeModelCatalog;
   readonly modelSelection: ModelSelection;
   readonly nativeThreadId: string;
   readonly resume: boolean;
@@ -1173,7 +1177,11 @@ export function makeClaudeQueryOptions(input: {
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
 }): ClaudeAgentSdkQueryOptions {
-  const compiledSelection = compileClaudeModelSelection(input.modelSelection);
+  const compiledSelection = compileClaudeModelSelection(
+    input.modelSelection,
+    input.modelCatalog ??
+      scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, input.settings?.customModels ?? []),
+  );
   const {
     "permission-mode": launchArgPermissionMode,
     "dangerously-skip-permissions": launchArgSkipPermissions,
@@ -3392,6 +3400,8 @@ export function claudeProposedPlan(input: unknown): string | null {
 }
 
 export interface ClaudeAdapterV2Options {
+  readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
+  readonly routeModelCatalog?: ClaudeCatalogRoute;
   readonly runtimeModeLimitsForCwd?: ReturnType<typeof makeClaudeModeLimitsReader>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: ClaudeSettings;
@@ -3416,6 +3426,20 @@ export function makeClaudeAdapterV2(
   adapterOptions: ClaudeAdapterV2Options,
 ): ProviderAdapter.ProviderAdapterV2Shape {
   const { attachmentsDir, fileSystem, path, idAllocator, queryRunner } = adapterOptions;
+  const catalogForTurn = Effect.fn("ClaudeAdapterV2.catalogForTurn")(function* (
+    cwd: string | null,
+  ) {
+    const base = yield* adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG);
+    const args = parseCliArgs(adapterOptions.settings.launchArgs).flags;
+    // One-off settings can override a family or backend after the probe.
+    const routed =
+      adapterOptions.routeModelCatalog &&
+      !Object.hasOwn(args, "settings") &&
+      !Object.hasOwn(args, "setting-sources")
+        ? yield* adapterOptions.routeModelCatalog(base, cwd)
+        : base;
+    return scopeClaudeModelCatalog(routed, adapterOptions.settings.customModels);
+  });
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
@@ -7851,6 +7875,7 @@ export function makeClaudeAdapterV2(
         });
 
         const openQuery = Effect.fnUntraced(function* (
+          modelCatalog: ClaudeModelCatalog,
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
         ) {
@@ -7877,7 +7902,10 @@ export function makeClaudeAdapterV2(
             mcpOverrides,
             extraRoots,
           );
-          const compiledSelection = compileClaudeModelSelection(turnInput.modelSelection);
+          const compiledSelection = compileClaudeModelSelection(
+            turnInput.modelSelection,
+            modelCatalog,
+          );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // A continuation prompts nothing: it drains output the live process
@@ -7946,6 +7974,7 @@ export function makeClaudeAdapterV2(
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           const queryOptions = makeClaudeQueryOptions({
+            modelCatalog,
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             resume: shouldResume,
@@ -8177,6 +8206,7 @@ export function makeClaudeAdapterV2(
             // messages into this turn and let any still-streaming messages
             // follow live. The continuation prompt text never reaches the CLI.
             const isContinuationTurn = context.promptUuid === null;
+            const catalog = yield* catalogForTurn(turnInput.runtimePolicy.cwd);
             const userMessage = isContinuationTurn
               ? null
               : yield* makeClaudeUserMessageWithAttachments({
@@ -8187,7 +8217,8 @@ export function makeClaudeAdapterV2(
                         ? turnInput.message.text
                         : applyClaudePromptEffortPrefix(
                             turnInput.message.text,
-                            compileClaudeModelSelection(turnInput.modelSelection).promptEffort,
+                            compileClaudeModelSelection(turnInput.modelSelection, catalog)
+                              .promptEffort,
                           ),
                   attachments: turnInput.message.attachments,
                   attachmentsDir,
@@ -8195,7 +8226,7 @@ export function makeClaudeAdapterV2(
                   skillNames: yield* userInvocableSkillNames(turnInput.runtimePolicy.cwd),
                   uuid: claudePromptUuid(turnInput.attemptId),
                 });
-            const querySession = yield* openQuery(turnInput, nativeThreadId);
+            const querySession = yield* openQuery(catalog, turnInput, nativeThreadId);
             yield* Ref.set(activeTurn, context);
             yield* emitProviderEvent({
               type: "provider_turn.updated",
@@ -8546,7 +8577,10 @@ export function makeClaudeAdapterV2(
             const userMessage = yield* makeClaudeUserMessageWithAttachments({
               text: applyClaudePromptEffortPrefix(
                 turnInput.message.text,
-                compileClaudeModelSelection(currentTurn.input.modelSelection).promptEffort,
+                compileClaudeModelSelection(
+                  currentTurn.input.modelSelection,
+                  yield* catalogForTurn(currentTurn.input.runtimePolicy.cwd),
+                ).promptEffort,
               ),
               attachments: turnInput.message.attachments,
               priority: "now",
@@ -8999,7 +9033,10 @@ export type ClaudeAdapterV2DriverEnv =
 export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
   function* (
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
-    hooks: Pick<ClaudeAdapterV2Options, "scopedLimitNames" | "onUsageLimits"> = {},
+    hooks: Pick<
+      ClaudeAdapterV2Options,
+      "scopedLimitNames" | "onUsageLimits" | "modelCatalog" | "routeModelCatalog"
+    > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
     const fileSystem = yield* FileSystem.FileSystem;

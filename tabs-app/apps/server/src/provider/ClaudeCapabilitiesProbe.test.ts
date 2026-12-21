@@ -329,6 +329,9 @@ it.effect("preserves initialized capabilities when optional usage times out", ()
         initializationResult: async () => ({
           account: { email: "dev@example.com", subscriptionType: "pro", tokenSource: "oauth" },
           commands: [{ name: "review", description: "Review changes", argumentHint: "[path]" }],
+          models: [
+            { value: "sonnet", resolvedModel: "acme/cedar", displayName: "Cedar", description: "" },
+          ],
         }),
         usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () => {
           Deferred.doneUnsafe(usageStarted, Effect.void);
@@ -345,6 +348,7 @@ it.effect("preserves initialized capabilities when optional usage times out", ()
     const capabilities = yield* Fiber.join(probe);
     assert.equal(capabilities?.email, "dev@example.com");
     assert.equal(capabilities?.subscriptionType, "pro");
+    assert.equal(capabilities?.models?.[0]?.resolvedModel, "acme/cedar");
     assert.equal(capabilities?.tokenSource, "oauth");
     assert.deepEqual(capabilities?.slashCommands, [
       { name: "review", description: "Review changes", input: { hint: "[path]" } },

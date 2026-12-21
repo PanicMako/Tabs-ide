@@ -169,6 +169,35 @@ function makeClaudeTestTurnInput(input: {
 }
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
+  it("honors model defaults and opaque aliases from just this account", () => {
+    const settings = Schema.decodeSync(ClaudeSettings)({
+      customModels: [
+        {
+          slug: "sonnet",
+          name: "My gateway",
+          capabilities: {
+            optionDescriptors: [
+              { id: "thinking", type: "boolean", label: "Thinking", currentValue: false },
+              { id: "fastMode", type: "boolean", label: "Fast", currentValue: true },
+            ],
+          },
+        },
+      ],
+    });
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      nativeThreadId: "custom-thread",
+      cwd: "/workspace",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claude-acme"),
+        model: "sonnet",
+      },
+      settings,
+      resume: false,
+    });
+    assert.equal(options.model, "sonnet");
+    assert.include(options.settings, { alwaysThinkingEnabled: false, fastMode: true });
+  });
+
   it.each([false, true])("requests thinking summaries with resume=%s", (resume) => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,

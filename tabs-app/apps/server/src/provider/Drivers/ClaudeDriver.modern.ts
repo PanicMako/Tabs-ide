@@ -48,6 +48,10 @@ import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import { resolveClaudeModelCatalog } from "../ClaudeModelCatalog.ts";
 import {
+  makeClaudeCodeModelRoutes,
+  makeClaudeRouteSettingsReader,
+} from "../ClaudeCodeModelRoutes.ts";
+import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
@@ -166,6 +170,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
       });
 
       const scopedLimitNames = yield* makeClaudeScopedLimitNames;
+      const routeSettings = makeClaudeRouteSettingsReader({
+        fileSystem,
+        path,
+        homePath: configDir,
+        environment: processEnv,
+      });
+      const routes = yield* makeClaudeCodeModelRoutes(
+        (directory) => routeSettings(directory).pipe(Effect.map((settings) => settings?.key)),
+        cwd,
+      );
       const orchestrationAdapter = yield* createClaudeAdapterV2(
         {
           instanceId,
@@ -175,7 +189,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
           enabled,
           config,
         },
-        { scopedLimitNames, onUsageLimits: (update) => snapshot.applyUsageLimits(update) },
+        {
+          scopedLimitNames,
+          modelCatalog,
+          routeModelCatalog: routes.route,
+          onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        },
       ).pipe(
         Effect.mapError(
           (cause) =>
@@ -191,6 +210,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         effectiveConfig,
         processEnv,
         modelCatalog,
+        routes.route,
       );
 
       // Per-instance capabilities cache: keyed on binary + resolved HOME so
@@ -199,9 +219,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         capacity: 1,
         timeToLive: CAPABILITIES_PROBE_TTL,
         lookup: () =>
-          probeClaudeCapabilities(effectiveConfig, processEnv, cwd).pipe(
-            Effect.provideService(Path.Path, path),
-          ),
+          Effect.gen(function* () {
+            const before = yield* routeSettings(cwd);
+            const probe = yield* probeClaudeCapabilities(effectiveConfig, processEnv, cwd).pipe(
+              Effect.provideService(Path.Path, path),
+            );
+            if (!probe) return undefined;
+            yield* routes.record(probe.models ?? [], before?.key);
+            return {
+              ...probe,
+              ...(before === undefined ? {} : { customEndpoint: before.customEndpoint }),
+            };
+          }),
       });
       const capabilitiesCacheKey = yield* makeClaudeCapabilitiesCacheKey(
         effectiveConfig,
@@ -236,6 +265,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
+        Effect.ensuring(routes.settle),
       );
 
       const snapshotSettings = makeProviderSnapshotSettingsSource(effectiveConfig, serverSettings);
