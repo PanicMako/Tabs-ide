@@ -1,14 +1,12 @@
 import "./composer-menu.css";
 import type { MultipleModelPickerProps } from "./multipleModelDraft";
-import { accountTitle, extraAccounts, providerAccounts } from "./providerAccounts";
+import { accountTitle, providerAccounts } from "./providerAccounts";
 import {
   type ModelSlug,
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
-  PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
-  type ServerProviderModel,
 } from "@tabs/contracts";
 import { formatProviderUpdateRequiredNotice } from "@tabs/client-runtime/providerUpdateRequiredModels";
 import {
@@ -20,9 +18,9 @@ import {
   isReasoningSelectDescriptor,
 } from "@tabs/shared/model";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { modelPickerJumpIndexFromCommand, resolveShortcutCommand } from "~/keybindings";
-import { MODEL_PICKER_SHORTCUT_CONTEXT, stepProviderTab } from "~/lib/modelPickerNav";
-import { useKeybindings } from "~/state/settings";
+import { rankModelPickerSearch } from "@tabs/client-runtime/model-search";
+import { modelAccountBlock, modelAccountNotice, visibleAccountModels } from "./modelPickerCatalog";
+import { useModelPickerKeyboard } from "./useModelPickerKeyboard";
 import gsap from "gsap";
 import {
   BotIcon,
@@ -191,17 +189,21 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   const triggerId = useId();
   const [selectedTab, setSelectedTab] = useState<ProviderPickerKind | "pinned" | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [showAllModels, setShowAllModels] = useState(false);
+  const searching = Boolean(searchQuery.trim());
   const setIsOpen = useCallback(
     (open: boolean) => {
       onOpenChange(open);
       if (!open) {
         setSelectedTab(null);
         setSearchQuery("");
+        setIsSearchOpen(false);
+        setShowAllModels(false);
       }
     },
     [onOpenChange],
   );
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [groupPinnedByProvider, setGroupPinnedByProvider] = useState<boolean>(() => {
@@ -231,7 +233,8 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   const isProviderEnabledInSettings = useCallback(
     (provider: ProviderPickerKind) => {
       const snapshot = getProviderSnapshot(props.providers, provider);
-      if (snapshot) return snapshot.enabled;
+      if (snapshot) return snapshot.enabled || snapshot.instanceId === props.provider;
+      if (props.providers.length) return false;
       const anyEnabled = AVAILABLE_PROVIDER_OPTIONS.some((o) => {
         const cfg = (settings.providers as any)?.[o.value];
         return cfg ? cfg.enabled !== false : true;
@@ -245,7 +248,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       }
       return true;
     },
-    [settings.providers, props.providers],
+    [settings.providers, props.provider, props.providers],
   );
 
   const accounts = useMemo(() => providerAccounts(props.providers), [props.providers]);
@@ -259,7 +262,17 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
 
   const providerOptions = useMemo(() => {
     if (props.lockedProvider) {
-      return AVAILABLE_PROVIDER_OPTIONS.filter((o) => o.value === props.lockedProvider);
+      const value = props.lockedProvider;
+      return [
+        {
+          value,
+          label:
+            AVAILABLE_PROVIDER_OPTIONS.find((option) => option.value === value)?.label ??
+            accounts.get(value)?.label ??
+            value,
+          available: true as const,
+        },
+      ];
     }
     const enabled = AVAILABLE_PROVIDER_OPTIONS.filter((o) =>
       props.availableProviders
@@ -271,7 +284,8 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     }
     // Extra accounts of a provider (a second Codex login, say) sit after the
     // built-in providers, each as its own tab with its own models.
-    const extras = extraAccounts(props.providers, BUILT_IN_PROVIDER_IDS)
+    const extras = [...accounts.values()]
+      .filter((account) => !BUILT_IN_PROVIDER_IDS.has(account.instanceId))
       .filter(
         (info) =>
           !props.availableProviders ||
@@ -283,10 +297,24 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
         label: info.label,
         available: true as const,
       }));
+    // A disabled or recently removed extra account still identifies the existing selection.
+    if (
+      !props.availableProviders &&
+      !BUILT_IN_PROVIDER_IDS.has(props.provider) &&
+      !accounts.has(props.provider)
+    ) {
+      extras.push({
+        value: props.provider,
+        label: getProviderSnapshot(props.providers, props.provider)?.displayName || props.provider,
+        available: true,
+      });
+    }
     return [...enabled, ...extras];
   }, [
+    props.provider,
     props.lockedProvider,
     props.availableProviders,
+    accounts,
     isProviderEnabledInSettings,
     props.providers,
   ]);
@@ -336,44 +364,87 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     [updateModelPreferences],
   );
 
-  // Aggregated models with provider attribution across all providers
+  // Keep the owning account on each row, even in a merged or pinned list.
   const allProviderModels = useMemo(() => {
-    const result: Array<ServerProviderModel & { providerId: string; providerName: string }> = [];
-    for (const providerOption of providerOptions) {
-      const providerSnapshot = getProviderSnapshot(props.providers, providerOption.value);
-      const providerModels = getProviderModels(props.providers, providerOption.value);
-      const name = providerSnapshot?.displayName ?? providerOption.label;
-      for (const m of providerModels) {
-        result.push({
-          ...m,
-          providerId: providerOption.value,
-          providerName: name,
-        });
-      }
-    }
-    return result;
-  }, [providerOptions, props.providers]);
+    if (!isOpen) return [];
+    return providerOptions.flatMap(({ value, label }) => {
+      const snapshot = getProviderSnapshot(props.providers, value);
+      if (!snapshot || modelAccountBlock(snapshot)) return [];
+      const prefs = providerModelPreferences[value as ProviderInstanceId];
+      const visible = visibleAccountModels(
+        snapshot.models,
+        prefs?.hiddenModels,
+        value === props.provider ? props.model : undefined,
+      );
+      const providerName = accountTitle(label, accounts.get(value));
+      return applyCustomModelOrdering(visible, prefs?.modelOrder).map((model) => ({
+        ...model,
+        providerId: value,
+        driverKind: snapshot.driver,
+        providerName,
+        searchLabel:
+          snapshot.displayName && snapshot.displayName !== providerName
+            ? providerName + " " + snapshot.displayName
+            : providerName,
+      }));
+    });
+  }, [
+    accounts,
+    isOpen,
+    providerOptions,
+    props.providers,
+    props.provider,
+    props.model,
+    providerModelPreferences,
+  ]);
 
   const pinnedModels = useMemo(() => {
-    return allProviderModels.filter((m) => isPinnedModel(pinnedList, m.providerId, m.slug));
+    const pinned = new Map(
+      pinnedList.map(({ provider, model }, index) => [
+        JSON.stringify([provider || "codex", model]),
+        index,
+      ]),
+    );
+    const position = (row: (typeof allProviderModels)[number]) =>
+      pinned.get(JSON.stringify([row.providerId, row.slug]));
+    return allProviderModels
+      .filter((row) => position(row) !== undefined)
+      .toSorted((a, b) => position(a)! - position(b)!);
   }, [allProviderModels, pinnedList]);
 
   const models = useMemo(() => {
-    if (activeTab === "pinned") {
-      return groupNativeThinkingVariants(pinnedModels, props.model);
-    }
-    const raw = getProviderModels(props.providers, activeTab);
-    const prefs = providerModelPreferences?.[activeTab as any];
-    const hiddenSet = new Set(prefs?.hiddenModels ?? []);
-    const visible = raw.filter(
-      (m) => m.isCustom || !hiddenSet.has(m.slug) || m.slug === props.model,
-    );
-    const customOrder = prefs?.modelOrder;
-    return groupNativeThinkingVariants(
-      applyCustomModelOrdering(visible, customOrder, activeTab),
-      props.model,
-    );
-  }, [activeTab, pinnedModels, props.providers, props.model, providerModelPreferences]);
+    const visible = searching
+      ? allProviderModels
+      : activeTab === "pinned"
+        ? pinnedModels
+        : allProviderModels.filter((row) => row.providerId === activeTab);
+    const grouped = groupNativeThinkingVariants(visible, props.model);
+    if (!searching) return grouped;
+    return rankModelPickerSearch(grouped, searchQuery, (model) => {
+      return {
+        name: model.name,
+        slug: [model.slug, ...(model.thinkingVariants?.map((item) => item.model.slug) ?? [])].join(
+          " ",
+        ),
+        ...(model.shortName ? { shortName: model.shortName } : {}),
+        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+        driverKind: model.driverKind,
+        providerDisplayName: model.searchLabel,
+        isFavorite:
+          isFavoriteModel(model, getFavoriteModels(providerModelPreferences, model.providerId)) ||
+          checkIsPinned(model.providerId, model.slug),
+      };
+    });
+  }, [
+    activeTab,
+    allProviderModels,
+    pinnedModels,
+    props.model,
+    searching,
+    searchQuery,
+    providerModelPreferences,
+    checkIsPinned,
+  ]);
 
   const activeCatalogStatus =
     activeTab === "pinned"
@@ -627,7 +698,6 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
 
   // Default shortlist: newest model per family (plus pinned/selected), unless the
   // user has curated this provider themselves or is searching.
-  const [showAllModels, setShowAllModels] = useState(false);
   const providerPrefs =
     activeTab === "pinned" ? undefined : providerModelPreferences?.[activeTab as any];
   const userCurated =
@@ -642,9 +712,10 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
   );
   const keepSelectedModel = useCallback(
     (m: (typeof models)[number]) =>
-      m.slug === props.model ||
-      (m.thinkingVariants?.some((v) => v.model.slug === props.model) ?? false),
-    [props.model],
+      m.providerId === props.provider &&
+      (m.slug === props.model ||
+        (m.thinkingVariants?.some((v) => v.model.slug === props.model) ?? false)),
+    [props.model, props.provider],
   );
   // How many models "Show favorites only" folds away again.
   const favoritesHiddenCount = useMemo(
@@ -663,14 +734,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     }
     return curateModels(
       models,
-      (m) => {
-        const providerId = (m as { providerId?: string }).providerId ?? activeTab;
-        return (
-          m.slug === props.model ||
-          (m.thinkingVariants?.some((v) => v.model.slug === props.model) ?? false) ||
-          isPinnedModel(pinnedList, providerId, m.slug)
-        );
-      },
+      (m) => keepSelectedModel(m) || isPinnedModel(pinnedList, m.providerId, m.slug),
       SHORTLIST_LIMIT,
     );
   }, [
@@ -682,112 +746,62 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     searchQuery,
     showAllModels,
     models,
-    props.model,
     pinnedList,
   ]);
 
-  // Filter models based on search query
-  const filteredModels = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return curation.shown as typeof models;
-    return models.filter((m) => {
-      const cleanName = getCleanModelName(m.name, activeTab).toLowerCase();
-      const fullName = m.name.toLowerCase();
-      const slug = m.slug.toLowerCase();
-      const subProvider = (m.subProvider ?? "").toLowerCase();
-      const providerName = ((m as any).providerName ?? "").toLowerCase();
-      return (
-        cleanName.includes(query) ||
-        fullName.includes(query) ||
-        slug.includes(query) ||
-        subProvider.includes(query) ||
-        providerName.includes(query)
-      );
-    });
-  }, [models, curation, searchQuery, activeTab]);
+  const filteredModels = curation.shown;
+  const groupedModels = useMemo(() => {
+    type Group = { id: string; name: string | null; items: Array<(typeof models)[number]> };
+    if (searching || (activeTab === "pinned" && !groupPinnedByProvider)) {
+      return [{ id: "all", name: null, items: filteredModels }];
+    }
+    const groups = new Map<string, Group>();
+    for (const model of filteredModels) {
+      const name = activeTab === "pinned" ? model.providerName : (model.subProvider ?? null);
+      const id = activeTab === "pinned" ? model.providerId : JSON.stringify(name);
+      const group = groups.get(id) ?? { id, name, items: [] };
+      group.items.push(model);
+      groups.set(id, group);
+    }
+    return [...groups.values()];
+  }, [searching, activeTab, filteredModels, groupPinnedByProvider]);
 
-  // While the picker is open: step through providers, or jump straight to a model by number.
-  const keybindings = useKeybindings();
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: MODEL_PICKER_SHORTCUT_CONTEXT,
-      });
-      if (command === "modelPicker.nextProvider" || command === "modelPicker.previousProvider") {
-        const next = stepProviderTab(
-          providerOptions.map((option) => option.value),
-          activeTab,
-          command === "modelPicker.nextProvider" ? 1 : -1,
+  const showAccount = (id: ProviderPickerKind | "pinned") => {
+    setSelectedTab(id);
+    setSearchQuery("");
+    setShowAllModels(false);
+    setIsSearchOpen(false);
+  };
+  const onPickerKeyDown = useModelPickerKeyboard({
+    rail: "vertical",
+    account: activeTab,
+    accounts: providerOptions
+      .filter(({ value }) => !modelAccountBlock(getProviderSnapshot(props.providers, value)))
+      .map(({ value }) => value),
+    showAccount,
+    query: searchQuery,
+    openSearch: (initial) => {
+      setSearchQuery(initial);
+      setIsSearchOpen(true);
+      searchInputRef.current?.focus();
+    },
+    close: () => setIsOpen(false),
+    choose: (index, extend) => {
+      const row = groupedModels.flatMap((group) => group.items)[index];
+      if (!row) return;
+      if (extend && props.onToggleModel) {
+        const selected = props.multipleModels?.find(
+          (item) =>
+            item.instanceId === row.providerId &&
+            row.thinkingVariants?.some((variant) => variant.model.slug === item.model),
         );
-        if (next === null) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setSelectedTab(next);
+        props.onToggleModel(row.providerId, selected?.model ?? row.slug);
         return;
       }
-      const index = command === null ? null : modelPickerJumpIndexFromCommand(command);
-      if (index === null) return;
-      const model = filteredModels[index];
-      if (!model) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const providerId = (model as { providerId?: string }).providerId ?? activeTab;
-      setModelAndOptions(providerId as ProviderPickerKind, model.slug);
+      setModelAndOptions(row.providerId, row.slug);
       setIsOpen(false);
-    };
-    // Capture phase, so these keys never reach the app-wide tab and tool shortcuts underneath.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [
-    activeTab,
-    filteredModels,
-    isOpen,
-    keybindings,
-    providerOptions,
-    setIsOpen,
-    setModelAndOptions,
-  ]);
-
-  // Group filtered models hierarchically by subProvider or provider name
-  const groupedModels = useMemo(() => {
-    const groups: Array<{
-      name: string | null;
-      items: ThinkingModel[];
-    }> = [];
-
-    if (activeTab === "pinned") {
-      if (!groupPinnedByProvider) {
-        return [{ name: null, items: filteredModels }];
-      }
-      for (const model of filteredModels) {
-        const pId = (model as any).providerId;
-        const pName =
-          (model as any).providerName ??
-          PROVIDER_DISPLAY_NAMES[pId as keyof typeof PROVIDER_DISPLAY_NAMES] ??
-          pId ??
-          "Other";
-        let group = groups.find((g) => g.name === pName);
-        if (!group) {
-          group = { name: pName, items: [] };
-          groups.push(group);
-        }
-        group.items.push(model);
-      }
-      return groups;
-    }
-
-    for (const model of filteredModels) {
-      const groupName = model.subProvider ?? null;
-      let group = groups.find((g) => g.name === groupName);
-      if (!group) {
-        group = { name: groupName, items: [] };
-        groups.push(group);
-      }
-      group.items.push(model);
-    }
-    return groups;
-  }, [activeTab, filteredModels, groupPinnedByProvider]);
+    },
+  });
 
   const activeTabHeading = useMemo(() => {
     if (activeTab === "pinned") return "Pinned";
@@ -803,7 +817,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
     const selected = getProviderModels(props.providers, props.provider).find(
       (model) => model.slug === props.model,
     );
-    if (!selected) return { label: "Select model", effort: null };
+    if (!selected) return { label: props.model || "Select model", effort: null };
     const selectedDescriptors = getProviderOptionDescriptors({
       caps: selected.capabilities ?? EMPTY_CAPABILITIES,
       selections: props.modelOptions,
@@ -896,6 +910,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
         <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />
       </MenuTrigger>
       <MenuPopup
+        aria-label="Choose model"
         side={props.side ?? "top"}
         sideOffset={props.sideOffset ?? 8}
         align={props.align ?? "start"}
@@ -906,6 +921,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
       >
         <style>{COSMIC_KEYFRAMES}</style>
         <div
+          onKeyDownCapture={onPickerKeyDown}
           data-fused-picker-panel="true"
           className="relative flex min-h-0 max-w-[calc(100vw-32px)] gap-6 rounded-lg overflow-hidden isolate border border-border bg-popover text-popover-foreground p-6 shadow-xl select-none"
           style={{
@@ -924,11 +940,10 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                 <TooltipTrigger className="inline-flex shrink-0" render={<span />}>
                   <button
                     type="button"
-                    title="Pinned Models"
-                    onClick={() => {
-                      setSelectedTab("pinned");
-                      setSearchQuery("");
-                    }}
+                    aria-label="Pinned Models"
+                    aria-pressed={activeTab === "pinned"}
+                    data-picker-account="pinned"
+                    onClick={() => showAccount("pinned")}
                     className={cn(
                       "relative flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition relative",
                       activeTab === "pinned" && "bg-accent border-border text-foreground shadow-xs",
@@ -960,61 +975,25 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                 const account = accounts.get(option.value);
                 const optionTitle = accountTitle(option.label, account);
                 const snapshot = getProviderSnapshot(props.providers, option.value);
-                const textOnly = snapshot?.capabilities?.agentSessions === "unsupported";
-                const disabled = Boolean(
-                  textOnly ||
-                  (snapshot &&
-                    (!snapshot.installed ||
-                      snapshot.auth.status === "unauthenticated" ||
-                      snapshot.auth.status === "authenticated_unentitled")),
-                );
+                const disabledReason = modelAccountBlock(snapshot);
+                const notice = modelAccountNotice(snapshot);
+                const disabled = disabledReason !== null;
                 const isActive = option.value === activeTab;
-
-                let disabledReason: string | null = null;
-                if (textOnly) {
-                  disabledReason =
-                    "Text generation only. Available for Code Review; interactive agent messages are unsupported.";
-                } else if (disabled) {
-                  if (snapshot) {
-                    if (!snapshot.installed) {
-                      disabledReason =
-                        snapshot.message ?? `${option.label} CLI not detected on PATH.`;
-                    } else if (snapshot.auth?.status === "authenticated_unentitled") {
-                      disabledReason =
-                        snapshot.message ??
-                        "GitHub account connected, but no active Copilot seat was found.";
-                    } else if (snapshot.auth?.status === "unauthenticated") {
-                      disabledReason =
-                        snapshot.message ??
-                        `${option.label} is not authenticated. Please log in in Settings → Providers.`;
-                    } else if (snapshot.message) {
-                      disabledReason = snapshot.message;
-                    } else {
-                      disabledReason = `${option.label} is currently unavailable (${snapshot.status}).`;
-                    }
-                  } else {
-                    disabledReason = `${option.label} is currently unavailable.`;
-                  }
-                }
 
                 return (
                   <Tooltip key={option.value}>
                     <TooltipTrigger className="inline-flex shrink-0" render={<span />}>
                       <button
                         type="button"
-                        title={
-                          disabled && disabledReason
-                            ? `${optionTitle}: ${disabledReason}`
-                            : optionTitle
-                        }
+                        title={notice ? `${optionTitle}: ${notice}` : optionTitle}
                         aria-label={optionTitle}
+                        aria-description={notice ?? undefined}
+                        data-picker-account={option.value}
+                        aria-pressed={isActive}
                         disabled={disabled}
-                        onClick={() => {
-                          setSelectedTab(option.value);
-                          setSearchQuery("");
-                        }}
+                        onClick={() => showAccount(option.value)}
                         className={cn(
-                          "flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition",
+                          "relative flex size-11 shrink-0 items-center justify-center rounded-xl bg-muted/40 border border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground transition focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring",
                           isActive && "bg-accent border-border text-foreground shadow-xs",
                           disabled && "cursor-not-allowed opacity-30",
                         )}
@@ -1030,11 +1009,11 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                         ) : null}
                       </button>
                     </TooltipTrigger>
-                    <TooltipPopup side="right" className="max-w-xs text-xs">
-                      {disabled && disabledReason ? (
+                    <TooltipPopup role="tooltip" side="right" className="max-w-xs text-xs">
+                      {notice ? (
                         <div className="flex flex-col gap-0.5">
                           <span className="font-semibold text-foreground">{optionTitle}</span>
-                          <span className="text-muted-foreground">{disabledReason}</span>
+                          <span className="text-muted-foreground">{notice}</span>
                         </div>
                       ) : (
                         <span>{optionTitle}</span>
@@ -1058,22 +1037,19 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                   />
                   <input
                     ref={searchInputRef}
+                    data-picker-search
+                    aria-label="Search models"
+                    aria-controls={triggerId + "-results"}
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Escape") {
-                        setSearchQuery("");
-                        setIsSearchOpen(false);
-                      }
-                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
                     onKeyUp={(e) => e.stopPropagation()}
                     onKeyPress={(e) => e.stopPropagation()}
                     onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
-                    placeholder="Search all models by name or slug..."
+                    placeholder="Search by model or account"
                     autoFocus
                     className="w-full h-9 pl-9 pr-8 text-xs bg-muted/40 hover:bg-muted/60 focus:bg-background border border-border/80 focus:border-ring rounded-xl outline-none text-foreground placeholder:text-muted-foreground/50 transition shadow-2xs font-sans"
                   />
@@ -1167,7 +1143,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                         "absolute bottom-1.5 -translate-x-1/2 flex flex-col items-center justify-end text-center font-[family-name:var(--font-ui-meta)] text-[11px] font-medium transition-colors leading-[1.15] pointer-events-none px-0.5 text-muted-foreground",
                       )}
                       style={{
-                        left: `calc(${MODEL_COLUMN_WIDTH_PX}px + ${TRACK_PADDING_PX}px + (100% - ${MODEL_COLUMN_WIDTH_PX}px - ${TRACK_PADDING_PX * 2}px) * ${idx / (globalStops.length - 1)})`,
+                        left: `calc(${MODEL_COLUMN_WIDTH_PX}px + ${TRACK_PADDING_PX}px + (100% - ${MODEL_COLUMN_WIDTH_PX}px - ${TRACK_PADDING_PX * 2}px) * ${idx / Math.max(1, globalStops.length - 1)})`,
                         width: `calc((100% - ${MODEL_COLUMN_WIDTH_PX}px - ${TRACK_PADDING_PX * 2}px) / ${Math.max(1, globalStops.length - 1)})`,
                       }}
                     >
@@ -1186,6 +1162,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
             )}
 
             <div
+              id={triggerId + "-results"}
               data-fused-model-list="true"
               className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-6 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-foreground/15 hover:[&::-webkit-scrollbar-thumb]:bg-foreground/30 [&::-webkit-scrollbar-thumb]:rounded-full"
             >
@@ -1194,12 +1171,17 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                   Shift-click or Shift+Enter to run in separate worktrees
                 </p>
               )}
-              {updateRequiredNotice ? (
+              {!searching && activeTab !== "pinned" && modelAccountNotice(activeSnapshot) ? (
+                <p role="status" className="mx-4 mb-2 text-xs text-muted-foreground">
+                  {modelAccountNotice(activeSnapshot)}
+                </p>
+              ) : null}
+              {updateRequiredNotice && !searching ? (
                 <p className="mx-3 mb-2 border-b border-border/50 px-1 pb-2 text-[11px] leading-snug text-muted-foreground">
                   {updateRequiredNotice}
                 </p>
               ) : null}
-              {activeTab === "pinned" && pinnedModels.length === 0 ? (
+              {!searching && activeTab === "pinned" && pinnedModels.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 px-4 text-center select-none">
                   <PinIcon className="size-8 text-muted-foreground/40 mb-2.5" />
                   <div className="text-xs font-semibold text-foreground">No Pinned Models Yet</div>
@@ -1215,31 +1197,34 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                 >
                   <SearchIcon className="size-6 text-muted-foreground/40 mb-2" />
                   <div className="text-xs font-semibold text-foreground">
-                    {models.length === 0 ? "No models available" : "No matching models found"}
+                    {searching ? "No matching models found" : "No models available"}
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">
-                    {models.length === 0 ? emptyCatalogMessage : `No models match "${searchQuery}"`}
+                    {!searching ? emptyCatalogMessage : `No models match "${searchQuery}"`}
                   </div>
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
                   {groupedModels.map((group) => (
-                    <div key={group.name ?? "default"} className="flex flex-col gap-1.5">
+                    <div key={group.id} className="flex flex-col gap-1.5">
                       {group.name && (
                         <div className="cm-heading px-4 pt-2 pb-1 border-t border-border/40 mt-2 first:mt-0 first:border-t-0">
                           {group.name}
                         </div>
                       )}
                       {group.items.map((model) => {
-                        const modelProvider =
-                          (model as { providerId?: string }).providerId ??
-                          (activeTab !== "pinned" ? activeTab : props.provider);
+                        const modelProvider = model.providerId;
                         const isFav = checkIsPinned(modelProvider, model.slug);
                         const isCurrentActive =
                           modelProvider === props.provider && model.slug === props.model;
                         return (
                           <ModelRow
-                            key={`${modelProvider}-${model.slug}`}
+                            key={JSON.stringify([modelProvider, model.slug])}
+                            accountLabel={
+                              searching || (activeTab === "pinned" && !groupPinnedByProvider)
+                                ? model.providerName
+                                : undefined
+                            }
                             model={model}
                             isActive={isCurrentActive}
                             checked={props.multipleModels?.some(
@@ -1276,20 +1261,30 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                                 : undefined
                             }
                             ultra={isCurrentActive && isUltra}
-                            activeTab={activeTab}
+                            activeTab={searching ? null : activeTab}
                             isFavorite={isFav}
                             onToggleFavorite={() => handleTogglePinned(modelProvider, model.slug)}
-                            {...(favoritesFirst
+                            {...(isFavoritesFirst(providerModelPreferences, modelProvider)
                               ? {
-                                  isProviderFavorite: isFavoriteModel(model, favoriteSlugs),
+                                  isProviderFavorite: isFavoriteModel(
+                                    model,
+                                    getFavoriteModels(providerModelPreferences, modelProvider),
+                                  ),
                                   onToggleProviderFavorite: () =>
-                                    handleToggleProviderFavorite(modelProvider, model.slug),
+                                    handleToggleProviderFavorite(
+                                      modelProvider,
+                                      model.thinkingVariants?.find((variant) =>
+                                        getFavoriteModels(
+                                          providerModelPreferences,
+                                          modelProvider,
+                                        ).includes(variant.model.slug),
+                                      )?.model.slug ?? model.slug,
+                                    ),
                                 }
                               : {})}
                             themeColor={
-                              modelColors[
-                                models.findIndex((m) => m.slug === model.slug) % modelColors.length
-                              ] ?? modelColors[0]!
+                              modelColors[models.indexOf(model) % modelColors.length] ??
+                              modelColors[0]!
                             }
                             showModelColor={modelColors === THEME_COLORS}
                             selections={isCurrentActive ? props.modelOptions : undefined}
@@ -1359,71 +1354,72 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
           </div>
 
           {/* Interactive GSAP Pull-Cord Lamp Toggle on the Right */}
-          {(leverDescriptor ||
-            sideToggleDescriptors.length > 0 ||
-            sideSelectDescriptors.length > 0) && (
-            // One column right of the divider: model on/off options and pickers on top, Fast mode below.
-            <div className="flex w-40 shrink-0 flex-col items-stretch gap-3 self-stretch border-l border-border/50 px-3 py-4 dark:border-white/8">
-              {(sideToggleDescriptors.length > 0 || sideSelectDescriptors.length > 0) && (
-                // Without a Fast mode lever below, the options sit in the middle of the column.
-                <div
-                  className={cn(
-                    "flex flex-col items-center gap-2",
-                    !leverDescriptor && "flex-1 justify-center",
-                  )}
-                >
-                  {sideToggleDescriptors.map((descriptor) => (
-                    <OptionToggle
-                      key={descriptor.id}
-                      id={descriptor.id}
-                      label={descriptor.id === "thinking" ? "Think" : descriptor.label}
-                      engaged={descriptor.currentValue === true}
-                      onChange={(value) => handleBooleanChange(descriptor, value)}
-                    />
-                  ))}
-                  {sideSelectDescriptors.map((descriptor) => {
-                    const currentVal = getProviderOptionCurrentValue(descriptor);
-                    const index = Math.max(
-                      0,
-                      descriptor.options.findIndex((o) => o.id === currentVal),
-                    );
-                    const next = descriptor.options[(index + 1) % descriptor.options.length];
-                    const shown = descriptor.options[index]?.label ?? String(currentVal ?? "");
-                    return (
-                      <button
+          {!searching &&
+            (leverDescriptor ||
+              sideToggleDescriptors.length > 0 ||
+              sideSelectDescriptors.length > 0) && (
+              // One column right of the divider: model on/off options and pickers on top, Fast mode below.
+              <div className="flex w-40 shrink-0 flex-col items-stretch gap-3 self-stretch border-l border-border/50 px-3 py-4 dark:border-white/8">
+                {(sideToggleDescriptors.length > 0 || sideSelectDescriptors.length > 0) && (
+                  // Without a Fast mode lever below, the options sit in the middle of the column.
+                  <div
+                    className={cn(
+                      "flex flex-col items-center gap-2",
+                      !leverDescriptor && "flex-1 justify-center",
+                    )}
+                  >
+                    {sideToggleDescriptors.map((descriptor) => (
+                      <OptionToggle
                         key={descriptor.id}
-                        type="button"
-                        title={`${descriptor.label}: ${shown} (click to cycle)`}
-                        onClick={() => next && handleSelectChange(descriptor, next.id)}
-                        className="flex min-w-0 items-center justify-between gap-2 self-stretch rounded-xl border border-border/60 bg-muted/30 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-accent/50"
-                      >
-                        <span className="truncate text-muted-foreground">{descriptor.label}</span>
-                        <span className="shrink-0 font-mono font-medium text-foreground">
-                          {shown}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {leverDescriptor && (
-                <div className="flex flex-1 items-center justify-center">
-                  <PullCordToggle
-                    label={
-                      leverDescriptor.id === "serviceTier" ||
-                      leverDescriptor.id === "service_tier" ||
-                      leverDescriptor.id === "tier"
-                        ? "FAST MODE"
-                        : leverDescriptor.label
-                    }
-                    engaged={isUltra}
-                    themeColor={activeColor}
-                    onChange={handleFastModeChange}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+                        id={descriptor.id}
+                        label={descriptor.id === "thinking" ? "Think" : descriptor.label}
+                        engaged={descriptor.currentValue === true}
+                        onChange={(value) => handleBooleanChange(descriptor, value)}
+                      />
+                    ))}
+                    {sideSelectDescriptors.map((descriptor) => {
+                      const currentVal = getProviderOptionCurrentValue(descriptor);
+                      const index = Math.max(
+                        0,
+                        descriptor.options.findIndex((o) => o.id === currentVal),
+                      );
+                      const next = descriptor.options[(index + 1) % descriptor.options.length];
+                      const shown = descriptor.options[index]?.label ?? String(currentVal ?? "");
+                      return (
+                        <button
+                          key={descriptor.id}
+                          type="button"
+                          title={`${descriptor.label}: ${shown} (click to cycle)`}
+                          onClick={() => next && handleSelectChange(descriptor, next.id)}
+                          className="flex min-w-0 items-center justify-between gap-2 self-stretch rounded-xl border border-border/60 bg-muted/30 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-accent/50"
+                        >
+                          <span className="truncate text-muted-foreground">{descriptor.label}</span>
+                          <span className="shrink-0 font-mono font-medium text-foreground">
+                            {shown}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {leverDescriptor && (
+                  <div className="flex flex-1 items-center justify-center">
+                    <PullCordToggle
+                      label={
+                        leverDescriptor.id === "serviceTier" ||
+                        leverDescriptor.id === "service_tier" ||
+                        leverDescriptor.id === "tier"
+                          ? "FAST MODE"
+                          : leverDescriptor.label
+                      }
+                      engaged={isUltra}
+                      themeColor={activeColor}
+                      onChange={handleFastModeChange}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
         </div>
       </MenuPopup>
     </Menu>
@@ -1466,6 +1462,7 @@ const ModelReasoningStatus = memo(function ModelReasoningStatus({
 // ── ModelRow Component: aligned stops layout with compact dynamic heights
 const ModelRow = memo(function ModelRow(props: {
   model: ThinkingModel;
+  accountLabel: string | undefined;
   isActive: boolean;
   checked: boolean | undefined;
   onToggle: (() => void) | undefined;
@@ -1675,7 +1672,6 @@ const ModelRow = memo(function ModelRow(props: {
     document.addEventListener("mouseup", onMouseUp);
   };
 
-  const NameTag = props.onToggle ? "button" : "span";
   const resolvedIndex = localStopIndex !== null ? localStopIndex : currentStopIndex;
 
   const percentage =
@@ -1718,6 +1714,7 @@ const ModelRow = memo(function ModelRow(props: {
         "cm-item group relative h-11 gap-0 p-0 select-none",
         !props.isActive && "cursor-pointer",
       )}
+      data-picker-row
       data-active={props.isActive}
       aria-current={props.isActive ? "true" : undefined}
     >
@@ -1790,11 +1787,14 @@ const ModelRow = memo(function ModelRow(props: {
             />
           </button>
         )}
-        <NameTag
-          {...(props.onToggle
-            ? { type: "button" as const, "aria-pressed": props.checked ?? props.isActive }
-            : {})}
-          title={props.model.name}
+        <button
+          type="button"
+          data-picker-result
+          role={props.onToggle ? "menuitemcheckbox" : "menuitemradio"}
+          aria-checked={props.checked ?? props.isActive}
+          title={
+            props.accountLabel ? props.model.name + " · " + props.accountLabel : props.model.name
+          }
           aria-keyshortcuts={props.onToggle ? "Shift+Enter" : undefined}
           onKeyDown={(event) => {
             if (event.shiftKey && event.key === "Enter" && props.onToggle) {
@@ -1803,13 +1803,20 @@ const ModelRow = memo(function ModelRow(props: {
               props.onToggle();
             }
           }}
-          className="cursor-pointer truncate rounded-sm text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring"
+          className="min-w-0 cursor-pointer truncate rounded-sm text-left text-[13px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-ring"
           style={{
             color: props.isActive && props.showModelColor ? props.themeColor.hex : undefined,
           }}
         >
-          {getCleanModelName(props.model.name, props.activeTab ?? null)}
-        </NameTag>
+          <span title={props.model.name} className="block truncate pl-px">
+            {getCleanModelName(props.model.name, props.activeTab ?? null)}
+          </span>
+          {props.accountLabel && (
+            <span className="block truncate pl-px text-[11px] font-normal text-muted-foreground">
+              {props.accountLabel}
+            </span>
+          )}
+        </button>
         {(props.checked ?? props.isActive) ? (
           <CheckIcon aria-hidden="true" className="cm-item-check text-muted-foreground" />
         ) : null}

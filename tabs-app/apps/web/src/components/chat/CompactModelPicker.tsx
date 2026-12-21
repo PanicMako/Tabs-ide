@@ -24,6 +24,9 @@ import { useEnvironmentModelPreferences } from "../../hooks/useEnvironmentModelP
 import { applyCustomModelOrdering } from "../../modelOrdering";
 import { ComposerEffortBars, describeEffort } from "./ComposerEffortDisplay";
 import { getProviderSnapshot } from "../../providerModels";
+import { rankModelPickerSearch } from "@tabs/client-runtime/model-search";
+import { modelAccountBlock, modelAccountNotice, visibleAccountModels } from "./modelPickerCatalog";
+import { useModelPickerKeyboard } from "./useModelPickerKeyboard";
 import type { ProviderPickerKind } from "../../session-logic";
 import { Button, type buttonVariants } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -44,22 +47,6 @@ interface ModelRow {
   readonly provider: ProviderPickerKind;
   readonly slug: string;
   readonly name: string;
-}
-
-/** Plain text of the unavailable state of a provider, or null when it is usable. */
-function unavailableReason(provider: ServerProvider | undefined): string | null {
-  if (!provider) return "Unavailable";
-  if (!provider.enabled || provider.availability === "unavailable")
-    return provider.unavailableReason ?? "Disabled";
-  if (provider.capabilities?.agentSessions === "unsupported") return "Text generation only";
-  if (!provider.installed) return "Not installed";
-  if (
-    provider.status === "ready" &&
-    provider.auth.status !== "unauthenticated" &&
-    provider.auth.status !== "authenticated_unentitled"
-  )
-    return null;
-  return provider.auth.status === "unauthenticated" ? "Sign in" : "Unavailable";
 }
 
 /**
@@ -101,13 +88,11 @@ export const CompactModelPicker = memo(function CompactModelPicker(
   const triggerId = useId();
   const [tab, setTab] = useState<ProviderPickerKind | null>(null);
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const setOpen = (open: boolean) => {
     if (!open) {
       setTab(null);
       setQuery("");
-      setCursor(0);
     }
     (props.onOpenChange ?? setInternalOpen)(open);
   };
@@ -138,37 +123,42 @@ export const CompactModelPicker = memo(function CompactModelPicker(
       ?.name ?? props.model;
 
   const rows = useMemo<ReadonlyArray<ModelRow>>(() => {
-    const needle = query.trim().toLowerCase();
-    const sources = needle ? tabs.map((option) => option.value) : [shownProvider];
-    return sources.flatMap((provider) => {
+    const searching = Boolean(query.trim());
+    const sources = searching ? tabs.map((option) => option.value) : [shownProvider];
+    const candidates = sources.flatMap((provider) => {
       const options = props.modelOptionsByProvider[provider] ?? [];
       const preferences = providerModelPreferences[provider as ProviderInstanceId];
       const snapshot = getProviderSnapshot(props.providers, provider);
-      if (unavailableReason(snapshot)) return [];
-      const label = tabs.find((option) => option.value === provider)?.label;
-      const hidden = new Set(preferences?.hiddenModels);
-      const custom = new Set(
-        snapshot?.models.filter((model) => model.isCustom).map((model) => model.slug),
-      );
-      const visible = options.filter(
-        ({ slug }) =>
-          !hidden.has(slug) ||
-          custom.has(slug) ||
-          (provider === activeProvider && slug === props.model),
+      if (!snapshot || modelAccountBlock(snapshot)) return [];
+      const account = tabs.find((option) => option.value === provider);
+      const info = new Map(snapshot.models.map((model) => [model.slug, model]));
+      const visible = visibleAccountModels(
+        options.map((option) => info.get(option.slug) ?? option),
+        preferences?.hiddenModels,
+        provider === activeProvider ? props.model : undefined,
       );
       const ordered = preferences?.modelOrder.length
         ? applyCustomModelOrdering(visible, preferences.modelOrder)
         : visible;
-      return ordered
-        .filter(
-          (option) =>
-            !needle ||
-            [option.name, option.slug, label].some((value) =>
-              value?.toLowerCase().includes(needle),
-            ),
-        )
-        .map((option) => ({ provider, slug: option.slug, name: option.name }));
+      const favorites = new Set(preferences?.favoriteModels);
+      const mapped = ordered.map(({ slug, name }) => {
+        const model = info.get(slug);
+        return {
+          provider,
+          slug,
+          name,
+          driverKind: snapshot.driver,
+          providerDisplayName: [account?.label, snapshot.displayName].filter(Boolean).join(" "),
+          ...(model?.shortName ? { shortName: model.shortName } : {}),
+          ...(model?.subProvider ? { subProvider: model.subProvider } : {}),
+          isFavorite: favorites.has(slug),
+        };
+      });
+      return preferences?.favoritesFirst
+        ? mapped.toSorted((a, b) => Number(b.isFavorite) - Number(a.isFavorite))
+        : mapped;
     });
+    return searching ? rankModelPickerSearch(candidates, query, (model) => model) : candidates;
   }, [
     activeProvider,
     props.model,
@@ -197,7 +187,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(
   );
 
   const choose = (row: ModelRow, extend = false) => {
-    if (unavailableReason(getProviderSnapshot(props.providers, row.provider))) return;
+    if (modelAccountBlock(getProviderSnapshot(props.providers, row.provider))) return;
     if (extend && props.onToggleModel) {
       props.onToggleModel(row.provider, row.slug as ModelSlug);
       return;
@@ -217,6 +207,30 @@ export const CompactModelPicker = memo(function CompactModelPicker(
     ).hasAnyControls;
     if (!more || !props.onModelOptionsChange) setOpen(false);
   };
+
+  const showAccount = (id: ProviderPickerKind) => {
+    setTab(id);
+    setQuery("");
+  };
+  const onPickerKeyDown = useModelPickerKeyboard({
+    rail: "horizontal",
+    account: shownProvider,
+    accounts: tabs
+      .filter(({ value }) => !modelAccountBlock(getProviderSnapshot(props.providers, value)))
+      .map(({ value }) => value),
+    showAccount,
+    query,
+    openSearch: (initial) => {
+      setQuery(initial);
+      searchRef.current?.focus();
+    },
+    close: () => setOpen(false),
+    choose: (index, extend) => {
+      const row = rows[index];
+      if (row) choose(row, extend);
+    },
+  });
+  const notice = modelAccountNotice(getProviderSnapshot(props.providers, shownProvider));
 
   const openSignIn = (provider: ProviderPickerKind) => {
     setOpen(false);
@@ -304,6 +318,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(
         </span>
       </PopoverTrigger>
       <PopoverPopup
+        aria-label="Choose model"
         align="start"
         side="top"
         sideOffset={8}
@@ -311,12 +326,12 @@ export const CompactModelPicker = memo(function CompactModelPicker(
         className="cmp-popup"
         viewportClassName="!p-0"
       >
-        <div className="cmp" data-testid="compact-model-picker">
+        <div onKeyDownCapture={onPickerKeyDown} className="cmp" data-testid="compact-model-picker">
           {tabs.length > 1 ? (
             <div className="cmp-rail" role="tablist" aria-label="Provider">
               {tabs.map((option) => {
                 const Icon = PROVIDER_ICON_BY_PROVIDER[option.driver] ?? BotIcon;
-                const reason = unavailableReason(
+                const reason = modelAccountBlock(
                   getProviderSnapshot(props.providers, option.value),
                 );
                 const selected = !query && option.value === shownProvider;
@@ -325,6 +340,8 @@ export const CompactModelPicker = memo(function CompactModelPicker(
                     key={option.value}
                     type="button"
                     role="tab"
+                    data-picker-account={option.value}
+                    disabled={reason !== null && reason !== "Sign in"}
                     aria-selected={selected}
                     aria-label={reason ? `${option.label}, ${reason}` : option.label}
                     title={reason ? `${option.label}: ${reason}` : option.label}
@@ -332,11 +349,7 @@ export const CompactModelPicker = memo(function CompactModelPicker(
                     className="cmp-tab no-drag"
                     onClick={() => {
                       if (reason === "Sign in") openSignIn(option.value);
-                      else if (!reason) {
-                        setTab(option.value);
-                        setQuery("");
-                        setCursor(0);
-                      }
+                      else if (!reason) showAccount(option.value);
                     }}
                   >
                     <Icon
@@ -357,26 +370,15 @@ export const CompactModelPicker = memo(function CompactModelPicker(
             <SearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
             <input
               ref={searchRef}
+              data-picker-search
+              aria-controls={triggerId + "-results"}
               type="text"
               aria-label="Search models"
               placeholder="Search models"
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setCursor(0);
-              }}
+              onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "ArrowDown") {
-                  event.preventDefault();
-                  setCursor((value) => Math.min(rows.length - 1, value + 1));
-                } else if (event.key === "ArrowUp") {
-                  event.preventDefault();
-                  setCursor((value) => Math.max(0, value - 1));
-                } else if (event.key === "Enter") {
-                  event.preventDefault();
-                  const row = rows[cursor];
-                  if (row) choose(row, event.shiftKey);
-                }
+                if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation();
               }}
             />
           </label>
@@ -385,7 +387,13 @@ export const CompactModelPicker = memo(function CompactModelPicker(
               Shift-click or Shift+Enter to run in separate worktrees
             </p>
           )}
+          {!query && notice && (
+            <p role="status" className="px-3 py-1 text-xs text-muted-foreground">
+              {notice}
+            </p>
+          )}
           <ul
+            id={triggerId + "-results"}
             className="cmp-list"
             role="listbox"
             aria-label="Models"
@@ -412,9 +420,9 @@ export const CompactModelPicker = memo(function CompactModelPicker(
                       type="button"
                       role="option"
                       aria-selected={selected}
-                      data-active={index === cursor}
+                      data-picker-result
+                      data-active={index === 0 && Boolean(query)}
                       className="cmp-row no-drag"
-                      onMouseEnter={() => setCursor(index)}
                       onClick={(event) => choose(row, event.shiftKey)}
                       onKeyDown={(event) => {
                         if (event.shiftKey && event.key === "Enter" && props.onToggleModel) {

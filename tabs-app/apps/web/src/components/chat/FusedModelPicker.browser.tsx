@@ -3,7 +3,7 @@ import { type ModelSlug } from "@tabs/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
 import gsap from "gsap";
 import { expect, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { restoreThemeSnapshot, snapshotThemeState } from "../../hooks/useTheme";
 import { FusedModelPicker } from "./FusedModelPicker";
@@ -58,6 +58,176 @@ vi.mock("../../hooks/useSettings", () => ({
   useSettings: () => mockedSettings.value ?? DEFAULT_UNIFIED_SETTINGS,
   useUpdateSettings: () => ({ updateSettings: vi.fn() }),
 }));
+
+test("searches the current machine by account and slug, deduplicates and respects visibility", async () => {
+  const onSelect = vi.fn();
+  const onToggleModel = vi.fn();
+  const shared = {
+    slug: "local:org/model",
+    name: "Caf\u00e9 Pro",
+    capabilities: null,
+    isCustom: false,
+  };
+  const alternate = { ...shared, slug: "local:org/other", name: "Caf\u00e9 Small" };
+  const providers = [
+    makeTestServerProvider({ models: [shared, shared] }),
+    makeTestServerProvider({
+      instanceId: "codex_work",
+      driver: "codex",
+      displayName: "Studio",
+      models: [shared, alternate],
+    }),
+    makeTestServerProvider({
+      instanceId: "codex_empty",
+      driver: "codex",
+      displayName: "Blocked",
+      auth: { status: "unauthenticated" },
+      models: [shared],
+    }),
+  ];
+  mockedSettings.value = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerModelPreferences: {
+      codex: { hiddenModels: [shared.slug], modelOrder: [] },
+      codex_work: { hiddenModels: [shared.slug], modelOrder: [] },
+    },
+    pinnedModels: [
+      { provider: "codex_work", model: shared.slug },
+      { provider: "codex_empty", model: shared.slug },
+    ],
+  };
+  const view = await render(
+    <FusedModelPicker
+      provider="codex"
+      lockedProvider={null}
+      model={shared.slug}
+      providers={providers}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={onSelect}
+      onToggleModel={onToggleModel}
+      onModelOptionsChange={vi.fn()}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: /Café Pro/ }).click();
+    const pinned = page.getByRole("button", { name: "Pinned Models" });
+    await pinned.click();
+    await expect.element(page.getByText("No Pinned Models Yet")).toBeVisible();
+    await userEvent.keyboard("local:org/model");
+    const input = page.getByRole("textbox", { name: "Search models" });
+    await expect.element(input).toHaveValue("local:org/model");
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: /Café Pro.*Codex 1/ }))
+      .toBeVisible();
+    expect(document.querySelectorAll("[data-picker-result]")).toHaveLength(1);
+    await input.fill("studio Cafe\u0301");
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: /Café Small.*Studio 2/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(onToggleModel).toHaveBeenCalledExactlyOnceWith("codex_work", alternate.slug);
+    expect(onSelect).not.toHaveBeenCalled();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("codex_work", alternate.slug, undefined);
+  } finally {
+    await view.unmount();
+    mockedSettings.value = null;
+  }
+});
+
+test("moves focus across accounts, search and results and jumps by visible order", async () => {
+  const onSelect = vi.fn();
+  const model = { slug: "base", name: "Base", capabilities: null, isCustom: false };
+  const providers = [
+    makeTestServerProvider({ models: [model] }),
+    makeTestServerProvider({ instanceId: "claudeAgent", installed: false, models: [model] }),
+    makeTestServerProvider({
+      instanceId: "codex_work",
+      driver: "codex",
+      displayName: "Studio",
+      models: [
+        { ...model, subProvider: "First" },
+        { ...model, slug: "b", name: "Beta", subProvider: "Second" },
+        { ...model, slug: "c", name: "Gamma", subProvider: "First" },
+      ],
+    }),
+  ];
+  const view = await render(
+    <FusedModelPicker
+      provider="codex"
+      lockedProvider={null}
+      model="base"
+      providers={providers}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={onSelect}
+      onModelOptionsChange={vi.fn()}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: /Base/ }).click();
+    await userEvent.keyboard("{ArrowRight}");
+    const input = page.getByRole("textbox", { name: "Search models" });
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(page.getByRole("button", { name: "Codex 1", exact: true })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    const studio = page.getByRole("button", { name: "Studio 2", exact: true });
+    await expect.element(studio).toHaveFocus();
+    await userEvent.keyboard("{Enter}{ArrowRight}{Shift>}{Tab}{/Shift}");
+    await expect.element(studio).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}beta{ArrowLeft}");
+    await expect.element(input).toHaveFocus();
+    expect((input.element() as HTMLInputElement).selectionStart).toBe(3);
+    const mod = /Mac/i.test(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}{Shift>}{ArrowDown}{/Shift}{/${mod}}`);
+    await expect.element(page.getByRole("heading", { name: "Codex 1" })).toBeVisible();
+    await userEvent.keyboard(`{${mod}>}{Shift>}{ArrowDown}{/Shift}{/${mod}}`);
+    await expect.element(studio).toHaveAttribute("aria-pressed", "true");
+    await userEvent.keyboard(`{${mod}>}2{/${mod}}`);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("codex_work", "c", undefined);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("keeps a locked extra account isolated, even with an unavailable current selection", async () => {
+  const onSelect = vi.fn();
+  const model = { slug: "base", name: "Base", capabilities: null, isCustom: false };
+  const locked = "codex_work" as import("../../session-logic").ProviderPickerKind;
+  const view = await render(
+    <FusedModelPicker
+      provider={locked}
+      lockedProvider={locked}
+      model="retired-id"
+      providers={[
+        makeTestServerProvider({ models: [model] }),
+        makeTestServerProvider({
+          instanceId: locked,
+          driver: "codex",
+          displayName: "Studio",
+          availability: "unavailable",
+          unavailableReason: "Admin policy",
+          models: [model],
+        }),
+      ]}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={onSelect}
+      onModelOptionsChange={vi.fn()}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: /retired-id/ }).click();
+    await expect.element(page.getByText("Admin policy")).toBeVisible();
+    await userEvent.keyboard("base{Enter}");
+    await expect.element(page.getByText("No matching models found")).toBeVisible();
+    expect(onSelect).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
 
 test("returns the Fast Mode pull cord with a spring after activation and a canceled drag", async () => {
   const changeOptions = vi.fn();

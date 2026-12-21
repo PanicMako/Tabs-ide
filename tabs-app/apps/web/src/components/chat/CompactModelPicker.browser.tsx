@@ -69,6 +69,51 @@ function mount(onModel = vi.fn(), onOptions = vi.fn()) {
 }
 
 describe("CompactModelPicker", () => {
+  it("moves between search, the account rail and model rows without committing a composition", async () => {
+    const choose = vi.fn();
+    const extra = makeTestServerProvider({
+      instanceId: "team",
+      driver: "claudeAgent",
+      displayName: "Studio",
+      models: PROVIDERS[0]!.models,
+    });
+    await render(
+      <CompactModelPicker
+        provider="claudeAgent"
+        model="claude-opus-4-6"
+        lockedProvider={null}
+        providers={[...PROVIDERS, extra]}
+        modelOptionsByProvider={{ ...OPTIONS, [extra.instanceId]: OPTIONS.claudeAgent }}
+        onProviderModelChange={choose}
+      />,
+    );
+    await page.getByRole("button", { name: /Claude Opus/ }).click();
+    const input = page.getByRole("textbox", { name: "Search models" });
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{ArrowRight}");
+    const studio = page.getByRole("tab", { name: "Studio 2" });
+    await expect.element(studio).toHaveFocus();
+    await userEvent.keyboard("{Enter}{ArrowDown}");
+    await expect.element(input).toHaveFocus();
+    await expect.element(studio).toHaveAttribute("aria-selected", "true");
+    await input.fill("studio haiku");
+    input.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key: "Enter",
+        isComposing: true,
+      }),
+    );
+    expect(choose).not.toHaveBeenCalled();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("option", { name: /Haiku.*Studio 2/ })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(choose).toHaveBeenCalledExactlyOnceWith("team", "claude-haiku-4-5");
+  });
+
   it("extends a new draft from search without replacing the active account", async () => {
     const onToggleModel = vi.fn();
     const onModel = vi.fn();

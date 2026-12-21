@@ -8,6 +8,19 @@ Open the model name below your draft or type `/model`. Choose an account and a
 model. When you have several accounts for one provider, a small number beside
 the icon identifies the account. Hover over it to check its name.
 
+Type in the open picker to search all available accounts on this machine.
+Use a model ID or combine the account and model names, such as `Studio Opus`.
+The account appears with each match. Press **Enter** to choose the first
+match, or move through the results with the arrow keys.
+
+- **Shift+Tab** or **Left** in an empty search field returns to the accounts.
+  Move along the icons with the arrow keys and press **Enter** to open an
+  account. **Right** returns to search in the wide picker, **Down** in the
+  compact picker.
+- **Cmd+Shift+Up/Down** moves between accounts. **Cmd+1** through **Cmd+9**
+  choose a visible model in order. Use **Ctrl** instead of **Cmd** on
+  Windows and Linux. **Esc** closes the picker.
+
 A model or effort change on the current account applies to the next turn.
 Selecting another account leaves the current session available for pending
 questions and approvals. You can change your mind before sending. When you

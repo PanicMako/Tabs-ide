@@ -8,11 +8,11 @@ export type ThinkingModel = ServerProviderModel & {
 };
 
 /** Group only explicitly named variants whose native ID has the same level suffix. */
-export function groupNativeThinkingVariants(
-  models: ReadonlyArray<ThinkingModel>,
+export function groupNativeThinkingVariants<T extends ThinkingModel>(
+  models: ReadonlyArray<T>,
   selectedSlug: string,
-): ThinkingModel[] {
-  const families = new Map<string, ThinkingModel[]>();
+): Array<T & ThinkingModel> {
+  const families = new Map<string, T[]>();
   const keys = new Map<ThinkingModel, string>();
   for (const model of models) {
     const name = model.name.match(/^(.*?)\s*\((Low|Medium|High)\)$/i);
