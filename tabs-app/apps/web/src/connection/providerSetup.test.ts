@@ -87,3 +87,41 @@ it("fails closed on a connection that was already offline at bind time", async (
   expect(request).not.toHaveBeenCalled();
   expect(subscribeRpc).not.toHaveBeenCalled();
 });
+
+it("sends only the confirmed installer on the bound generation and drops late install events", async () => {
+  const { connection, generation, request, subscribeRpc, stop } = setup();
+  const input = { instanceId, accountVersion: "account-v1", installer: "vendor" as const };
+  const state = {
+    driver: "codex",
+    phase: "verifying",
+    operationId: "work-1",
+    downloadedBytes: 0,
+    totalBytes: null,
+    installedVersion: null,
+    version: null,
+    canRemove: false,
+    message: null,
+  };
+  request.mockResolvedValueOnce(state);
+  expect(await connection.install(input)).toEqual(state);
+  expect(request).toHaveBeenCalledWith(WS_METHODS.providerInstallStart, input, {
+    connectionGeneration: 12,
+    connectedOnly: true,
+  });
+  const change = vi.fn();
+  const fail = vi.fn();
+  connection.subscribeInstall({ instanceId }, change, fail);
+  const [method, read, decode, notify] = subscribeRpc.mock.calls[0]!;
+  expect(method).toBe(WS_METHODS.providerInstallSubscribe);
+  expect(read()).toEqual({ instanceId });
+  notify(decode(state));
+  generation.mockReturnValue(13);
+  notify(decode({ ...state, phase: "succeeded" }));
+  expect(change).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(fail).toHaveBeenCalledOnce();
+  await expect(connection.cancelInstall({ instanceId, operationId: "work-1" })).rejects.toThrow(
+    "connection",
+  );
+  expect(request).toHaveBeenCalledOnce();
+});

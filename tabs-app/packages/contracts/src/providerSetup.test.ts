@@ -3,9 +3,20 @@ import * as Schema from "effect/Schema";
 
 import {
   ProviderAuthInteraction,
+  ProviderInstallStartInput,
   ProviderAuthResponse,
   ProviderAuthState,
 } from "./providerSetup.ts";
+
+it("accepts an explicit installer and strips any client command or download URL", () => {
+  const decode = Schema.decodeUnknownSync(ProviderInstallStartInput);
+  const legacy = { instanceId: "codex" };
+  expect(decode(legacy)).toEqual(legacy);
+  const vendor = { ...legacy, installer: "vendor", accountVersion: "v1" };
+  expect(decode({ ...vendor, command: "extra", url: "https://example.invalid" })).toEqual(vendor);
+  expect(() => decode({ ...vendor, installer: "custom" })).toThrow();
+  expect(() => decode({ ...vendor, accountVersion: "" })).toThrow();
+});
 
 const decodeResponse = Schema.decodeUnknownSync(ProviderAuthResponse);
 const decodeState = Schema.decodeUnknownSync(ProviderAuthState);

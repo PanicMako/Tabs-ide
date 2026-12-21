@@ -69,6 +69,8 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
+      agy_cli_disable_auto_update: "false",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
       ANTIGRAVITY_HARNESS_PATH: "/wrong-version/harness",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -96,6 +98,9 @@ describe("Antigravity process environment", () => {
         CUSTOM_SETTING: "keep-this",
         GEMINI_HOME: profile.geminiHome,
         AGY_ACP_FORCE_FILE_STORAGE: "1",
+        AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        SSH_CONNECTION: "127.0.0.1 0 127.0.0.1 0",
         ANTIGRAVITY_HARNESS_PATH: "/release/harness",
         BROWSER: profile.browserCommand,
         PYTHONUNBUFFERED: "1",
@@ -161,6 +166,11 @@ describe("Antigravity process environment", () => {
     });
     expect(business.GEMINI_API_KEY).toBeUndefined();
     expect(business.GOOGLE_API_KEY).toBeUndefined();
+    for (const env of [business, geminiKey, vertexKey]) {
+      expect(env.SSH_CONNECTION).toBeUndefined();
+      expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+      expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+    }
   });
 
   it("writes the auth method and GCP block into the agent's settings.json", () => {

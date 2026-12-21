@@ -57,7 +57,7 @@ import type { ProviderDriver, ProviderInstance } from "../ProviderDriver.ts";
 import { withInstanceIdentity } from "./instanceIdentity.ts";
 import { codexHostEnvironment } from "../../policy/managedProviders.ts";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
-import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
+import { vendorProviderEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
@@ -157,7 +157,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
       const httpClient = yield* HttpClient.HttpClient;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const modelManifest = yield* ModelManifest.ModelManifest;
-      const instanceEnv = mergeProviderInstanceEnvironment(
+      const instanceEnv = yield* vendorProviderEnvironment(
         environment,
         codexHostEnvironment(serverSettings.managedPolicy, yield* HostProcessEnvironment),
       );

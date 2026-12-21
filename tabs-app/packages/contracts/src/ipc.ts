@@ -6,6 +6,7 @@ import type {
   ProviderAuthStartInput,
   ProviderAuthState,
   ProviderInstallCancelInput,
+  ProviderInstallStartInput,
   ProviderInstallState,
   ProviderSetupInput,
 } from "./providerSetup.ts";
@@ -2940,7 +2941,7 @@ export interface ProviderSetupConnection {
     onChange: (state: ProviderInstallState) => void,
     onError: () => void,
   ) => () => void;
-  install: (input: ProviderSetupInput) => Promise<ProviderInstallState>;
+  install: (input: ProviderInstallStartInput) => Promise<ProviderInstallState>;
   cancelInstall: (input: ProviderInstallCancelInput) => Promise<ProviderInstallState>;
 }
 

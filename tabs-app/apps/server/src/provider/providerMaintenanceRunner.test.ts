@@ -2,6 +2,7 @@ import { afterEach, describe, it, assert } from "@effect/vitest";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstallState,
   type ServerProvider,
   type ServerProviderUpdateState,
 } from "@tabs/contracts";
@@ -231,6 +232,21 @@ const makeTestRunner = (registry: ProviderRegistryShape) =>
     );
   });
 
+const managedState = (
+  operationId: string,
+  phase: ProviderInstallState["phase"],
+): ProviderInstallState => ({
+  driver: ProviderDriverKind.make("antigravity"),
+  operationId,
+  phase,
+  downloadedBytes: 0,
+  totalBytes: null,
+  version: "1.0.0",
+  installedVersion: phase === "succeeded" ? "1.0.0" : null,
+  canRemove: false,
+  message: null,
+});
+
 describe("providerMaintenanceRunner", () => {
   it.effect("waits for managed Antigravity installation to finish before reporting success", () => {
     let completed = false;
@@ -247,11 +263,11 @@ describe("providerMaintenanceRunner", () => {
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
     }).pipe(
       Effect.provideService(AntigravityInstallation, {
-        start: Effect.succeed({ phase: "downloading" }),
+        start: Effect.succeed(managedState("managed", "downloading")),
         changes: Stream.fromEffect(
           Effect.sync(() => {
             completed = true;
-            return { phase: "succeeded", installedVersion: "1.0.0" };
+            return managedState("managed", "succeeded");
           }),
         ),
       } as unknown as AntigravityInstallation["Service"]),
@@ -265,6 +281,35 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.effect("does not report a replacement installation as success", () =>
+    Effect.gen(function* () {
+      const provider = {
+        ...baseProvider,
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("antigravity"),
+      };
+      const { registry } = yield* makeRegistry(provider);
+      const updater = yield* makeTestRunner(registry);
+      const result = yield* updater.installProvider(provider.driver);
+      assert.equal(result.providers[0]?.updateState?.status, "failed");
+      assert.include(result.providers[0]?.updateState?.message ?? "", "replaced");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(AntigravityInstallation)({
+            managedDirectory: "/unused-managed-runtime",
+            start: Effect.succeed(managedState("first", "downloading")),
+            changes: Stream.succeed(managedState("second", "succeeded")),
+          }),
+          latestVersionHttpClient("1.0.0"),
+          mockSpawnerLayer(() => {
+            throw new Error("Unexpected shell");
+          }),
+        ),
+      ),
+    ),
+  );
 
   it.effect("runs the allowlisted provider update command and records success", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];

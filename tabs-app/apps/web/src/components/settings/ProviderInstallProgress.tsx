@@ -1,50 +1,54 @@
-import { ProviderInstallState, type ProviderInstanceId } from "@tabs/contracts";
-import { Schema } from "effect";
+import type { ProviderInstallState, ProviderInstanceId, ServerConfig } from "@tabs/contracts";
 import { LoaderIcon, CheckCircle2Icon, AlertCircleIcon, DownloadIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { createWsNativeApi, getWsTransport } from "~/wsNativeApi";
+import { bindProviderSetup } from "./providerSetupConnection";
 
 export function ProviderInstallProgress({
+  config,
   instanceId,
   onActiveChange,
   onComplete,
 }: {
+  config: ServerConfig;
   instanceId: ProviderInstanceId;
   onActiveChange: (active: boolean) => void;
   onComplete: () => void;
 }) {
   const [state, setState] = useState<ProviderInstallState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const callbacks = useRef({ onActiveChange, onComplete });
-  callbacks.current = { onActiveChange, onComplete };
+  const callbacks = useRef({ config, onActiveChange, onComplete });
+  callbacks.current = { config, onActiveChange, onComplete };
+  const machine = config.environment.environmentId;
   useEffect(() => {
-    let previousPhase: ProviderInstallState["phase"] | undefined;
-    if (!getWsTransport()) createWsNativeApi();
-    const transport = getWsTransport();
-    if (!transport) {
+    const binding = bindProviderSetup(callbacks.current.config);
+    let completed: string | null | undefined;
+    setState(null);
+    setError(null);
+    const lost = () => {
+      callbacks.current.onActiveChange(false);
       setError("Install progress is unavailable. Refresh providers to check the result.");
-      return;
-    }
-    const stop = transport.subscribeRpc(
-      "provider.install.subscribe",
-      () => ({ instanceId }),
-      Schema.decodeUnknownSync(ProviderInstallState),
+    };
+    if (!binding?.setup || binding.id !== machine) return lost();
+    const stop = binding.setup.subscribeInstall(
+      { instanceId },
       (next) => {
+        if (!binding.current() || next.driver !== "antigravity") return lost();
         setState(next);
         setError(null);
         const active = ["downloading", "extracting", "verifying"].includes(next.phase);
         callbacks.current.onActiveChange(active);
-        if (next.phase === "succeeded" && previousPhase !== "succeeded")
+        if (next.phase === "succeeded" && completed !== next.operationId) {
+          completed = next.operationId;
           callbacks.current.onComplete();
-        previousPhase = next.phase;
+        }
       },
-      () => setError("Install progress is unavailable. Refresh providers to check the result."),
+      lost,
     );
     return () => {
       stop();
       callbacks.current.onActiveChange(false);
     };
-  }, [instanceId]);
+  }, [instanceId, machine]);
 
   if (error)
     return (

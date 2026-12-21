@@ -11,6 +11,7 @@ import { CustomAgentProviders } from "./CustomAgentProviders";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
 import { getDriverOption } from "./providerDriverMeta";
 import { ProviderAccountEditButton } from "./ProviderAccountEditor";
+import { ProviderInstallButton } from "./ProviderInstallDialog";
 import { ProviderSignInButton, supportsProviderSignIn } from "./ProviderAccountDialog";
 
 /** Remotes are optional. Never fall back to local actions while a selected
@@ -112,6 +113,13 @@ function RemoteDefaults({
             value={account.value}
             onValueChange={setSelected}
           />
+          {live && (
+            <ProviderInstallButton
+              key={"install-" + account.value}
+              provider={live}
+              config={config}
+            />
+          )}
           {live && supportsProviderSignIn(live) && (
             <ProviderSignInButton
               key={account.value}

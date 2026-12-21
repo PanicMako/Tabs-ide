@@ -24,6 +24,7 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { AddProviderDialog } from "./AddProviderDialog";
 import { ProviderAccountEditButton } from "./ProviderAccountEditor";
+import { ProviderInstallButton } from "./ProviderInstallDialog";
 import { editableAccount, editAccount, type EditableAccount } from "./providerAccountEdit";
 import { instanceLoginCommand, providerSetupAccounts } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
@@ -329,6 +330,9 @@ export function CustomAgentProviders(props: {
                           ? "Manage ChatGPT"
                           : "Connect ChatGPT"}
                       </Button>
+                    )}
+                    {!denied && !isChatGpt && live && (
+                      <ProviderInstallButton config={props.serverConfig} provider={live} />
                     )}
                     {enabled && live && supportsProviderSignIn(live) && (
                       <ProviderSignInButton

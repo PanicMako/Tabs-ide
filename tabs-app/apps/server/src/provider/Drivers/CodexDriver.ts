@@ -66,7 +66,7 @@ import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { ManagedPolicy } from "../../policy/ManagedPolicy.ts";
 import { codexHostEnvironment } from "../../policy/managedProviders.ts";
 import { HostProcessEnvironment } from "@tabs/shared/hostProcess";
-import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
+import { vendorProviderEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makePackageManagedProviderMaintenanceResolver,
@@ -159,7 +159,7 @@ const LegacyCodexDriver: ProviderDriver<CodexSettings, any> = {
       const resetCreditCoordinator = yield* CodexResetCreditCoordinator;
       const httpClient = yield* HttpClient.HttpClient;
       const eventLoggers = yield* ProviderEventLoggers;
-      const instanceEnv = mergeProviderInstanceEnvironment(
+      const instanceEnv = yield* vendorProviderEnvironment(
         environment,
         codexHostEnvironment((yield* ManagedPolicy).summary, yield* HostProcessEnvironment),
       );

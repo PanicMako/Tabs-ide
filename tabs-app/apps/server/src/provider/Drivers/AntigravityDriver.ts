@@ -27,7 +27,7 @@ import {
 } from "../ProviderDriver.ts";
 import { buildServerProvider } from "../providerSnapshot.ts";
 import { makeProviderMaintenanceCapabilities } from "../providerMaintenance.ts";
-import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
+import { vendorProviderEnvironment } from "../ProviderInstanceEnvironment.ts";
 import { AntigravityInstallation } from "../AntigravityInstallation.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
@@ -77,7 +77,7 @@ const LegacyAntigravityDriver: ProviderDriver<AntigravitySettings, any> = {
       const path = yield* Path.Path;
       const serverConfig = yield* ServerConfig;
       const installation = yield* Effect.serviceOption(AntigravityInstallation);
-      const processEnv = mergeProviderInstanceEnvironment(environment);
+      const processEnv = yield* vendorProviderEnvironment(environment);
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER_KIND,
         instanceId,

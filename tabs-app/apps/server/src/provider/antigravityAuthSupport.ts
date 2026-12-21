@@ -70,6 +70,8 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+  "AGY_CLI_DISABLE_AUTO_UPDATE",
   "ANTIGRAVITY_HARNESS_PATH",
   "BROWSER",
   "PYTHONUNBUFFERED",
@@ -238,7 +240,17 @@ function antigravityEnvironment(
   return {
     ...environment,
     ...credential,
+    // Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+    // Older agy releases use the SSH hint to keep personal tokens in the account profile.
+    ...(auth.authMethod === "oauth-personal"
+      ? {
+          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        }
+      : {}),
     GEMINI_HOME: profile.geminiHome,
+    // The CLI treats "1" as false. Only the installer should replace the executing CLI.
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",

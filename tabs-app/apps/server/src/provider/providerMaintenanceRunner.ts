@@ -684,6 +684,25 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const reason = disallowedDriverReason(policy, provider);
     if (reason !== undefined) return yield* new ServerProviderUpdateError({ provider, reason });
+    const owner = Option.isSome(instances)
+      ? yield* instances.value.getInstance(instanceId)
+      : undefined;
+    if (Option.isSome(instances) && owner?.driverKind !== provider) {
+      return yield* new ServerProviderUpdateError({
+        provider,
+        reason: "The provider account changed. Reopen setup.",
+      });
+    }
+    const verifyOwner = Effect.gen(function* () {
+      if (Option.isNone(instances)) return;
+      const denial = yield* instances.value.policyDenial?.(instanceId) ?? Effect.succeed(undefined);
+      if (denial || (yield* instances.value.getInstance(instanceId)) !== owner) {
+        return yield* new ServerProviderUpdateError({
+          provider,
+          reason: denial ?? "The provider account changed while the installation was queued.",
+        });
+      }
+    });
     const managedAntigravity = (provider as unknown as string) === "antigravity";
     const command = resolveInstallCommand(provider);
     if (!managedAntigravity && !command) {
@@ -735,13 +754,21 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   reason: "The managed Antigravity installer is unavailable in this environment.",
                 });
               }
+              yield* verifyOwner;
               let installedState = yield* antigravityInstallation.value.start;
               if (
                 installedState.phase === "downloading" ||
                 installedState.phase === "extracting" ||
                 installedState.phase === "verifying"
               ) {
+                const operationId = installedState.operationId;
+                if (!operationId)
+                  return yield* new ServerProviderUpdateError({
+                    provider,
+                    reason: "Antigravity did not start an installation.",
+                  });
                 const completed = yield* antigravityInstallation.value.changes.pipe(
+                  Stream.takeWhile((state) => state.operationId === operationId),
                   Stream.filter(
                     (state) =>
                       state.phase === "succeeded" ||
@@ -751,6 +778,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Stream.runHead,
                   Effect.timeoutOption(Duration.millis(UPDATE_TIMEOUT_MS)),
                 );
+                if (Option.isSome(completed) && Option.isNone(completed.value)) {
+                  return yield* new ServerProviderUpdateError({
+                    provider,
+                    reason: "Antigravity installation was replaced. Refresh and try again.",
+                  });
+                }
                 if (Option.isNone(completed) || Option.isNone(completed.value)) {
                   return yield* new ServerProviderUpdateError({
                     provider,
@@ -765,6 +798,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   reason: installedState.message ?? "Antigravity installation did not succeed.",
                 });
               }
+              yield* verifyOwner;
+              (yield* CommandResolutionCache).clear();
               const providers = yield* providerRegistry.refreshInstance(instanceId);
               const installed =
                 installedState.phase === "succeeded" &&
@@ -788,7 +823,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
             const result = yield* ProviderInstallationGate.updateWhenGated(
               [instanceId],
-              runMaintenanceCommand(command!.executable, command!.args),
+              verifyOwner.pipe(
+                Effect.andThen(runMaintenanceCommand(command!.executable, command!.args)),
+              ),
             );
             const finishedAt = yield* nowIso;
             if (result.timedOut || result.exitCode !== 0) {
@@ -805,6 +842,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               );
             }
 
+            yield* verifyOwner;
+            (yield* CommandResolutionCache).clear();
             const providers = yield* providerRegistry.refreshInstance(instanceId);
             const installed = providers.some(
               (candidate) =>
@@ -846,7 +885,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       },
     );
 
-    return yield* commandCoordinator
+    const operation = yield* commandCoordinator
       .withCommandLock({
         targetKey,
         lockKey: managedAntigravity ? "antigravity-managed-runtime" : command!.lockKey,
@@ -862,7 +901,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               })
             : error,
         ),
+        Effect.forkIn(scope),
       );
+    return yield* Fiber.join(operation);
   });
 
   return ProviderMaintenanceRunner.of({

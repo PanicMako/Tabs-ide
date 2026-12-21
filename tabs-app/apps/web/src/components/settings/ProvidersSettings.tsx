@@ -8,6 +8,8 @@ import { CodexAccountDialog } from "./CodexAccountDialog";
 import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
 import { ProviderSignInButton, supportsProviderSignIn } from "./ProviderAccountDialog";
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
+import { useProviderInstaller } from "./ProviderInstallDialog";
+import { vendorDriver } from "./providerInstallPlan";
 import { ProviderDirectory } from "./ProviderDirectory";
 import { applyProviderOrder, isCustomProviderOrder } from "./providerOrder";
 import { ProviderAccountsByMachine } from "./ProviderAccountsByMachine";
@@ -422,6 +424,30 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const { providerModelPreferences } = useEnvironmentModelPreferences(props.environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(props.environmentId);
   const serverConfig = useServerConfig();
+  const installer = useProviderInstaller(serverConfig);
+  function installProvider(
+    provider: ProviderSettingsKey,
+    live: ServerProvider | undefined,
+    name: string,
+    command: string,
+  ) {
+    if (
+      !serverConfig?.canManageProviders ||
+      !live ||
+      live.driver !== provider ||
+      live.instanceId !== provider
+    )
+      return;
+    if (vendorDriver(provider)) installer.open(live);
+    else
+      startProviderAction({
+        provider,
+        providerInstanceId: live.instanceId,
+        providerName: name,
+        command,
+        kind: "install",
+      });
+  }
   const policy = serverConfig?.managedPolicy;
   const allowedDrivers = policy?.limits?.providers?.allowedDrivers;
   const serverProviders =
@@ -644,6 +670,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
 
   return (
     <div className="providers-page space-y-5">
+      {installer.dialog}
       <div data-slot="settings-page-header">
         <div className="flex items-start justify-between">
           <div className="space-y-1.5">
@@ -770,11 +797,19 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                         : action.label,
                     disabled:
                       providerActionBusy ||
+                      (action.kind === "install" && !serverConfig?.canManageProviders) ||
                       (card.provider === "antigravity" && antigravityInstalling),
                     onClick: () => {
                       setOpenProviderDetails(() => ({ [card.provider]: true }));
                       setProviderViews((views) => ({ ...views, [card.provider]: "connection" }));
-                      if (action.command) {
+                      if (action.command && action.kind === "install") {
+                        installProvider(
+                          card.provider,
+                          card.liveProvider,
+                          card.title,
+                          action.command,
+                        );
+                      } else if (action.command) {
                         startProviderAction({
                           provider: card.provider,
                           providerInstanceId:
@@ -987,15 +1022,16 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           className="h-7 gap-1.5 px-2.5 text-xs cursor-pointer"
                           disabled={
                             providerActionBusy ||
+                            !serverConfig?.canManageProviders ||
                             (providerCard.provider === "antigravity" && antigravityInstalling)
                           }
                           onClick={() =>
-                            startProviderAction({
-                              provider: providerCard.provider,
-                              providerName: providerDisplayName,
-                              command: providerCard.installCommand!,
-                              kind: "install",
-                            })
+                            installProvider(
+                              providerCard.provider,
+                              providerCard.liveProvider,
+                              providerDisplayName,
+                              providerCard.installCommand!,
+                            )
                           }
                         >
                           {providerCard.provider === "antigravity" && antigravityInstalling ? (
@@ -1432,8 +1468,11 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           </div>
                         )}
                       </div>
-                      {providerCard.provider === "antigravity" && providerCard.liveProvider ? (
+                      {providerCard.provider === "antigravity" &&
+                      providerCard.liveProvider &&
+                      serverConfig?.canManageProviders ? (
                         <ProviderInstallProgress
+                          config={serverConfig}
                           instanceId={providerCard.liveProvider.instanceId}
                           onActiveChange={setAntigravityInstalling}
                           onComplete={refreshProviders}

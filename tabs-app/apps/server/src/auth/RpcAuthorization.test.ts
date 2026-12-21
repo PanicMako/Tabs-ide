@@ -243,6 +243,7 @@ it.effect(
         WS_METHODS.codexAuthCallbackSubscribe,
         WS_METHODS.providerInstallStart,
         WS_METHODS.providerInstallCancel,
+        WS_METHODS.providerInstallSubscribe,
         WS_METHODS.providerInstallRemove,
       ]) {
         expect(RpcAuthorization.requiresProviderManagement(tag, {}), tag).toBe(true);

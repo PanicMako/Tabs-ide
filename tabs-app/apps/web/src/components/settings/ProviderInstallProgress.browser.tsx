@@ -1,5 +1,10 @@
 import "../../index.css";
-import { ProviderInstanceId, ProviderDriverKind, type ProviderInstallState } from "@tabs/contracts";
+import {
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type ProviderInstallState,
+  type ServerConfig,
+} from "@tabs/contracts";
 import { beforeEach, expect, test, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
@@ -8,17 +13,16 @@ const stream = vi.hoisted(() => ({
   receive: null as ((state: ProviderInstallState) => void) | null,
   stop: vi.fn(),
 }));
-vi.mock("~/wsNativeApi", () => ({
-  createWsNativeApi: vi.fn(),
-  getWsTransport: () => ({
-    subscribeRpc: (
-      _method: string,
-      _input: unknown,
-      _decode: unknown,
-      receive: (state: ProviderInstallState) => void,
-    ) => {
-      stream.receive = receive;
-      return stream.stop;
+const config = { environment: { environmentId: "here" } } as unknown as ServerConfig;
+vi.mock("./providerSetupConnection", () => ({
+  bindProviderSetup: () => ({
+    id: "here",
+    current: () => true,
+    setup: {
+      subscribeInstall: (_input: unknown, receive: (state: ProviderInstallState) => void) => {
+        stream.receive = receive;
+        return stream.stop;
+      },
     },
   }),
 }));
@@ -43,6 +47,7 @@ test("restores download progress and shows verification and terminal failure", a
   const complete = vi.fn();
   const screen = await render(
     <ProviderInstallProgress
+      config={config}
       instanceId={ProviderInstanceId.makeUnsafe("antigravity")}
       onActiveChange={active}
       onComplete={complete}
@@ -66,6 +71,7 @@ test("uses indeterminate progress when size is unknown and refreshes once on suc
   const complete = vi.fn();
   const screen = await render(
     <ProviderInstallProgress
+      config={config}
       instanceId={ProviderInstanceId.makeUnsafe("antigravity")}
       onActiveChange={vi.fn()}
       onComplete={complete}

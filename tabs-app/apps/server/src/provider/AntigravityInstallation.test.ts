@@ -1,9 +1,11 @@
+// Launcher and update fixtures adapted from T3 Code, Copyright (c) 2026 T3 Tools Inc. (MIT).
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   HostProcessArchitecture,
   HostProcessEnvironment,
   HostProcessExecutablePath,
+  HostProcessHomeDirectory,
   HostProcessPlatform,
 } from "@tabs/shared/hostProcess";
 import * as Deferred from "effect/Deferred";
@@ -19,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
 import * as NodeChildProcess from "node:child_process";
@@ -36,6 +39,7 @@ import {
 import { ANTIGRAVITY_AUTH_BROWSER_MARKER } from "./antigravityAuthSupport.ts";
 import type { AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
 import type { AntigravityReleaseAsset } from "./antigravityRelease.ts";
+import { BUNDLED_MODEL_MANIFEST, ModelManifest, type ModelManifestData } from "./ModelManifest.ts";
 
 const serverContents = "antigravity runtime\n";
 const harnessContents = "local harness\n";
@@ -144,6 +148,42 @@ const writeRelease = Effect.fn("test.writeAntigravityRelease")(function* (
   }
 });
 
+const writeManagedCli = Effect.fn("test.writeManagedAntigravityCli")(function* (
+  root: string,
+  version: string,
+  releaseId = previousReleaseId,
+  name = "agy.exe",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = path.join(root, "versions", releaseId);
+  const executablePath = path.join(directory, name);
+  yield* fs.makeDirectory(directory, { recursive: true });
+  yield* fs.writeFileString(executablePath, cliContents, { mode: 0o755 });
+  yield* fs.writeFileString(
+    path.join(directory, ".install-complete.json"),
+    encodeJsonString({
+      releaseId,
+      version,
+      executable: { name, bytes: Buffer.byteLength(cliContents) },
+      harness: null,
+    }),
+  );
+  yield* fs.writeFileString(path.join(root, "active.json"), encodeJsonString({ releaseId }));
+  return executablePath;
+});
+
+const withPolicy = (status: "broken" | "unsupported"): ModelManifestData => ({
+  ...BUNDLED_MODEL_MANIFEST,
+  compatibility: [
+    {
+      driver: "antigravity",
+      t3CodeRange: ">=0.0.42",
+      ranges: [{ range: ">=1.5.7", status }],
+    },
+  ],
+});
+
 interface HarnessOptions {
   readonly baseDir?: string;
   readonly asset?: AntigravityReleaseAsset | AntigravityCliReleaseAsset | null;
@@ -157,6 +197,9 @@ interface HarnessOptions {
   readonly fileSystem?: FileSystem.FileSystem;
   readonly validate?: AntigravityInstallationOptions["validate"];
   readonly useDefaultValidation?: boolean;
+  readonly channel?: () => string | null;
+  readonly updateChecksEnabled?: Effect.Effect<boolean>;
+  readonly manifest?: Effect.Effect<ModelManifestData>;
 }
 
 const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
@@ -194,7 +237,8 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   });
   const installation = yield* makeAntigravityInstallation({
     baseDir,
-    releaseAsset: asset,
+    ...(options.channel ? {} : { releaseAsset: asset }),
+    ...(options.updateChecksEnabled ? { updateChecksEnabled: options.updateChecksEnabled } : {}),
     ...(options.useDefaultValidation
       ? {}
       : {
@@ -208,11 +252,37 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     Effect.provideService(HostProcessPlatform, platform),
     Effect.provideService(HostProcessArchitecture, "x64"),
     Effect.provideService(HostProcessEnvironment, { PATH: options.path ?? "" }),
+    Effect.provideService(HostProcessHomeDirectory, baseDir),
+    Effect.provideService(ModelManifest, {
+      current: options.manifest ?? Effect.succeed(BUNDLED_MODEL_MANIFEST),
+      refresh: Effect.succeed(BUNDLED_MODEL_MANIFEST),
+      forceRefresh: Effect.succeed(BUNDLED_MODEL_MANIFEST),
+      refreshInBackground: Effect.void,
+    }),
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
         Effect.sync(() => {
           requests.push(request.url);
+          if (request.url.includes("/manifests/")) {
+            const version = options.channel?.();
+            if (!version)
+              return HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }));
+            const target =
+              platform === "win32"
+                ? "windows-x64/cli_windows_x64.exe"
+                : "linux-x64/cli_linux_x64.tar.gz";
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                encodeJsonString({
+                  version,
+                  url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${version}-123/${target}`,
+                  sha512: cliReleaseAsset(archive, platform).sha512,
+                }),
+              ),
+            );
+          }
           const response = HttpClientResponse.fromWeb(
             request,
             new Response(null, {
@@ -229,10 +299,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
           return Object.defineProperty(response, "stream", {
             value:
               options.body ??
-              Stream.make(
-                archive.subarray(0, 31),
-                archive.subarray(31, 149),
-                archive.subarray(149),
+              Stream.fromIterable(
+                [archive.subarray(0, 31), archive.subarray(31, 149), archive.subarray(149)].filter(
+                  (chunk) => chunk.byteLength > 0,
+                ),
               ),
           });
         }),
@@ -265,6 +335,449 @@ const expectPreviousRelease = Effect.fn("test.expectPreviousAntigravityRelease")
 });
 
 it.layer(NodeServices.layer)("Antigravity installation", (it) => {
+  it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
+    "prefers a verified agy, preserving launcher names and skipping incompatible earlier entries",
+    () =>
+      Effect.gen(function* () {
+        let blocked = false;
+        const { installation, fs, path, baseDir } = yield* makeHarness({
+          previous: true,
+          manifest: Effect.sync(() => (blocked ? withPolicy("broken") : BUNDLED_MODEL_MANIFEST)),
+        });
+        const first = path.join(baseDir, "first");
+        const second = path.join(baseDir, 'cli" ');
+        const launcher = path.join(second, "agy");
+        const target = path.join(second, "mise");
+        yield* fs.makeDirectory(first);
+        yield* fs.makeDirectory(second);
+        const env = { PATH: `${first}:${second}`, HOME: baseDir, GITHUB_TOKEN: "sensitive" };
+        yield* fs.writeFileString(path.join(first, "agy"), "#!/bin/sh\nprintf '1.5.0\\n'\n", {
+          mode: 0o755,
+        });
+        yield* fs.writeFileString(
+          target,
+          `#!/bin/sh
+printf '%s|%s|%s\\n' "$*" "$AGY_CLI_DISABLE_AUTO_UPDATE" "$GITHUB_TOKEN" >> "$HOME/probes"
+case "$*" in
+  --version) printf 'v1.5.18\\n';;
+  'acp --help') exit 0;;
+  *) exit 1;;
+esac
+`,
+          { mode: 0o755 },
+        );
+        yield* fs.symlink(target, launcher);
+        expect(yield* installation.resolveCompatiblePath(env)).toMatchObject({
+          executablePath: launcher,
+          harnessPath: null,
+          version: "1.5.18",
+          source: "path",
+          managedVersionDirectory: null,
+        });
+        expect(yield* installation.resolve(undefined, env)).toMatchObject({
+          executablePath: launcher,
+          source: "path",
+        });
+        // The successful launcher result is cached, but the current compatibility policy is not.
+        blocked = true;
+        expect(yield* installation.resolveCompatiblePath(env)).toBeNull();
+        expect(yield* installation.resolve(undefined, env)).toMatchObject({
+          source: "managed",
+          version: previousVersion,
+        });
+        expect(yield* fs.readFileString(path.join(baseDir, "probes"))).toBe(
+          "--version|true|\nacp --help|true|\n",
+        );
+        expect(yield* installation.resolve(launcher, env)).toMatchObject({
+          executablePath: launcher,
+          source: "override",
+          version: null,
+        });
+        expect(yield* installation.resolve("agy", env)).toMatchObject({
+          source: "override",
+          executablePath: path.join(first, "agy"),
+        });
+        yield* installation.remove();
+        expect(yield* installation.resolve(undefined, env).pipe(Effect.flip)).toMatchObject({
+          operation: "resolve",
+        });
+        expect((yield* installation.state).canRemove).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
+    "scopes launcher probes to the effective environment, expires shims, and discovers user installs",
+    () =>
+      Effect.gen(function* () {
+        const { installation, fs, path, baseDir } = yield* makeHarness();
+        const directory = path.join(baseDir, ".local", "bin");
+        const other = path.join(baseDir, "other");
+        const alias = path.join(directory, "agy");
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.makeDirectory(other);
+        yield* fs.writeFileString(
+          alias,
+          `#!/bin/sh
+case "$*" in
+  --version) read -r version < "$HOME/version"; printf '%s\\n' "$version";;
+  'acp --help') exit 0;;
+  *) exit 1;;
+esac
+`,
+          { mode: 0o755 },
+        );
+        const env = { PATH: other, HOME: baseDir };
+        const versionPath = path.join(baseDir, "version");
+        yield* fs.writeFileString(versionPath, "1.5.6\n");
+        yield* fs.writeFileString(path.join(other, "version"), "1.5.8\n");
+        expect(yield* installation.resolveCompatiblePath({ PATH: "", HOME: baseDir })).toBeNull();
+        expect(yield* installation.resolveCompatiblePath(env)).toMatchObject({
+          executablePath: alias,
+          version: "1.5.6",
+        });
+        expect(
+          yield* installation.resolveCompatiblePath({ PATH: directory, HOME: other }),
+        ).toMatchObject({ version: "1.5.8" });
+        yield* fs.writeFileString(versionPath, "1.5.9\n");
+        expect((yield* installation.resolveCompatiblePath(env))?.version).toBe("1.5.6");
+        yield* TestClock.adjust("5 minutes");
+        expect((yield* installation.resolveCompatiblePath(env))?.version).toBe("1.5.9");
+        yield* fs.writeFileString(versionPath, "1.5.0\n");
+        yield* installation.invalidateUpdateCheck;
+        expect(yield* installation.resolveCompatiblePath(env)).toBeNull();
+        expect(yield* fs.exists(installation.managedDirectory)).toBe(false);
+        expect(yield* fs.exists(path.join(baseDir, "tools", "antigravity-local-probe.json"))).toBe(
+          false,
+        );
+      }),
+  );
+
+  it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
+    "rejects a managed executable symlink and an agy without ACP support",
+    () =>
+      Effect.gen(function* () {
+        const { installation, fs, path, baseDir } = yield* makeHarness();
+        const managed = yield* writeManagedCli(
+          installation.managedDirectory,
+          "1.5.15",
+          previousReleaseId,
+          "antigravity",
+        );
+        const alias = path.join(baseDir, "agy");
+        const env = { PATH: baseDir };
+        yield* fs.symlink(managed, alias);
+        expect(yield* installation.resolveCompatiblePath(env)).toBeNull();
+        expect((yield* installation.resolve(undefined, env)).source).toBe("managed");
+        yield* fs.remove(alias);
+        yield* fs.writeFileString(
+          alias,
+          "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf '1.5.8\\n'\n",
+          { mode: 0o755 },
+        );
+        expect(yield* installation.resolveCompatiblePath(env)).toBeNull();
+        expect((yield* installation.resolve(undefined, env)).source).toBe("managed");
+        yield* fs.writeFileString(alias, "#!/bin/sh\nprintf '%020000d1.5.9\\n' 0\n", {
+          mode: 0o755,
+        });
+        expect(yield* installation.resolveCompatiblePath(env)).toBeNull();
+      }),
+  );
+
+  it.effect(
+    "coalesces hourly release checks, respects settings, and refreshes on explicit install",
+    () =>
+      Effect.gen(function* () {
+        let enabled = false;
+        const archive = Buffer.from(cliContents);
+        const { installation, requests } = yield* makeHarness({
+          channel: () => "1.5.7",
+          platform: "win32",
+          archive,
+          updateChecksEnabled: Effect.sync(() => enabled),
+        });
+        yield* installation.checkForUpdate;
+        expect(requests).toEqual([]);
+        enabled = true;
+        yield* Effect.all([installation.checkForUpdate, installation.checkForUpdate], {
+          concurrency: "unbounded",
+        });
+        expect(requests).toHaveLength(1);
+        expect(yield* installation.state).toMatchObject({
+          version: "1.5.7",
+          installedVersion: null,
+          canRemove: false,
+        });
+        yield* TestClock.adjust("59 minutes");
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(1);
+        yield* TestClock.adjust("1 minute");
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(2);
+        yield* installation.invalidateUpdateCheck;
+        yield* installation.checkForUpdate;
+        expect(requests).toHaveLength(3);
+        expect(yield* installation.startUpdate("1.5.7").pipe(Effect.flip)).toMatchObject({
+          operation: "update",
+        });
+        enabled = false;
+        yield* installation.start;
+        expect(yield* terminalState(installation)).toMatchObject({
+          phase: "succeeded",
+          version: "1.5.7",
+          installedVersion: "1.5.7",
+          source: "managed",
+        });
+        expect(requests.filter((url) => url.includes("storage.googleapis.com"))).toHaveLength(1);
+        expect(requests.at(-2)).toContain("/manifests/");
+      }),
+  );
+
+  it.effect("does not offer to remove an empty versions directory", () =>
+    Effect.gen(function* () {
+      const { installation, fs, path } = yield* makeHarness({
+        updateChecksEnabled: Effect.succeed(false),
+      });
+      yield* fs.makeDirectory(path.join(installation.managedDirectory, "versions"), {
+        recursive: true,
+      });
+      yield* installation.checkForUpdate;
+      expect((yield* installation.state).canRemove).toBe(false);
+    }),
+  );
+
+  it.effect("rechecks the offered version and active installation before starting an update", () =>
+    Effect.gen(function* () {
+      let version: string | null = "1.5.7";
+      const { installation, requests, fs, path } = yield* makeHarness({
+        channel: () => version,
+        platform: "win32",
+        archive: Buffer.from(cliContents),
+      });
+      const initial = yield* writeManagedCli(installation.managedDirectory, "1.5.4");
+      yield* installation.checkForUpdate;
+      expect(yield* installation.state).toMatchObject({
+        version: "1.5.7",
+        installedVersion: "1.5.4",
+        source: "managed",
+        executablePath: initial,
+      });
+      version = "1.5.8";
+      expect(yield* installation.startUpdate("1.5.7").pipe(Effect.flip)).toMatchObject({
+        operation: "update",
+      });
+      expect((yield* installation.state).version).toBe("1.5.8");
+      version = null;
+      expect(yield* installation.startUpdate("1.5.8").pipe(Effect.flip)).toMatchObject({
+        operation: "update",
+      });
+      version = "1.5.8";
+      yield* writeManagedCli(installation.managedDirectory, "1.5.5", "2".repeat(64));
+      expect(yield* installation.startUpdate("1.5.8").pipe(Effect.flip)).toMatchObject({
+        operation: "update",
+      });
+      expect(requests.every((url) => url.includes("/manifests/"))).toBe(true);
+      yield* installation.startUpdate("1.5.8");
+      const updated = yield* terminalState(installation);
+      expect(updated).toMatchObject({
+        phase: "succeeded",
+        installedVersion: "1.5.8",
+        source: "managed",
+      });
+      expect(updated.executablePath).toBe((yield* installation.resolve()).executablePath);
+      expect(yield* installation.startUpdate("1.5.8").pipe(Effect.flip)).toMatchObject({
+        operation: "update",
+      });
+      expect(requests.filter((url) => url.includes("storage.googleapis.com"))).toHaveLength(1);
+      yield* fs.remove(path.join(installation.managedDirectory, "active.json"));
+      yield* installation.checkForUpdate;
+      expect(yield* installation.state).toMatchObject({
+        installedVersion: null,
+        source: null,
+        executablePath: null,
+        canRemove: true,
+      });
+      yield* fs.remove(installation.managedDirectory, { recursive: true });
+      yield* installation.checkForUpdate;
+      expect((yield* installation.state).canRemove).toBe(false);
+    }),
+  );
+
+  it.effect.each([null, "1.5.6", "1.5.7"])(
+    "never downgrades a managed CLI when the release channel returns %s",
+    (channel) =>
+      Effect.gen(function* () {
+        const { installation, requests, validations } = yield* makeHarness({
+          channel: () => channel,
+          platform: "win32",
+        });
+        const existing = yield* writeManagedCli(installation.managedDirectory, "1.5.7");
+        yield* installation.checkForUpdate;
+        expect(yield* installation.state).toMatchObject({
+          version: "1.5.7",
+          installedVersion: "1.5.7",
+          executablePath: existing,
+        });
+        expect(yield* installation.start).toMatchObject({ phase: "verifying", version: "1.5.7" });
+        expect(yield* terminalState(installation)).toMatchObject({
+          phase: "succeeded",
+          installedVersion: "1.5.7",
+        });
+        expect(requests.every((url) => url.includes("/manifests/"))).toBe(true);
+        expect(validations.map((value) => value.executable.executablePath)).toEqual([existing]);
+      }),
+  );
+
+  it.effect.each(["broken", "unsupported"] as const)(
+    "prevents activation and reuse when a release becomes %s during validation",
+    (status) =>
+      Effect.gen(function* () {
+        let withdrawn = false;
+        const { installation, requests } = yield* makeHarness({
+          channel: () => "1.5.7",
+          platform: "win32",
+          archive: Buffer.from(cliContents),
+          manifest: Effect.sync(() => (withdrawn ? withPolicy(status) : BUNDLED_MODEL_MANIFEST)),
+          validate: () =>
+            Effect.sync(() => {
+              withdrawn = true;
+            }),
+        });
+        const existing = yield* writeManagedCli(installation.managedDirectory, "1.5.6");
+        yield* installation.checkForUpdate;
+        yield* installation.startUpdate("1.5.7");
+        expect(yield* terminalState(installation)).toMatchObject({
+          phase: "failed",
+          version: "1.5.6",
+          installedVersion: "1.5.6",
+          executablePath: existing,
+        });
+        expect((yield* installation.resolve()).executablePath).toBe(existing);
+        expect((yield* installation.compatibility("1.5.7"))?.status).toBe(status);
+        expect(yield* installation.startUpdate("1.5.7").pipe(Effect.flip)).toMatchObject({
+          operation: "update",
+        });
+        yield* writeManagedCli(installation.managedDirectory, "1.5.9", "2".repeat(64));
+        yield* installation.checkForUpdate;
+        expect(yield* installation.state).toMatchObject({
+          installedVersion: "1.5.9",
+          version: null,
+        });
+        expect(yield* installation.resolve().pipe(Effect.flip)).toMatchObject({
+          operation: "resolve",
+        });
+        expect(yield* installation.start.pipe(Effect.flip)).toMatchObject({ operation: "start" });
+        expect(requests.filter((url) => url.includes("storage.googleapis.com"))).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "times out a hung Windows agy, then rechecks persisted native versions against current policy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-agy-probe-" });
+        const executable = path.join(baseDir, "agy.EXE");
+        const env = {
+          Path: `"${baseDir}"`,
+          PathExt: ".EXE;.CMD",
+          GITHUB_TOKEN: "fixture-private-token",
+        };
+        yield* fs.writeFileString(executable, "native executable");
+        const entered = yield* Deferred.make<void>();
+        const calls: string[] = [];
+        let blocked = false;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected pipeline");
+            calls.push(command.args.join(" "));
+            expect(command.options.forceKillAfter).toBe("1 second");
+            expect(command.options.env?.GITHUB_TOKEN).toBeUndefined();
+            expect(command.options.extendEnv).toBe(false);
+            const hung = calls.length === 1;
+            if (hung) yield* Deferred.succeed(entered, undefined);
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(987),
+              stdin: Sink.drain,
+              stdout: hung ? Stream.never : Stream.make(new TextEncoder().encode("1.5.9\n")),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              exitCode: hung ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              isRunning: Effect.succeed(hung),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+        const service = makeHarness({
+          baseDir,
+          platform: "win32",
+          manifest: Effect.sync(() =>
+            blocked ? withPolicy("unsupported") : BUNDLED_MODEL_MANIFEST,
+          ),
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const first = (yield* service).installation;
+        const hung = yield* first.resolveCompatiblePath(env).pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* Fiber.join(hung)).toBeNull();
+        yield* TestClock.adjust("59 seconds");
+        expect(yield* first.resolveCompatiblePath(env)).toBeNull();
+        expect(calls).toEqual(["--version"]);
+        yield* TestClock.adjust("1 second");
+        expect(yield* first.resolveCompatiblePath(env)).toMatchObject({
+          version: "1.5.9",
+          source: "path",
+        });
+        const cache = yield* fs.readFileString(
+          path.join(baseDir, "tools", "antigravity-local-probe.json"),
+        );
+        expect(cache).not.toContain(env.GITHUB_TOKEN);
+        expect(yield* fs.exists(first.managedDirectory)).toBe(false);
+        blocked = true;
+        const restarted = (yield* service).installation;
+        expect(yield* restarted.resolveCompatiblePath(env)).toBeNull();
+        blocked = false;
+        expect((yield* restarted.resolveCompatiblePath(env))?.version).toBe("1.5.9");
+        expect(calls).toEqual(["--version", "--version", "acp --help"]);
+        yield* fs.writeFileString(executable, "a different native executable");
+        expect((yield* restarted.resolveCompatiblePath(env))?.version).toBe("1.5.9");
+        expect(calls).toHaveLength(5);
+      }),
+  );
+
+  it.effect("leaves a concurrent server's newer managed release active", () =>
+    Effect.gen(function* () {
+      const validating = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const { installation } = yield* makeHarness({
+        channel: () => "1.5.8",
+        platform: "win32",
+        archive: Buffer.from(cliContents),
+        validate: () =>
+          Deferred.succeed(validating, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+      });
+      yield* writeManagedCli(installation.managedDirectory, "1.5.7");
+      yield* installation.checkForUpdate;
+      yield* installation.startUpdate("1.5.8");
+      yield* Deferred.await(validating);
+      const latest = yield* writeManagedCli(installation.managedDirectory, "1.5.9", "3".repeat(64));
+      yield* Deferred.succeed(finish, undefined);
+      expect((yield* terminalState(installation)).phase).toBe("failed");
+      expect(yield* installation.resolve()).toMatchObject({
+        executablePath: latest,
+        version: "1.5.9",
+      });
+      expect(yield* installation.state).toMatchObject({
+        installedVersion: "1.5.9",
+        version: "1.5.9",
+      });
+    }),
+  );
+
   it.effect("verifies both files before activating a streamed download", () =>
     Effect.gen(function* () {
       const enteredValidation = yield* Deferred.make<void>();

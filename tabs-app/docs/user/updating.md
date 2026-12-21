@@ -11,3 +11,13 @@ Tabs waits until a supported release has stayed current for a full day on a runn
 An automatic update waits for agents on the machine, including queued runs, approvals and background tasks. Accounts sharing a tool share the wait and the result. If an update fails, Tabs can retry once a day later. Switching off automatic updates prevents future attempts. An installer that has already started can finish even if the client disconnects.
 
 Use **Review updates** to inspect available updates. When a tool is in use, finish the turn or answer its pending request and try again.
+
+## Install a missing CLI
+
+Open **Settings → Providers** and choose **Install** next to a missing tool. For another machine, choose it in **Accounts and agents** first. Check the account and machine in the confirmation window. Expand **Installer command** to inspect or copy the command for that machine’s operating system.
+
+Tabs checks for an existing CLI before it runs the official installer for Claude Code, Codex or Antigravity. Other accounts on that machine can use the same CLI. For Google’s Antigravity installer, confirming also allows a private runtime if the command cannot provide a compatible CLI. Tabs repairs an existing private runtime in place. Managed ChatGPT accounts use their own Codex setup.
+
+Choose **Cancel installation** to stop the current operation. Closing the window leaves the installation running. After reconnecting, use **Refresh models** to check the result. Cancellation cannot undo changes a vendor script already made.
+
+Custom executable paths stay under your control. Install those tools yourself or clear the path in account settings. For an older server, follow the manual instructions on that machine. Removing a managed runtime never uninstalls a vendor’s CLI.

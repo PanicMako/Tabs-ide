@@ -183,6 +183,15 @@ export type ProviderAuthCancelInput = typeof ProviderAuthCancelInput.Type;
 
 const ByteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+/** Older clients can still request the managed runtime. Vendor scripts require
+ * an explicit selection and a revision of the account the user reviewed. */
+export const ProviderInstallStartInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  installer: Schema.optionalKey(Schema.Literals(["managed", "vendor", "vendorWithFallback"])),
+  accountVersion: Schema.optionalKey(SetupOperationId),
+});
+export type ProviderInstallStartInput = typeof ProviderInstallStartInput.Type;
+
 export const ProviderInstallState = Schema.Struct({
   driver: ProviderDriverKind,
   operationId: Schema.NullOr(SetupOperationId),

@@ -426,9 +426,11 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
       if (input.provider === "antigravity" && input.kind === "install") {
         const api = readNativeApi();
         const instance = serverConfig?.providers.find(
-          (provider) => provider.driver === "antigravity",
+          (provider) =>
+            provider.driver === "antigravity" &&
+            provider.instanceId === (input.providerInstanceId ?? "antigravity"),
         );
-        if (!api || !instance) {
+        if (!api || !instance || !serverConfig?.canManageProviders) {
           toastManager.add({ type: "error", title: "Antigravity provider is unavailable" });
           return;
         }
@@ -440,11 +442,13 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
             const installed = result.providers.find(
               (provider) => provider.instanceId === instance.instanceId,
             );
+            const verified =
+              installed?.driver === "antigravity" &&
+              installed.installed &&
+              installed.updateState?.status === "succeeded";
             toastManager.add({
-              type: installed?.installed ? "success" : "error",
-              title: installed?.installed
-                ? "Antigravity installed"
-                : "Antigravity installation failed",
+              type: verified ? "success" : "error",
+              title: verified ? "Antigravity installed" : "Antigravity installation failed",
               description: installed?.updateState?.message ?? installed?.message ?? undefined,
             });
           })
@@ -505,7 +509,13 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
         threadId: ThreadId.makeUnsafe(`settings-${input.kind}-${input.provider}-${Date.now()}`),
       });
     },
-    [settings, serverConfig?.environment.platform.os, serverConfig?.providers, refreshProviders],
+    [
+      settings,
+      serverConfig?.environment.platform.os,
+      serverConfig?.providers,
+      serverConfig?.canManageProviders,
+      refreshProviders,
+    ],
   );
 
   const closeProviderAction = useCallback(() => {

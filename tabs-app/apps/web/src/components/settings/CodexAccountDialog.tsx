@@ -140,9 +140,16 @@ function useCodexInstallation(target: SignInTarget, signIn: ReturnType<typeof us
   }, [active, state, started, refresh]);
   const start = () =>
     signIn.run(async () => {
-      const { provider } = await signIn.check();
+      const { provider, config } = await signIn.check();
       if (!provider.setup?.canInstall) throw new Error("Installation unavailable.");
-      const result = await setup.install({ instanceId });
+      const accountVersion = config.providerAccountVersions?.[instanceId];
+      const checked = config.environment.capabilities?.vendorCliInstall;
+      if (checked && !accountVersion) throw new Error("The Codex account changed.");
+      const result = await setup.install(
+        checked && accountVersion
+          ? { instanceId, installer: "managed", accountVersion }
+          : { instanceId },
+      );
       if (signIn.current() && result.driver === "codex") setStarted(result);
     }, "Could not install Codex. Check the connection and try again.");
   const cancel = () =>
