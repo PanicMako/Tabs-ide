@@ -818,6 +818,7 @@
   "{mode}. {description}": "{mode}. {description}",
   "{modifier}+Enter always": "Всегда {modifier}+Enter",
   "{modifier}+Enter for multiline messages": "{modifier}+Enter для многострочных сообщений",
+  "{provider} can’t run in Plan mode. Choose Build or another model.": "{provider} не поддерживает режим планирования. Выберите «Реализация» или другую модель.",
   "{speaker} · {count} characters": "{speaker} · {count} симв.",
   "{status} · {count} tasks": "{status} · Задач: {count}",
   "{status} · {task}": "{status} · {task}",

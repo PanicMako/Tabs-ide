@@ -35,6 +35,26 @@ describe("ModeAccessPicker", () => {
     expect(change).toHaveBeenCalledWith("approval-required");
   });
 
+  it("keeps permissions available when Plan is unsupported and lets a saved Plan exit", async () => {
+    const toggle = vi.fn();
+    const picker = (interactionMode: "default" | "plan") => (
+      <ModeAccessPicker
+        interactionMode={interactionMode}
+        planRestriction="Plan unavailable"
+        onToggleInteractionMode={toggle}
+        runtimeMode="approval-required"
+        onRuntimeModeChange={vi.fn()}
+      />
+    );
+    const view = await render(picker("default"));
+    await page.getByRole("button", { name: /Mode and access/ }).click();
+    await expect.element(page.getByRole("radio", { name: /Supervised/ })).toBeVisible();
+    expect(page.getByRole("radio", { name: "Plan" }).query()).toBeNull();
+    await view.rerender(picker("plan"));
+    await page.getByRole("radio", { name: "Build" }).click();
+    expect(toggle).toHaveBeenCalledOnce();
+  });
+
   it("does not toggle when the chosen mode is already active", async () => {
     const toggle = vi.fn();
     await render(

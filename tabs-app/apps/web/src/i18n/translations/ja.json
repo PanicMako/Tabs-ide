@@ -818,6 +818,7 @@
   "{mode}. {description}": "{mode}。{description}",
   "{modifier}+Enter always": "常に {modifier}+Enter",
   "{modifier}+Enter for multiline messages": "複数行メッセージでは {modifier}+Enter",
+  "{provider} can’t run in Plan mode. Choose Build or another model.": "{provider} では計画モードを使えません。実装に切り替えるか、別のモデルを選択してください。",
   "{speaker} · {count} characters": "{speaker} · {count} 文字",
   "{status} · {count} tasks": "{status} · {count} 件のタスク",
   "{status} · {task}": "{status} · {task}",

@@ -334,7 +334,8 @@ import { Button } from "./ui/button";
 import { Separator } from "./ui/separator";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { RuntimeModePicker } from "./chat/RuntimeModePicker";
-import { draftSupportedRuntimeModes } from "./chat/runtimeModeConfig";
+import { useT } from "~/i18n/I18nProvider";
+import { draftSupportedRuntimeModes, planRestriction } from "./chat/runtimeModeConfig";
 import { runtimeModeTarget } from "@tabs/client-runtime/state/runtime-mode-limits";
 import { useProviderRuntimeModeLimits } from "../state/runtimeModeLimits";
 import { ComposerLayout } from "./chat/composer/ComposerLayout";
@@ -814,6 +815,7 @@ export default function ChatView({
   onToggleMaximize,
   onClosePane,
 }: ChatViewProps) {
+  const translate = useT();
   const serverConfig = useServerConfig();
   const isT3Worker = useEnvironmentKind(environmentId) === "t3";
   const overmindProviders = isT3Worker ? undefined : serverConfig?.providers;
@@ -1529,6 +1531,17 @@ export default function ChatView({
           type: "warning",
           title: "Choose an available account before queueing a message",
         });
+        return;
+      }
+      // A queued turn in an existing thread runs with the server’s saved mode.
+      const queuedPlanRestriction = planRestriction(queueAccount?.driver ?? providerForQueue);
+      if (
+        queuedPlanRestriction &&
+        (draftForQueue?.interactionMode === "plan" ||
+          creationForQueue?.interactionMode === "plan" ||
+          projectionRef.current?.thread.interactionMode === "plan")
+      ) {
+        toastManager.add({ type: "warning", title: queuedPlanRestriction });
         return;
       }
       if (queueAccount && !(await confirmProviderBilling(environmentId, queueAccount, confirm)))
@@ -3242,6 +3255,15 @@ export default function ChatView({
     () => getProviderSnapshot(providerStatuses, selectedProvider) ?? null,
     [selectedProvider, providerStatuses],
   );
+  const activeDriver =
+    activeProviderStatus?.driver ?? providerInstanceConfig?.driver ?? selectedProvider;
+  const planUnavailable = planRestriction(
+    activeDriver,
+    multipleDraft?.selections,
+    providerStatuses,
+    translate,
+  );
+  const planConflict = interactionMode === "plan" ? planUnavailable : undefined;
   const supportedRuntimeModes = draftSupportedRuntimeModes(
     activeProviderStatus?.supportedRuntimeModes,
     multipleDraft?.selections,
@@ -3510,18 +3532,20 @@ export default function ChatView({
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0 ||
     showPlanFollowUpPrompt;
-  const compactDisabled = compactThreadUnavailable || freshSessionArmed;
-  const compactDisabledReason = compactDisabled
-    ? freshSessionArmed
-      ? "Keep the current session before compacting"
-      : !activeProject
-        ? "Choose a project before compacting"
-        : !manualCompactionProviderAvailable
-          ? "Compaction is unavailable for this provider"
-          : !activeThreadHasCompactableConversation
-            ? "Start a conversation before compacting"
-            : "Compacting is unavailable right now"
-    : null;
+  const compactDisabled = compactThreadUnavailable || freshSessionArmed || Boolean(planConflict);
+  const compactDisabledReason =
+    planConflict ??
+    (compactDisabled
+      ? freshSessionArmed
+        ? "Keep the current session before compacting"
+        : !activeProject
+          ? "Choose a project before compacting"
+          : !manualCompactionProviderAvailable
+            ? "Compaction is unavailable for this provider"
+            : !activeThreadHasCompactableConversation
+              ? "Start a conversation before compacting"
+              : "Compacting is unavailable right now"
+      : null);
   const quotaMachineId = environmentId ?? activeThread?.environmentId;
   const remoteQuotaConfig = useAtomValue(remoteEnvironmentConfigsAtom, (configs) =>
     quotaMachineId ? configs.get(quotaMachineId) : undefined,
@@ -3819,13 +3843,17 @@ export default function ChatView({
                 description: "Same as /side",
               },
             ]),
-        {
-          id: "slash:plan",
-          type: "slash-command",
-          command: "plan",
-          label: "/plan",
-          description: "Switch this thread into plan mode",
-        },
+        ...(planUnavailable
+          ? []
+          : [
+              {
+                id: "slash:plan",
+                type: "slash-command" as const,
+                command: "plan" as const,
+                label: "/plan",
+                description: "Switch this thread into plan mode",
+              },
+            ]),
         {
           id: "slash:default",
           type: "slash-command",
@@ -3851,7 +3879,11 @@ export default function ChatView({
       )
         .filter((command) => {
           const name = command.name.toLowerCase();
-          return name !== "clear" && (name !== "compact" || !compactDisabled);
+          return (
+            name !== "clear" &&
+            (name !== "compact" || !compactDisabled) &&
+            (name !== "plan" || !planUnavailable)
+          );
         })
         .map((command) => ({
           id: `provider-slash-command:${selectedProvider}:${command.name}`,
@@ -3912,6 +3944,7 @@ export default function ChatView({
     composerTrigger,
     compact,
     compactDisabled,
+    planUnavailable,
     freshSessionAvailable,
     isT3Worker,
     mentionableModelOptions,
@@ -4383,7 +4416,11 @@ export default function ChatView({
 
   const handleInteractionModeChange = useCallback(
     (mode: ProviderInteractionMode) => {
-      if (mode === interactionMode) return;
+      if (mode === "plan" && planUnavailable) {
+        toastManager.add({ type: "warning", title: planUnavailable });
+        return false;
+      }
+      if (mode === interactionMode) return true;
       setComposerDraftInteractionMode(threadId, mode);
       if (isLocalDraftThread) {
         setDraftThreadContext(threadId, { interactionMode: mode });
@@ -4401,9 +4438,11 @@ export default function ChatView({
       }
 
       scheduleComposerFocus();
+      return true;
     },
     [
       interactionMode,
+      planUnavailable,
       isLocalDraftThread,
       scheduleComposerFocus,
       setComposerDraftInteractionMode,
@@ -6086,6 +6125,29 @@ export default function ChatView({
       return;
     }
     const promptBeforeRouting = queued?.text ?? dictatedDraft?.prompt ?? promptRef.current;
+    const modeCommand = parseStandaloneComposerSlashCommand(promptBeforeRouting);
+    const standaloneModeCommand =
+      !queued &&
+      !composerImages.length &&
+      !composerFiles.length &&
+      !composerTerminalContexts.length &&
+      !composerReviewComments.length &&
+      !composerPreviewAnnotations.length;
+    if (planConflict && standaloneModeCommand && modeCommand === "default") {
+      handleInteractionModeChange("default");
+      promptRef.current = "";
+      setPrompt("");
+      setComposerTrigger(null);
+      setComposerCursor(0);
+      setComposerHighlightedItemId(null);
+      return false;
+    }
+    const implementingPlan =
+      showPlanFollowUpPrompt && !promptBeforeRouting.trim() && !queued && !isT3Worker;
+    if (planUnavailable && (modeCommand === "plan" || (planConflict && !implementingPlan))) {
+      toastManager.add({ type: "warning", title: planUnavailable });
+      return false;
+    }
     // A message that ends in `@machine` or `@auto` is routed there and sent without that word.
     const actionWithoutArguments =
       workspaceAgentAction(promptBeforeRouting) !== null &&
@@ -6321,7 +6383,7 @@ export default function ChatView({
     if (queued && (standaloneSlashCommand || trimmed.toLowerCase() === "/compact"))
       throw new Error("Run composer commands directly; queued messages send agent follow-ups.");
     if (standaloneSlashCommand) {
-      handleInteractionModeChange(standaloneSlashCommand);
+      if (!handleInteractionModeChange(standaloneSlashCommand)) return false;
       promptRef.current = "";
       clearComposerDraftContent(activeThread.id);
       setComposerHighlightedItemId(null);
@@ -7615,7 +7677,7 @@ export default function ChatView({
         (newMode === "plan" || newMode === "default") &&
         newMode !== interactionMode
       ) {
-        handleInteractionModeChange(newMode);
+        if (!handleInteractionModeChange(newMode)) return;
       }
 
       setComposerProviderModelOptions(threadId, selectedProvider, nextOptions, {
@@ -8240,7 +8302,7 @@ export default function ChatView({
           }
           return;
         }
-        void handleInteractionModeChange(item.command === "plan" ? "plan" : "default");
+        if (!handleInteractionModeChange(item.command === "plan" ? "plan" : "default")) return;
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
         });
@@ -8722,7 +8784,9 @@ export default function ChatView({
         activeThread?.latestTurn == null,
     });
   const composerPromptLengthValidationMessage =
-    submissionValidationMessage ?? composerDraft.lengthWarning;
+    submissionValidationMessage ??
+    composerDraft.lengthWarning ??
+    (showPlanFollowUpPrompt && !composerDraft.hasTrimmedPrompt ? null : (planConflict ?? null));
   const toggleModel = (target: ModelSelection) => {
     const current = readMultipleModelDraft(freshSessionKey);
     if (current?.busy) return;
@@ -8869,6 +8933,7 @@ export default function ChatView({
     <ModeAccessPicker
       interactionMode={interactionMode === "plan" ? "plan" : "default"}
       onToggleInteractionMode={toggleInteractionMode}
+      planRestriction={planUnavailable}
       runtimeMode={runtimeMode}
       maxRuntimeMode={maxRuntimeMode}
       supportedRuntimeModes={supportedRuntimeModes}
@@ -9721,6 +9786,7 @@ export default function ChatView({
             )}
             interactionMode={interactionMode === "plan" ? "plan" : "default"}
             onToggleInteractionMode={toggleInteractionMode}
+            planRestriction={planUnavailable}
             drafts={{
               entries: promptStashEntries.map((entry) => ({
                 id: entry.id,
@@ -10026,6 +10092,13 @@ export default function ChatView({
                 onContinue={async () => {
                   if (!activeProviderStatus || !availableForContinuation(activeProviderStatus))
                     return;
+                  const blocked =
+                    activeThread.interactionMode === "plan" &&
+                    planRestriction(activeProviderStatus.driver);
+                  if (blocked) {
+                    toastManager.add({ type: "warning", title: blocked });
+                    return;
+                  }
                   const scope = composerScopeRef.current;
                   if (!(await confirmProviderBilling(environmentId, activeProviderStatus, confirm)))
                     return;

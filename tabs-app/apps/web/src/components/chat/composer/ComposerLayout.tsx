@@ -61,6 +61,7 @@ export interface ComposerLayoutProps {
   readonly frameClassName?: string | undefined;
   readonly interactionMode: "default" | "plan";
   readonly onToggleInteractionMode: () => void;
+  readonly planRestriction?: string | undefined;
   /** Opens the file picker (images and files). */
   readonly onAttach?: (() => void) | undefined;
   /** Opens the send-later picker; undefined while there is nothing to send. */
@@ -71,9 +72,17 @@ export interface ComposerLayoutProps {
 function ModeWord(props: {
   readonly interactionMode: "default" | "plan";
   readonly onToggle: () => void;
+  readonly restriction?: string | undefined;
 }) {
   const t = useT();
   const plan = props.interactionMode === "plan";
+  if (props.restriction && !plan) {
+    return (
+      <span className="composer-joiner" title={props.restriction}>
+        {t("builds")}
+      </span>
+    );
+  }
   return (
     <button
       type="button"
@@ -376,6 +385,7 @@ export function ComposerLayout(props: ComposerLayoutProps) {
                     <ModeWord
                       interactionMode={props.interactionMode}
                       onToggle={props.onToggleInteractionMode}
+                      restriction={props.planRestriction}
                     />
                   </span>
                   <span className="composer-joiner" data-composer-stagger>

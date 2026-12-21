@@ -818,6 +818,7 @@
   "{mode}. {description}": "{mode}. {description}",
   "{modifier}+Enter always": "{modifier}+Enter sempre",
   "{modifier}+Enter for multiline messages": "{modifier}+Enter para mensagens de várias linhas",
+  "{provider} can’t run in Plan mode. Choose Build or another model.": "{provider} não oferece o modo Planejar. Escolha Implementar ou outro modelo.",
   "{speaker} · {count} characters": "{speaker} · {count} caracteres",
   "{status} · {count} tasks": "{status} · {count} tarefas",
   "{status} · {task}": "{status} · {task}",

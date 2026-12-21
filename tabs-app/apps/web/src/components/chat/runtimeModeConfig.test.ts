@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { draftSupportedRuntimeModes, resolveCompatibleRuntimeMode } from "./runtimeModeConfig";
+import {
+  planRestriction,
+  draftSupportedRuntimeModes,
+  resolveCompatibleRuntimeMode,
+} from "./runtimeModeConfig";
 
 describe("resolveCompatibleRuntimeMode", () => {
   it("uses the union of the models' choices in a multi-account send", () => {
@@ -50,5 +54,24 @@ describe("resolveCompatibleRuntimeMode", () => {
       mode: "full-access",
     });
     expect(resolveCompatibleRuntimeMode("auto", supported).mode).toBe("approval-required");
+  });
+});
+
+describe("planRestriction", () => {
+  it("checks actual drivers while keeping native ACP planning available", () => {
+    expect(planRestriction("pi")).toContain("Pi");
+    expect(planRestriction("muse")).toContain("Muse");
+    for (const driver of ["codex", "opencode", "grok", "acpRegistry", undefined]) {
+      expect(planRestriction(driver)).toBeUndefined();
+    }
+  });
+
+  it("uses only selected accounts when checking a batch before creating worktrees", () => {
+    const providers = [
+      { instanceId: "pi", driver: "codex" },
+      { instanceId: "Orchard", driver: "pi" },
+    ];
+    expect(planRestriction("pi", [providers[0]!], providers)).toBeUndefined();
+    expect(planRestriction("codex", providers, providers)).toContain("Pi");
   });
 });

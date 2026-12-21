@@ -43,6 +43,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Added regression coverage for the history allowance when switching between Pi models with different context windows.
 - Quick answers to approvals and agent questions now clear the waiting item, including requests from nested agents. A new question no longer flashes as closed.
 - Auto-accept edits now checks workspace paths for ACP and Pi. Approval cards identify the files involved, and Antigravity treats uploads as read-only.
+- Pi and Muse keep Plan drafts intact when you switch accounts. Choose Build or a model with Plan support before sending.
 
 ## [v2.16.0] - 2026-12-19
 

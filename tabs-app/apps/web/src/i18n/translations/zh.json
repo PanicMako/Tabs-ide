@@ -818,6 +818,7 @@
   "{mode}. {description}": "{mode}。{description}",
   "{modifier}+Enter always": "始终使用 {modifier}+Enter",
   "{modifier}+Enter for multiline messages": "多行消息使用 {modifier}+Enter",
+  "{provider} can’t run in Plan mode. Choose Build or another model.": "{provider} 不支持计划模式。请选择“实施”或切换到其他模型。",
   "{speaker} · {count} characters": "{speaker} · {count} 个字符",
   "{status} · {count} tasks": "{status} · {count} 个任务",
   "{status} · {task}": "{status} · {task}",

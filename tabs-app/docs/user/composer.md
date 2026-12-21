@@ -10,6 +10,8 @@ the icon identifies the account. Hover over it to check its name. The picker
 uses your saved account name even for the default account or the only
 account on a machine. A name that already contains a number keeps it.
 
+If you switch from Plan to a Pi or Muse account, your draft stays in Plan until you decide how to continue. Choose **Build** to let that account work directly, or pick a different model to keep planning. The same check applies to all the models in a batch before Tabs creates any worktrees. You can still change access under **Permissions**.
+
 Type in the open picker to search all available accounts on this machine.
 Use a model ID or combine the account and model names, such as `Studio Opus`.
 The account appears with each match. Press **Enter** to choose the first

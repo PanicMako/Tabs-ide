@@ -1,6 +1,6 @@
 import type { ProviderRuntimeModeLimit, RuntimeMode } from "@tabs/contracts";
 import { effectiveRuntimeMode } from "@tabs/client-runtime/state/runtime-mode-limits";
-import { msg } from "~/i18n/messages";
+import { m, msg, type MessageResolver } from "~/i18n/messages";
 import { runtimeModeExceeds } from "@tabs/shared/serverSettings";
 import {
   type LucideIcon,
@@ -100,4 +100,25 @@ export function resolveCompatibleRuntimeMode(
           ? ("approval-required" as const)
           : runtimeMode,
   };
+}
+
+// Some ACP providers hide the toggle while negotiating Plan through their native mode.
+// Only these drivers reject a dedicated Plan request at session open and turn start.
+export function planRestriction(
+  activeDriver: string | undefined,
+  targets?: ReadonlyArray<{ readonly instanceId: string }>,
+  providers?: ReadonlyArray<{ readonly instanceId: string; readonly driver: string }>,
+  translate: MessageResolver = m,
+): string | undefined {
+  const drivers = targets?.length
+    ? targets.map(
+        ({ instanceId }) =>
+          providers?.find((p) => p.instanceId === instanceId)?.driver ?? instanceId,
+      )
+    : [activeDriver];
+  const driver = drivers.find((name) => name === "pi" || name === "muse");
+  if (!driver) return undefined;
+  return translate(msg("{provider} can’t run in Plan mode. Choose Build or another model."), {
+    provider: driver === "pi" ? "Pi" : "Muse",
+  });
 }

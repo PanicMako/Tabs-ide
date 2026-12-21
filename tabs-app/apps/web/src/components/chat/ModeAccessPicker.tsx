@@ -22,6 +22,7 @@ import "./compact-model-picker.css";
 export function ModeAccessPicker(props: {
   readonly interactionMode: "default" | "plan";
   readonly onToggleInteractionMode: () => void;
+  readonly planRestriction?: string | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly restrictions?: RuntimeModeRestrictions;
   readonly maxRuntimeMode?: RuntimeMode | undefined;
@@ -78,27 +79,29 @@ export function ModeAccessPicker(props: {
         viewportClassName="!p-0"
       >
         <div className="mac">
-          <div className="cmp-think-row">
-            <span className="cmp-think-label">{t("Mode")}</span>
-            <div role="radiogroup" aria-label={t("Mode")} className="cmp-seg">
-              {[
-                { label: msg("Build"), hint: msg("Builds directly"), value: false },
-                { label: msg("Plan"), hint: msg("Plans first, then builds"), value: true },
-              ].map((choice) => (
-                <button
-                  key={choice.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={planning === choice.value}
-                  title={t(choice.hint)}
-                  className="cmp-seg-item no-drag"
-                  onClick={() => setPlanning(choice.value)}
-                >
-                  {t(choice.label)}
-                </button>
-              ))}
+          {(!props.planRestriction || planning) && (
+            <div className="cmp-think-row">
+              <span className="cmp-think-label">{t("Mode")}</span>
+              <div role="radiogroup" aria-label={t("Mode")} className="cmp-seg">
+                {[
+                  { label: msg("Build"), hint: msg("Builds directly"), value: false },
+                  { label: msg("Plan"), hint: msg("Plans first, then builds"), value: true },
+                ].map((choice) => (
+                  <button
+                    key={choice.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={planning === choice.value}
+                    title={t(choice.hint)}
+                    className="cmp-seg-item no-drag"
+                    onClick={() => setPlanning(choice.value)}
+                  >
+                    {t(choice.label)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
           <div className="cmp-think-row">
             <span className="cmp-think-label">{t("Access")}</span>
             {!modes.includes(mode) ? (

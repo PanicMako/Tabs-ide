@@ -818,6 +818,7 @@
   "{mode}. {description}": "{mode}. {description}",
   "{modifier}+Enter always": "Immer {modifier}+Enter",
   "{modifier}+Enter for multiline messages": "{modifier}+Enter für mehrzeilige Nachrichten",
+  "{provider} can’t run in Plan mode. Choose Build or another model.": "{provider} unterstützt den Planungsmodus nicht. Wähle „Umsetzen“ oder ein anderes Modell.",
   "{speaker} · {count} characters": "{speaker} · {count} Zeichen",
   "{status} · {count} tasks": "{status} · {count} Aufgaben",
   "{status} · {task}": "{status} · {task}",

@@ -73,6 +73,7 @@ import {
   attachBrowserRpcFixture,
   browserTestProviders,
 } from "../test/browserRpcFixture";
+import { makeTestServerProvider } from "../test/serverProviderFixture";
 import {
   INLINE_TERMINAL_CONTEXT_PLACEHOLDER,
   type TerminalContextDraft,
@@ -5317,6 +5318,109 @@ describe("ChatView browser behavior (full app)", () => {
     await expect.poll(() => trigger()?.title).toBeTruthy();
     await userEvent.click(trigger()!);
   }
+
+  function addResearchPiAccount(fixture: TestFixture) {
+    const pi = makeTestServerProvider({
+      instanceId: "pi-research",
+      driver: "pi",
+      displayName: "Pi research",
+      checkedAt: NOW_ISO,
+      showInteractionModeToggle: false,
+      supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+      models: [{ slug: "workspace", name: "Workspace model", isCustom: false, capabilities: null }],
+    });
+    fixture.serverConfig = {
+      ...fixture.serverConfig,
+      providers: [...fixture.serverConfig.providers, pi],
+    };
+  }
+
+  it.each([1450, 440])(
+    "keeps access choices without dedicated Plan for a named Pi account at %ipx",
+    async (width) => {
+      const snapshot = createEmptyThreadSnapshot();
+      await using mounted = await mountChatView({
+        viewport: { ...DEFAULT_VIEWPORT, width },
+        snapshot: {
+          ...snapshot,
+          threads: snapshot.threads.map((thread) => ({
+            ...thread,
+            modelSelection: makeAppModelSelection("pi-research", "workspace"),
+            session: thread.session && { ...thread.session, providerName: "pi" },
+          })),
+        },
+        configureFixture: addResearchPiAccount,
+      });
+      const editor = await waitForComposerEditor();
+      await expect
+        .poll(() => mounted.host.querySelector("[data-model-picker-trigger]")?.textContent)
+        .toContain("Workspace model");
+      expect(
+        mounted.host.querySelector('button[aria-label="Build mode, switch to plan"]:enabled'),
+      ).toBeNull();
+      editor.focus();
+      editor.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await waitForLayout();
+      expect(
+        useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID]?.interactionMode,
+      ).not.toBe("plan");
+      const access = page.getByRole("button", {
+        name: width === 1450 ? "Permissions" : /Mode and access: builds/,
+      });
+      await access.click();
+      await expect.element(access).toHaveAttribute("aria-expanded", "true");
+      expect(page.getByRole("radio", { name: "Plan", exact: true }).query()).toBeNull();
+      const inline = page.getByRole("toolbar", { name: "Permissions" }).query();
+      for (const label of ["Supervised", "Auto-accept edits", "Full access"]) {
+        await expect
+          .element(page.getByRole(inline ? "button" : "radio", { name: new RegExp("^" + label) }))
+          .toBeEnabled();
+      }
+    },
+  );
+
+  it("keeps a planned prompt unsent after switching to Pi until the user picks Build", async () => {
+    await using mounted = await mountChatView({
+      viewport: { name: "wide desktop", width: 1450, height: 1000 },
+      snapshot: createEmptyThreadSnapshot(),
+      configureFixture: addResearchPiAccount,
+    });
+    const editor = await waitForComposerEditor();
+    await userEvent.click(await waitForInteractionModeButton("Chat"));
+    await waitForInteractionModeButton("Plan");
+    await userEvent.click(editor);
+    await userEvent.keyboard("Review the design first");
+    await openReadyModelPicker(mounted.host);
+    await page.getByRole("button", { name: /^Pi research/ }).click();
+    await page.getByText("Workspace model", { exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    const draft = () => useComposerDraftStore.getState().draftsByThreadId[SCOPED_THREAD_ID];
+    await expect.poll(draft).toMatchObject({
+      activeProvider: "pi-research",
+      interactionMode: "plan",
+      modelSelectionExplicit: true,
+    });
+    const dispatch = () => wsRequests.find((request) => request.type === "message.dispatch");
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await waitForLayout();
+    expect(dispatch()).toBeUndefined();
+    expect(editor.textContent).toContain("Review the design first");
+    await userEvent.click(await waitForInteractionModeButton("Plan"));
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(dispatch).toMatchObject({
+      threadId: THREAD_ID,
+      modelSelection: { instanceId: "pi-research", model: "workspace" },
+    });
+  });
 
   it.each([false, true])(
     "runs one draft in separate worktrees and retries only the unconfirmed account (newer draft: %s)",
