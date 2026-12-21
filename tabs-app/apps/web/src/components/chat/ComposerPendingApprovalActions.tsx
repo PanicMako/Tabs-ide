@@ -30,7 +30,9 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const button = (
           <Button
             key={option.decision}
+            type="button"
             size="sm"
+            className="h-auto min-h-8 max-w-full px-3 py-1.5 text-sm whitespace-normal [overflow-wrap:anywhere] sm:h-auto sm:min-h-7 sm:py-1 pointer-coarse:min-h-11"
             variant={
               option.decision === "accept"
                 ? "default"
@@ -66,6 +68,6 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
 const DEFAULT_APPROVAL_OPTIONS = [
   { decision: "cancel", label: "Cancel turn" },
   { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
+  { decision: "acceptForSession", label: "Allow for session" },
   { decision: "accept", label: "Approve once" },
 ] satisfies ReadonlyArray<ProviderApprovalOption>;

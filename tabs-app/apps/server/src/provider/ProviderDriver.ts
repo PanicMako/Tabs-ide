@@ -32,6 +32,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
+  ProviderRuntimeModeLimit,
 } from "@tabs/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -139,6 +140,10 @@ export interface ProviderInstance {
   readonly capabilities?: ProviderInstanceCapabilities | undefined;
   readonly lifecycle?: ProviderLifecycleShape | undefined;
   readonly snapshot: ServerProviderShape;
+  /** Inspect local settings without opening a provider session or publishing the files. */
+  readonly runtimeModeLimitsForCwd?: (
+    cwd: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderRuntimeModeLimit>>;
   readonly snapshotForCwd?: (
     cwd: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;

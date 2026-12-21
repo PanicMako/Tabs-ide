@@ -27,6 +27,7 @@ import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGenerat
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
+import { makeClaudeModeLimitsReader } from "../../orchestration-v2/Adapters/ClaudeModeAvailability.ts";
 import * as ProviderEventLoggers from "../ProviderEventLoggers.ts";
 import {
   createClaudeAdapterV2,
@@ -348,6 +349,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv> = {
         enabled,
         snapshot,
         invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
+        runtimeModeLimitsForCwd: makeClaudeModeLimitsReader({
+          settings: effectiveConfig,
+          environment: processEnv,
+          homePath: configDir,
+          fileSystem,
+          path,
+        }),
         snapshotForCwd: (cwd: string) =>
           snapshot.getSnapshot.pipe(
             Effect.flatMap((machineSnapshot) =>

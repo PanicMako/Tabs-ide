@@ -1,12 +1,17 @@
 import type { RuntimeMode } from "@tabs/contracts";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, LockKeyholeIcon } from "lucide-react";
 import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useT } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useSurfaceMotionSettings } from "~/panelAnimations";
 import { Popover, PopoverPopup } from "../ui/popover";
-import { resolveCompatibleRuntimeMode, runtimeModeConfig } from "./runtimeModeConfig";
+import {
+  resolveCompatibleRuntimeMode,
+  runtimeModeConfig,
+  permissionPresentation,
+  type RuntimeModeRestrictions,
+} from "./runtimeModeConfig";
 import "./compact-model-picker.css";
 import "./composer-menu.css";
 import "./runtime-mode-picker.css";
@@ -47,6 +52,7 @@ function fitsRail(root: HTMLElement | null, measure: HTMLElement | null, railWid
 
 export function RuntimeModePicker(props: {
   readonly runtimeMode: RuntimeMode;
+  readonly restrictions?: RuntimeModeRestrictions;
   readonly maxRuntimeMode?: RuntimeMode | undefined;
   /** Modes the selected provider offers; every mode when omitted. */
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
@@ -69,9 +75,14 @@ export function RuntimeModePicker(props: {
   );
   // Keep the stored access visible so the trigger always names what is in effect.
   const options = modes.includes(currentMode) ? modes : [...modes, currentMode];
-  const current = runtimeModeConfig[currentMode];
-  const CurrentIcon = current.icon;
-  const inline = presentation === "inline";
+  const { message, effective } = permissionPresentation(currentMode, props.restrictions);
+  const current = runtimeModeConfig[effective];
+  const CurrentIcon = message ? LockKeyholeIcon : current.icon;
+  // Restricted options need their explanations. Let the regular menu open even when
+  // the wider layout has room for an icon-only rail.
+  const missingSandbox = !modes.includes(currentMode) && !modes.includes("approval-required");
+  const hasLimits = !!props.restrictions?.limits.length || missingSandbox;
+  const inline = presentation === "inline" && !hasLimits;
   const railWidth = options.length * OPTION_WIDTH + RAIL_PADDING;
   const previewMode = hoveredMode ?? focusedMode ?? currentMode;
   const focusMode =
@@ -117,7 +128,7 @@ export function RuntimeModePicker(props: {
   }, [inline, railWidth]);
 
   function chooseMode(mode: RuntimeMode) {
-    if (!modes.includes(mode)) return;
+    if (!modes.includes(mode) || permissionPresentation(mode, props.restrictions).message) return;
     if (inline) trigger.current?.focus({ preventScroll: true });
     setPresentation(null);
     props.onChange(mode);
@@ -135,12 +146,14 @@ export function RuntimeModePicker(props: {
         ref={trigger}
         type="button"
         aria-label={t("Permissions")}
-        aria-description={`${t(current.label)}. ${t(current.description)}`}
+        aria-description={`${t(current.label)}. ${t(message ?? current.description)}`}
+        title={message ? t(message) : undefined}
         aria-expanded={presentation !== null}
         aria-controls={presentation ? id : undefined}
         tabIndex={inline ? -1 : undefined}
         className={cn("composer-access-trigger no-drag", inline && "pointer-events-none opacity-0")}
         onClick={() => {
+          if (!presentation) props.restrictions?.onOpen?.();
           setFocusedMode(null);
           setHoveredMode(null);
           setPresentation(
@@ -235,7 +248,7 @@ export function RuntimeModePicker(props: {
         </div>
       )}
       <Popover
-        open={presentation === "menu"}
+        open={presentation !== null && !inline}
         onOpenChange={(open, details) => {
           if (
             !open &&
@@ -263,8 +276,9 @@ export function RuntimeModePicker(props: {
             {options.map((mode) => {
               const config = runtimeModeConfig[mode];
               const Icon = config.icon;
-              const selected = mode === currentMode;
-              const unavailable = !modes.includes(mode);
+              const reason = permissionPresentation(mode, props.restrictions).message;
+              const selected = mode === effective;
+              const unavailable = !modes.includes(mode) || !!reason;
               return (
                 <button
                   key={mode}
@@ -272,15 +286,23 @@ export function RuntimeModePicker(props: {
                   role="radio"
                   aria-checked={selected}
                   aria-disabled={unavailable ? true : undefined}
-                  className="cm-item no-drag aria-disabled:opacity-50"
+                  className="cm-item no-drag aria-disabled:cursor-default aria-disabled:text-muted-foreground"
                   onClick={() => chooseMode(mode)}
                 >
                   <Icon aria-hidden="true" className="cm-item-icon size-4" />
                   <span className="cm-item-text">
                     <span className="cm-item-name">{t(config.label)}</span>
-                    <span className="cm-item-support">{t(config.description)}</span>
+                    <span className="cm-item-support">
+                      {missingSandbox && unavailable
+                        ? t("Choose a mode this account permits.")
+                        : t(reason ?? config.description)}
+                    </span>
                   </span>
-                  {selected ? <CheckIcon aria-hidden="true" className="cm-item-check" /> : null}
+                  {reason ? (
+                    <LockKeyholeIcon aria-hidden="true" className="cm-item-icon size-3.5" />
+                  ) : selected ? (
+                    <CheckIcon aria-hidden="true" className="cm-item-check" />
+                  ) : null}
                 </button>
               );
             })}

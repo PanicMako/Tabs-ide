@@ -74,10 +74,12 @@ function makeThread(input: {
 const grokInstanceId = ProviderInstanceId.make("grok");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
+  [ProviderInstanceId.make("codex-work"), ["auto-accept-edits", "auto"]],
+  [ProviderInstanceId.make("codex-read"), ["approval-required"]],
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
-    driverKind: ProviderDriverKind.make(instanceId),
+    driverKind: ProviderDriverKind.make(instanceId.startsWith("codex-") ? "codex" : instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -200,6 +202,15 @@ it.layer(makeRuntimeTestLayer())("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto-accept-edits"), "approval-required");
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
+      assert.equal(
+        yield* modeFor(ProviderInstanceId.make("codex-read"), "full-access"),
+        "approval-required",
+      );
+      assert.equal(yield* modeFor(ProviderInstanceId.make("codex-work"), "auto"), "auto");
+      const denied = yield* modeFor(ProviderInstanceId.make("codex-work"), "full-access").pipe(
+        Effect.flip,
+      );
+      assert.include(denied.message, "Choose an available permission mode");
       // A provider that advertises no restriction runs every mode as stored.
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),

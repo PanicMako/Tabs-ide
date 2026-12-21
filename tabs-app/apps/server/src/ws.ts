@@ -3872,6 +3872,16 @@ const layerWsRpc = (
                 "provider.instance_id": input.instanceId,
               },
             ),
+          [WS_METHODS.serverGetProviderRuntimeModeLimits]: (input) =>
+            observeRpcEffect(
+              WS_METHODS.serverGetProviderRuntimeModeLimits,
+              Effect.gen(function* () {
+                const instance = yield* providerInstances.getInstance(input.instanceId);
+                if (!instance?.enabled || !instance.runtimeModeLimitsForCwd) return { limits: [] };
+                return { limits: yield* instance.runtimeModeLimitsForCwd(input.cwd) };
+              }),
+              { "rpc.aggregate": "server" },
+            ),
           [WS_METHODS.serverRefreshProviders]: (input) =>
             observeRpcEffect(
               WS_METHODS.serverRefreshProviders,

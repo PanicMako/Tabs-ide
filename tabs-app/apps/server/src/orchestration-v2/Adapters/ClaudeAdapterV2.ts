@@ -1,4 +1,5 @@
-import { ProviderMcpSignInError } from "@tabs/contracts";
+import { ProviderMcpSignInError, type ProviderRuntimeModeLimit } from "@tabs/contracts";
+import { makeClaudeModeLimitsReader } from "./ClaudeModeAvailability.ts";
 import { authorizationPage, pastedCallback } from "../../providerMcp/McpOAuthUrls.ts";
 import { loadClaudeAgentSdk } from "../../provider/claudeAgentSdk.ts";
 import * as NodeCrypto from "node:crypto";
@@ -132,6 +133,7 @@ import { expandHomePath } from "../../pathExpansion.ts";
 import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
+  resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -1164,6 +1166,8 @@ export function makeClaudeQueryOptions(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
   readonly permissionMode?: PermissionMode;
+  /** The adapter already applied CLI flags and then the effective account restrictions. */
+  readonly permissionModeResolved?: boolean;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
@@ -1175,6 +1179,9 @@ export function makeClaudeQueryOptions(input: {
     "dangerously-skip-permissions": launchArgSkipPermissions,
     ...extraArgs
   } = input.settings === undefined ? {} : parseCliArgs(input.settings.launchArgs).flags;
+  if (input.permissionModeResolved && input.permissionMode !== "bypassPermissions") {
+    delete extraArgs["allow-dangerously-skip-permissions"];
+  }
   const requestThinkingSummaries =
     compiledSelection.settings.alwaysThinkingEnabled !== false &&
     extraArgs["thinking-display"] !== "omitted";
@@ -1205,11 +1212,13 @@ export function makeClaudeQueryOptions(input: {
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
-      (launchArgPermissionMode as PermissionMode | null | undefined) ??
-      (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
-        ? "bypassPermissions"
-        : (input.permissionMode ?? "default")),
+    permissionMode: input.permissionModeResolved
+      ? (input.permissionMode ?? "default")
+      : claudeLaunchPermissionMode(
+          input.permissionMode ?? "default",
+          launchArgPermissionMode,
+          launchArgSkipPermissions,
+        ),
     includePartialMessages: true,
     ...(compiledSelection.effort === undefined
       ? {}
@@ -1906,10 +1915,48 @@ export interface ClaudeRuntimeQueryPolicy {
   readonly installPermissionCallback: boolean;
 }
 
+function claudeLaunchPermissionMode(
+  fallback: PermissionMode,
+  flag: string | undefined | null,
+  skip: string | undefined | null,
+): PermissionMode {
+  switch (flag) {
+    case "auto":
+    case "default":
+    case "plan":
+    case "acceptEdits":
+    case "bypassPermissions":
+    case "dontAsk":
+      return flag;
+    default:
+      return skip === null || skip === "true" ? "bypassPermissions" : fallback;
+  }
+}
+
 export function claudeRuntimeQueryPolicyForRuntimePolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  limits: ReadonlyArray<ProviderRuntimeModeLimit> = [],
+  launchArgs = "",
 ): ClaudeRuntimeQueryPolicy {
-  const permissionMode = permissionModeForClaudeRuntimePolicy(runtimePolicy);
+  const base = permissionModeForClaudeRuntimePolicy(runtimePolicy);
+  const { flags } = parseCliArgs(launchArgs);
+  // CLI preferences can narrow a thread. They cannot expand a supervised, read-only or plan turn.
+  const requested =
+    base === "bypassPermissions"
+      ? claudeLaunchPermissionMode(
+          base,
+          flags["permission-mode"],
+          flags["dangerously-skip-permissions"],
+        )
+      : base;
+  const bypassBlocked =
+    requested === "bypassPermissions" && limits.some((l) => l.mode === "full-access");
+  const permissionMode =
+    bypassBlocked || requested === "auto"
+      ? limits.some((l) => l.mode === "auto")
+        ? "default"
+        : "auto"
+      : requested;
   const readOnlyTools =
     sandboxPolicyKindForClaudeRuntimePolicy(runtimePolicy) === "readOnly"
       ? CLAUDE_READ_ONLY_ALLOWED_TOOLS
@@ -1921,10 +1968,10 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   // acceptEdits approves edits before the callback runs; everything else it
   // leaves to the callback, which must ask rather than allow.
   const installPermissionCallback =
-    runtimePolicy.approvalPolicy === undefined
-      ? runtimePolicy.runtimeMode === "approval-required" ||
-        runtimePolicy.runtimeMode === "auto-accept-edits"
-      : runtimePolicy.approvalPolicy !== "never";
+    permissionMode === "plan" ||
+    permissionMode === "auto" ||
+    permissionMode === "default" ||
+    (permissionMode === "acceptEdits" && runtimePolicy.approvalPolicy !== "never");
 
   if (permissionMode === "plan") {
     return {
@@ -1942,17 +1989,6 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     installPermissionCallback,
   };
-}
-
-function shouldInstallClaudePermissionCallback(policy: ClaudeRuntimeQueryPolicy): boolean {
-  return policy.installPermissionCallback;
-}
-
-// Whether a tool's permission callback must ask the user before answering.
-function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
-  return shouldInstallClaudePermissionCallback(
-    claudeRuntimeQueryPolicyForRuntimePolicy(context.input.runtimePolicy),
-  );
 }
 
 function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
@@ -2639,13 +2675,17 @@ function toSessionPermissionUpdates(
   toolName: string,
   suggestions: ReadonlyArray<PermissionUpdate> | undefined,
 ): Array<PermissionUpdate> {
-  const updates = (suggestions ?? []).map(
-    (suggestion): PermissionUpdate => ({
-      ...suggestion,
-      destination: "session",
-    }),
-  );
-  if (updates.length > 0) {
+  // A session grant is for the tool. A suggested mode change could lift the
+  // account's restrictions, even though no change to access was requested.
+  const updates = (suggestions ?? [])
+    .filter((suggestion) => suggestion.type !== "setMode")
+    .map(
+      (suggestion): PermissionUpdate => ({
+        ...suggestion,
+        destination: "session",
+      }),
+    );
+  if (suggestions?.length) {
     return updates;
   }
   return [
@@ -3141,6 +3181,7 @@ interface ClaudeLiveQueryContext {
   capabilities: ReadonlySet<string>;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
+  readonly installPermissionCallback: boolean;
   readonly selectionKey: string;
   readonly closed: Deferred.Deferred<void, never>;
   // Whether this CLI process echoes a prompt's uuid on the first frame of
@@ -3351,6 +3392,7 @@ export function claudeProposedPlan(input: unknown): string | null {
 }
 
 export interface ClaudeAdapterV2Options {
+  readonly runtimeModeLimitsForCwd?: ReturnType<typeof makeClaudeModeLimitsReader>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: ClaudeSettings;
   readonly idleCompactionMode?: Effect.Effect<IdleCompactionMode>;
@@ -7476,6 +7518,15 @@ export function makeClaudeAdapterV2(
             } satisfies PermissionResult;
           }
 
+          // Claude may enter Plan, or decline a requested mode after startup. A
+          // callback in the stricter live mode must never inherit Full access.
+          const live = yield* Ref.get(queryContext);
+          const ask =
+            !live ||
+            live.installPermissionCallback ||
+            (live.permissionMode !== live.openedPermissionMode &&
+              live.permissionMode !== "bypassPermissions" &&
+              live.permissionMode !== "dontAsk");
           const nativeRequestId = callbackOptions.toolUseID;
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
           // While root output awaits its prompt echo, the tool's streamed
@@ -7499,7 +7550,7 @@ export function makeClaudeAdapterV2(
           if (
             heldForEcho &&
             toolName !== "ExitPlanMode" &&
-            (toolName === "AskUserQuestion" || requiresClaudeApproval(context))
+            (toolName === "AskUserQuestion" || ask)
           ) {
             // The SDK blocks on the answer, and the prompt echo cannot arrive
             // until the held turn goes on, so the request is raised now and
@@ -7607,7 +7658,7 @@ export function makeClaudeAdapterV2(
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          if (!ask) {
             return {
               behavior: "allow",
               updatedInput: toolInput,
@@ -7680,15 +7731,7 @@ export function makeClaudeAdapterV2(
             toolUseID: callbackOptions.toolUseID,
             ...(callbackOptions.suggestions === undefined
               ? {}
-              : {
-                  suggestions:
-                    context.input.runtimePolicy.maxRuntimeMode === undefined ||
-                    context.input.runtimePolicy.maxRuntimeMode === "full-access"
-                      ? callbackOptions.suggestions
-                      : callbackOptions.suggestions.filter(
-                          (suggestion) => suggestion.type !== "setMode",
-                        ),
-                }),
+              : { suggestions: callbackOptions.suggestions }),
           });
         });
 
@@ -7811,7 +7854,15 @@ export function makeClaudeAdapterV2(
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
         ) {
-          const queryPolicy = claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy);
+          const limits = yield* (
+            adapterOptions.runtimeModeLimitsForCwd?.(turnInput.runtimePolicy.cwd) ??
+              Effect.succeed([])
+          );
+          const queryPolicy = claudeRuntimeQueryPolicyForRuntimePolicy(
+            turnInput.runtimePolicy,
+            limits,
+            adapterOptions.settings.launchArgs,
+          );
           const mcpOverrides = claudeMcpQueryOverrides({
             threadId: turnInput.threadId,
             readOnlySandbox:
@@ -7907,6 +7958,7 @@ export function makeClaudeAdapterV2(
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...mcpOverrides,
             permissionMode: queryPolicy.permissionMode,
+            permissionModeResolved: true,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
               : {
@@ -7973,6 +8025,7 @@ export function makeClaudeAdapterV2(
             capabilities: new Set(),
             query: querySession,
             queryPolicyKey,
+            installPermissionCallback: queryPolicy.installPermissionCallback,
             selectionKey: compiledSelection.queryIdentity,
             closed,
             promptEchoMode: "unknown",
@@ -8975,6 +9028,13 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       instanceId,
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
+      runtimeModeLimitsForCwd: makeClaudeModeLimitsReader({
+        settings: config,
+        environment: claudeEnvironment,
+        homePath: yield* resolveClaudeHomePath(config, claudeEnvironment),
+        fileSystem,
+        path,
+      }),
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

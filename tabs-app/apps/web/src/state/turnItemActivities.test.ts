@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { deriveWorkLogEntries } from "../session-logic";
+import { derivePendingApprovals, deriveWorkLogEntries } from "../session-logic";
+import { ProviderSessionId, RuntimeRequestId, ProviderTurnId } from "@tabs/contracts";
 import {
   TURN_ITEM_ACTIVITY_ID_PREFIX,
   activitiesFromTurnItems,
   mergeTurnItemActivities,
+  liveApprovalActivities,
   withoutActiveLimitError,
   withoutDisabledMcpSignIns,
 } from "./turnItemActivities";
@@ -72,6 +74,79 @@ describe("withoutDisabledMcpSignIns", () => {
       ),
     ).toBe(activities);
   });
+});
+
+describe("live approvals", () => {
+  const req = {
+    id: RuntimeRequestId.make("req-1"),
+    kind: "command",
+    providerTurnId: ProviderTurnId.make("turn-1"),
+    status: "pending",
+    responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+  } as const;
+  const base = {
+    threadId: "thread",
+    providerTurnId: req.providerTurnId,
+    nativeItemRef: { nativeId: "tool", driver: "claudeAgent" },
+  };
+  const item = {
+    ...base,
+    id: "a",
+    type: "approval_request",
+    requestKind: req.kind,
+    requestId: req.id,
+    prompt: "Check the checkout",
+    startedAt: command.startedAt,
+    options: [{ decision: "decline", label: "No" }],
+  };
+  it("forwards the exact live command and provider options once, without counting the proposal as work", () => {
+    const tool = { ...command, ...base, status: "running" };
+    const items = [tool, item];
+    const activities = [
+      ...activitiesFromTurnItems(items),
+      ...liveApprovalActivities([req], items, "thread"),
+    ];
+    expect(derivePendingApprovals(activities)).toMatchObject([
+      {
+        requestId: req.id,
+        requestKind: "command",
+        detail: item.prompt,
+        command: command.input,
+        options: item.options,
+      },
+    ]);
+    expect(deriveWorkLogEntries(activities, undefined)).toEqual([]);
+    expect(derivePendingApprovals(mergeTurnItemActivities(activities, []))).toEqual([]);
+  });
+  it("does not answer requests from forks, stale turns, dead sessions or closed prompts", () => {
+    for (const stale of [
+      { ...req, status: "resolved" as const },
+      { ...req, status: "expired" as const },
+      { ...req, providerTurnId: null },
+      { ...req, responseCapability: { type: "not_resumable" as const, reason: "offline" } },
+    ]) {
+      expect(liveApprovalActivities([stale], [item], "thread")).toEqual([]);
+    }
+    expect(liveApprovalActivities([req], [item], "other")).toEqual([]);
+    expect(liveApprovalActivities([req], [], "thread")).toEqual([]);
+    expect(
+      liveApprovalActivities([req], [{ ...item, requestKind: "file-change" }], "thread"),
+    ).toEqual([]);
+  });
+  it.each(["file-change", "file-read", "permission", "mcp-elicitation"] as const)(
+    "keeps %s approval details",
+    (kind) => {
+      expect(
+        derivePendingApprovals(
+          liveApprovalActivities(
+            [{ ...req, kind }],
+            [{ ...item, requestKind: kind, appName: "Notes" }],
+            "thread",
+          ),
+        ),
+      ).toMatchObject([{ requestKind: kind, appName: "Notes" }]);
+    },
+  );
 });
 
 describe("activitiesFromTurnItems", () => {

@@ -75,6 +75,7 @@ import {
 } from "~/lib/browserSelectionDrag";
 import {
   type ApprovalRequestId,
+  RuntimeRequestId,
   type ClaudeCodeEffort,
   type CommandId,
   type KeybindingCommand,
@@ -331,6 +332,9 @@ import { Button } from "./ui/button";
 import { Separator } from "./ui/separator";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { RuntimeModePicker } from "./chat/RuntimeModePicker";
+import { draftSupportedRuntimeModes } from "./chat/runtimeModeConfig";
+import { runtimeModeTarget } from "@tabs/client-runtime/state/runtime-mode-limits";
+import { useProviderRuntimeModeLimits } from "../state/runtimeModeLimits";
 import { ComposerLayout } from "./chat/composer/ComposerLayout";
 import { NativeWindowAccess } from "./chat/NativeWindowAccess";
 import { COMPUTER_USE_SETTING } from "./settings/settingsSearch";
@@ -3211,6 +3215,26 @@ export default function ChatView({
   const activeProviderStatus = useMemo(
     () => getProviderSnapshot(providerStatuses, selectedProvider) ?? null,
     [selectedProvider, providerStatuses],
+  );
+  const supportedRuntimeModes = draftSupportedRuntimeModes(
+    activeProviderStatus?.supportedRuntimeModes,
+    multipleDraft?.selections,
+    providerStatuses,
+  );
+  const permissionProvider = multipleDraft?.selections.length
+    ? providerStatuses.find(
+        (provider) => provider.instanceId === multipleDraft.selections[0]?.instanceId,
+      )
+    : activeProviderStatus;
+  const permissionRestrictions = useProviderRuntimeModeLimits(
+    runtimeModeTarget(
+      environmentId ?? activeThread?.environmentId,
+      permissionProvider?.enabled && permissionProvider.driver === "claudeAgent"
+        ? permissionProvider.instanceId
+        : undefined,
+      gitCwd,
+      multipleDraft?.selections,
+    ),
   );
   const prefersCodexComputer =
     !isT3Worker &&
@@ -6895,7 +6919,7 @@ export default function ChatView({
           type: "runtime-request.respond",
           commandId: newCommandId(),
           threadId: activeThreadId,
-          requestId: requestId as any,
+          requestId: RuntimeRequestId.make(requestId),
           decision,
         })
         .catch((err: unknown) => {
@@ -6946,7 +6970,7 @@ export default function ChatView({
           type: "runtime-request.respond",
           commandId: newCommandId(),
           threadId: activeThreadId,
-          requestId: requestId as any,
+          requestId: RuntimeRequestId.make(requestId),
           answers,
           ...(uploaded ? { attachmentsByQuestionId: uploaded.attachmentsByQuestionId } : {}),
         });
@@ -8776,7 +8800,8 @@ export default function ChatView({
     <RuntimeModePicker
       runtimeMode={runtimeMode}
       maxRuntimeMode={maxRuntimeMode}
-      supportedRuntimeModes={activeProviderStatus?.supportedRuntimeModes}
+      supportedRuntimeModes={supportedRuntimeModes}
+      restrictions={permissionRestrictions}
       onChange={(mode) => void handleRuntimeModeChange(mode)}
     />
   );
@@ -8786,7 +8811,8 @@ export default function ChatView({
       onToggleInteractionMode={toggleInteractionMode}
       runtimeMode={runtimeMode}
       maxRuntimeMode={maxRuntimeMode}
-      supportedRuntimeModes={activeProviderStatus?.supportedRuntimeModes}
+      supportedRuntimeModes={supportedRuntimeModes}
+      restrictions={permissionRestrictions}
       onRuntimeModeChange={(mode) => void handleRuntimeModeChange(mode)}
     />
   );
@@ -9623,6 +9649,7 @@ export default function ChatView({
             </MotionEnter>
           )}
           <ComposerLayout
+            pendingApproval={isComposerApprovalState}
             compact={isComposerFooterCompact}
             cardRef={composerCardRef}
             controlsRef={composerFooterRef}
@@ -10162,7 +10189,11 @@ export default function ChatView({
                     citationRequest={citationRequest}
                     onCiteAssistantText={citeAssistantText}
                     latestTaskDescription={
-                      paintOnlyDisplayedTimeline ? null : latestTaskDescription
+                      paintOnlyDisplayedTimeline
+                        ? null
+                        : activePendingApproval
+                          ? "Waiting for approval"
+                          : latestTaskDescription
                     }
                     providers={paintOnlyDisplayedTimeline ? EMPTY_PROVIDERS : providerStatuses}
                     {...(!paintOnlyDisplayedTimeline

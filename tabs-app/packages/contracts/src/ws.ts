@@ -135,6 +135,7 @@ import {
   ServerBatchRemoveKeybindingsInput,
   ServerConfigUpdatedPayload,
   ServerProviderUpdatedPayload,
+  ProviderRuntimeModeLimitsInput,
   ServerRunProviderMaintenanceInput,
   ServerProcessResourceHistoryInput,
   ServerSignalProcessInput,
@@ -401,6 +402,7 @@ export const WS_METHODS = {
   serverGetSettings: "server.getSettings",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverLookupRepository: "server.lookupRepository",
+  serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverRefreshProviders: "server.refreshProviders",
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunProviderMaintenance: "server.runProviderMaintenance",
@@ -691,6 +693,7 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.providerMcpSignInStart, ProviderMcpSignInStartInput),
   tagRequestBody(WS_METHODS.providerMcpSignInComplete, ProviderMcpSignInCompleteInput),
   tagRequestBody(WS_METHODS.serverGetConfig, Schema.Struct({})),
+  tagRequestBody(WS_METHODS.serverGetProviderRuntimeModeLimits, ProviderRuntimeModeLimitsInput),
   tagRequestBody(
     WS_METHODS.serverRefreshProviders,
     Schema.Struct({

@@ -10,6 +10,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - When an account hits a usage limit, switch to another account without losing your draft, resume at the reset, or snooze the thread. Automatic retries back off when the provider refuses a continuation.
 - Shift-click models in a new Git draft to run the same prompt and files in separate worktrees. Retry unconfirmed launches without duplicating successful ones. Simultaneous launches now retry a busy Git config write.
 - Codex accounts can resume a conversation through a shared home while keeping sign-ins and model caches private. Tabs now uses the same shared database path in conversations and account terminals.
+- The composer explains Claude permission restrictions for the selected account and folder. Codex shows modes allowed by its managed sandbox settings. Restricted runs preserve the thread’s saved choice and keep approval requests visible.
 
 ## [v2.16.0] - 2026-12-19
 

@@ -1,4 +1,4 @@
-import { AgentFeedbackCard } from "@tabs/contracts";
+import { AgentFeedbackCard, type ProviderRequestKind } from "@tabs/contracts";
 import { readMcpAppReference, type McpAppReference } from "@tabs/shared/mcpApp";
 import { readHtmlRenderReference, type HtmlRenderReference } from "@tabs/shared/htmlRender";
 import {
@@ -119,7 +119,8 @@ interface DerivedWorkLogEntry extends WorkLogEntry {
 
 export interface PendingApproval {
   requestId: ApprovalRequestId;
-  requestKind: "command" | "file-read" | "file-change";
+  requestKind: ProviderRequestKind;
+  command?: string;
   createdAt: string;
   detail?: string;
   appName?: string;
@@ -273,7 +274,9 @@ export function derivePendingApprovals(
       payload &&
       (payload.requestKind === "command" ||
         payload.requestKind === "file-read" ||
-        payload.requestKind === "file-change")
+        payload.requestKind === "file-change" ||
+        payload.requestKind === "mcp-elicitation" ||
+        payload.requestKind === "permission")
         ? payload.requestKind
         : payload
           ? requestKindFromRequestType(payload.requestType)
@@ -299,6 +302,7 @@ export function derivePendingApprovals(
         requestKind,
         createdAt: activity.createdAt,
         ...(detail ? { detail } : {}),
+        ...(typeof payload?.command === "string" ? { command: payload.command } : {}),
         ...(appName ? { appName } : {}),
         ...(options && options.length > 0 ? { options } : {}),
       });
@@ -566,9 +570,24 @@ export function deriveWorkLogEntries(
   latestTurnId: TurnId | undefined,
 ): WorkLogEntry[] {
   const ordered = [...activities].toSorted(compareActivitiesByOrder);
+  // A provider may announce a command before it asks permission. A proposal
+  // awaiting a decision does not belong in the count of executed commands.
+  const waiting = new Set<string>();
+  for (const activity of ordered) {
+    if (activity.kind !== "approval.requested") continue;
+    const data = activity.payload as { pendingCommandId?: unknown } | undefined;
+    if (typeof data?.pendingCommandId === "string") waiting.add(data.pendingCommandId);
+  }
   const entries = projectDesktopActivities(
     latestTurnId ? ordered.filter((activity) => activity.turnId === latestTurnId) : ordered,
   )
+    // The approval panel owns live requests. They are not additional commands.
+    .filter(
+      (activity) =>
+        activity.kind !== "approval.requested" &&
+        (!waiting.size ||
+          !waiting.has((activity.payload as { toolCallId?: string } | null)?.toolCallId ?? "")),
+    )
     .filter((activity) => activity.kind !== "tool.started")
     .filter((activity) => activity.kind !== "turn.plan.updated")
     // task.started and task.completed are now surfaced for the Task UI

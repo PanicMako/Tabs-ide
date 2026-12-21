@@ -27,7 +27,11 @@ import { resolveModelSlugForProvider } from "@tabs/shared/model";
 import { supersededAssistantReplies } from "@tabs/shared/orchestrationV2Timeline";
 import { formatSavedThreadTitle } from "../truncateTitle";
 import { type ChatMessage, type Project, type Thread, type QueuedRunItem } from "../types";
-import { activitiesFromTurnItems, mergeTurnItemActivities } from "./turnItemActivities";
+import {
+  activitiesFromTurnItems,
+  liveApprovalActivities,
+  mergeTurnItemActivities,
+} from "./turnItemActivities";
 
 function toIsoDate(val: unknown): string {
   if (!val) return new Date().toISOString();
@@ -1551,9 +1555,8 @@ export function applyThreadProjection(
           : {}),
       })),
     // Tool calls, commands and errors live in the projection's turn items, not its messages.
-    activities: mergeTurnItemActivities(
-      existing?.activities,
-      activitiesFromTurnItems(
+    activities: mergeTurnItemActivities(existing?.activities, [
+      ...activitiesFromTurnItems(
         (projection.visibleTurnItems ?? []).map((row) => row.item as Record<string, unknown>),
         new Set(
           (projection.runtimeRequests ?? [])
@@ -1566,7 +1569,12 @@ export function applyThreadProjection(
             .map((request) => request.id),
         ),
       ),
-    ),
+      ...liveApprovalActivities(
+        projection.runtimeRequests ?? [],
+        projection.turnItems ?? [],
+        projection.thread.id,
+      ),
+    ]),
     queuedRuns,
     activeRunId,
     activeRunUserMessageId,

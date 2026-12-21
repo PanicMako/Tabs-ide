@@ -23,7 +23,7 @@ import type {
   ServerProviderModel,
   ServerProviderSkill,
 } from "@tabs/contracts";
-import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@tabs/contracts";
+import { PREFERRED_DEFAULT_CODEX_MODELS, RuntimeMode, ServerSettingsError } from "@tabs/contracts";
 
 import {
   codexModelFamily,
@@ -70,7 +70,24 @@ const CODEX_PRESENTATION = {
   reportsContextWindow: true,
 } as const;
 
+// Sandbox mapping adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
+const sandboxForMode = {
+  "approval-required": "read-only",
+  "auto-accept-edits": "workspace-write",
+  auto: "workspace-write",
+  "full-access": "danger-full-access",
+} as const satisfies Record<RuntimeMode, CodexSchema.V2ConfigRequirementsReadResponse__SandboxMode>;
+
+export function codexSupportedRuntimeModes(
+  requirements: CodexSchema.V2ConfigRequirementsReadResponse | undefined,
+) {
+  const allowed = requirements?.requirements?.allowedSandboxModes;
+  if (!allowed?.length) return undefined;
+  return RuntimeMode.literals.filter((mode) => allowed.includes(sandboxForMode[mode]));
+}
+
 export interface CodexAppServerProviderSnapshot {
+  readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -438,7 +455,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     } satisfies CodexAppServerProviderSnapshot;
   }
 
-  const [skillsResponse, models, rateLimits] = yield* Effect.all(
+  const [skillsResponse, models, rateLimits, requirements] = yield* Effect.all(
     [
       client.request("skills/list", {
         cwds: [input.cwd],
@@ -470,12 +487,19 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
               ),
             ),
           ),
+      // Older CLIs may not expose requirements. Do not let a missing method
+      // hide a healthy account or stall discovery.
+      client.request("configRequirements/read", undefined).pipe(
+        Effect.timeout("1500 millis"),
+        Effect.orElseSucceed(() => undefined),
+      ),
     ],
     { concurrency: "unbounded" },
   );
 
   return {
     account: accountResponse,
+    supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
     ...(rateLimits ? { rateLimits } : {}),
     version,
     models: applyPreferredCodexDefaultModel(
@@ -688,7 +712,9 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           });
 
   return buildServerProvider({
-    presentation: CODEX_PRESENTATION,
+    presentation: snapshot.supportedRuntimeModes
+      ? { ...CODEX_PRESENTATION, supportedRuntimeModes: snapshot.supportedRuntimeModes }
+      : CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
     models: snapshot.models,

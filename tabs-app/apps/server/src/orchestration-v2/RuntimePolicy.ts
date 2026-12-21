@@ -131,6 +131,17 @@ export const layerFromProjectStore: Layer.Layer<
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
         const runtimeMode = providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes);
+        // Supervised is the only safe automatic fallback. If this Codex installation
+        // also prohibits its read-only sandbox, the user must choose another mode.
+        if (
+          instance?.driverKind === "codex" &&
+          supportedRuntimeModes?.length &&
+          !supportedRuntimeModes.includes(runtimeMode)
+        ) {
+          return yield* blocked(
+            "This Codex account does not permit the requested sandbox or Supervised access. Choose an available permission mode.",
+          );
+        }
         const providerReason = providerRuntimeModeLimitReason(
           managedPolicy,
           instance?.driverKind ?? "unknown",

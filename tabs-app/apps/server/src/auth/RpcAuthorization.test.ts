@@ -29,6 +29,12 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("requires orchestration read scope to inspect provider permission limits", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverGetProviderRuntimeModeLimits)).toBe(
+      AuthOrchestrationReadScope,
+    );
+  });
+
   it("applies the server update scope to release discovery", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverListStandaloneReleaseTracks)).toBe(
       AuthOrchestrationOperateScope,

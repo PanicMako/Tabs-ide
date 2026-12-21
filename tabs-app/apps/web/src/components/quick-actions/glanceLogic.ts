@@ -1,3 +1,4 @@
+import type { ProviderRequestKind } from "@tabs/contracts";
 import type { Thread } from "../../types";
 import { derivePendingApprovals, derivePendingUserInputs } from "../../session-logic";
 import { hasUnseenCompletion, isThreadWorking } from "../Sidebar.logic";
@@ -24,9 +25,15 @@ function liveThreads(threads: readonly Thread[]): Thread[] {
   );
 }
 
-function approvalSummary(kind: "command" | "file-read" | "file-change", detail?: string): string {
+function approvalSummary(kind: ProviderRequestKind, detail?: string): string {
   const what =
-    kind === "command" ? "Run a command" : kind === "file-read" ? "Read files" : "Edit files";
+    kind === "command"
+      ? "Run a command"
+      : kind === "file-read"
+        ? "Read files"
+        : kind === "file-change"
+          ? "Edit files"
+          : "Review access";
   const trimmed = detail?.trim().split("\n")[0];
   return trimmed ? `${what}: ${trimmed.slice(0, 120)}` : what;
 }

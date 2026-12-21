@@ -1,8 +1,33 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveCompatibleRuntimeMode } from "./runtimeModeConfig";
+import { draftSupportedRuntimeModes, resolveCompatibleRuntimeMode } from "./runtimeModeConfig";
 
 describe("resolveCompatibleRuntimeMode", () => {
+  it("uses the union of the models' choices in a multi-account send", () => {
+    const batch = [{ instanceId: "one" }, { instanceId: "two" }];
+    expect(
+      draftSupportedRuntimeModes(["auto"], batch, [
+        { instanceId: "one", supportedRuntimeModes: ["auto"] },
+        { instanceId: "two", supportedRuntimeModes: ["approval-required"] },
+      ]),
+    ).toEqual(["approval-required", "auto"]);
+    expect(
+      draftSupportedRuntimeModes(["auto"], batch, [
+        { instanceId: "one", supportedRuntimeModes: ["auto"] },
+      ]),
+    ).toBeUndefined();
+    expect(draftSupportedRuntimeModes(["auto"], undefined, [])).toEqual(["auto"]);
+  });
+
+  it("does not silently select workspace writing when even read-only is forbidden", () => {
+    expect(
+      resolveCompatibleRuntimeMode("approval-required", ["auto-accept-edits", "auto"]),
+    ).toEqual({
+      mode: "approval-required",
+      modes: ["auto-accept-edits", "auto"],
+    });
+  });
+
   it("offers every mode when the provider reports none", () => {
     expect(resolveCompatibleRuntimeMode("auto", undefined).modes).toHaveLength(4);
     expect(resolveCompatibleRuntimeMode("auto", []).modes).toHaveLength(4);

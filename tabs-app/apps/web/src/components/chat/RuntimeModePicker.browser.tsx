@@ -5,6 +5,75 @@ import { expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { RuntimeModePicker } from "./RuntimeModePicker";
+import { ModeAccessPicker } from "./ModeAccessPicker";
+
+const restrictions = {
+  limits: [
+    { mode: "auto", reason: "project-settings" },
+    { mode: "full-access", reason: "managed-settings" },
+  ],
+} as const;
+
+it("explains unavailable permissions without moving the user's saved mode", async () => {
+  const change = vi.fn();
+  const refresh = vi.fn();
+  const view = await render(
+    <Footer
+      runtimeMode="full-access"
+      restrictions={{ ...restrictions, onOpen: refresh }}
+      onChange={change}
+    />,
+  );
+  try {
+    const trigger = page.getByRole("button", { name: "Permissions" });
+    await expect.element(trigger).toHaveTextContent("Supervised");
+    await trigger.click();
+    expect(refresh).toHaveBeenCalledOnce();
+    const full = page.getByRole("radio", { name: /Full access/ });
+    const auto = page.getByRole("radio", { name: /^Auto Disabled/ });
+    await expect.element(full).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(full)
+      .toHaveTextContent("Disabled by your organization's Claude settings.");
+    await expect.element(auto).toHaveTextContent("Disabled by this project's Claude settings.");
+    await expect
+      .element(page.getByRole("radio", { name: /Supervised/ }))
+      .toHaveAttribute("aria-checked", "true");
+    (full.element() as HTMLElement).click();
+    expect(change).not.toHaveBeenCalled();
+    await page.getByRole("radio", { name: /Auto-accept edits/ }).click();
+    expect(change).toHaveBeenCalledExactlyOnceWith("auto-accept-edits");
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("uses the same restrictions in compact side chats and refreshes at open", async () => {
+  const change = vi.fn();
+  const refresh = vi.fn();
+  const view = await render(
+    <ModeAccessPicker
+      interactionMode="default"
+      onToggleInteractionMode={() => {}}
+      runtimeMode="auto"
+      restrictions={{ ...restrictions, onOpen: refresh }}
+      onRuntimeModeChange={change}
+    />,
+  );
+  try {
+    await page.getByRole("button", { name: /Mode and access: builds, Supervised/ }).click();
+    expect(refresh).toHaveBeenCalledOnce();
+    const group = page.getByRole("radiogroup", { name: "Access" });
+    const auto = group.getByRole("radio", { name: /^Auto Disabled/ });
+    await expect.element(auto).toHaveAttribute("aria-disabled", "true");
+    (auto.element() as HTMLElement).click();
+    expect(change).not.toHaveBeenCalled();
+    await group.getByRole("radio", { name: /Supervised/ }).click();
+    expect(change).toHaveBeenCalledExactlyOnceWith("approval-required");
+  } finally {
+    await view.unmount();
+  }
+});
 
 function Footer({
   width = 740,

@@ -30,6 +30,7 @@ import { ChildProcessSpawner } from "effect/unstable/process";
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
+import { makeClaudeModeLimitsReader } from "../../orchestration-v2/Adapters/ClaudeModeAvailability.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeClaudeAdapter } from "../Layers/ClaudeAdapter.ts";
 import {
@@ -56,7 +57,11 @@ import {
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "../providerMaintenance.ts";
-import { makeClaudeCapabilitiesCacheKey, makeClaudeContinuationGroupKey } from "./ClaudeHome.ts";
+import {
+  makeClaudeCapabilitiesCacheKey,
+  makeClaudeContinuationGroupKey,
+  resolveClaudeHomePath,
+} from "./ClaudeHome.ts";
 import { discoverClaudeSkills } from "./ClaudeSkills.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
@@ -142,6 +147,7 @@ const LegacyClaudeDriver: ProviderDriver<ClaudeSettings, any> = {
         effectiveConfig,
         processEnv,
       );
+      const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
       const stampIdentity = withInstanceIdentity({
         instanceId,
         displayName,
@@ -302,6 +308,13 @@ const LegacyClaudeDriver: ProviderDriver<ClaudeSettings, any> = {
           { kind: "switch-account", command: "claude auth logout && claude auth login" },
         ]),
         snapshot,
+        runtimeModeLimitsForCwd: makeClaudeModeLimitsReader({
+          settings: effectiveConfig,
+          environment: processEnv,
+          homePath: configDir,
+          fileSystem,
+          path,
+        }),
         snapshotForCwd,
         adapter,
         textGeneration,

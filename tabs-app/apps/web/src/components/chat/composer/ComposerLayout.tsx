@@ -54,6 +54,7 @@ export interface ComposerLayoutProps {
   readonly cardRef: RefObject<HTMLDivElement | null>;
   readonly controlsRef: RefObject<HTMLDivElement | null>;
   readonly isDragOver: boolean;
+  readonly pendingApproval?: boolean;
   /** A narrow composer: the setup sentence and the workspace row drop their filler words. */
   readonly compact?: boolean;
   /** Provider/Overmind frame classes for the card. */
@@ -318,7 +319,28 @@ export function ComposerLayout(props: ComposerLayoutProps) {
         />
       )}
       {slots.pendingQuestion}
-      {slots.pendingQuestion ? (
+      {props.pendingApproval ? (
+        <div
+          ref={props.cardRef}
+          className="composer-card"
+          data-chat-composer-card="true"
+          data-shape="preview"
+        >
+          {slots.pendingPanels}
+          <div
+            role="group"
+            aria-label={t("Approval choices")}
+            className={cn(
+              "items-stretch justify-end gap-1.5 px-3 py-2.5",
+              props.compact
+                ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))]"
+                : "flex flex-wrap",
+            )}
+          >
+            {slots.primaryAction}
+          </div>
+        </div>
+      ) : slots.pendingQuestion ? (
         <div className="composer-card composer-waiting" data-shape="preview">
           <span role="status" className="min-w-0 text-sm text-muted-foreground">
             {t("Waiting for your answer")}

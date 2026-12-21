@@ -1,12 +1,17 @@
 import type { RuntimeMode } from "@tabs/contracts";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, LockKeyholeIcon } from "lucide-react";
 import { useState } from "react";
 import { useT } from "~/i18n/I18nProvider";
 import { msg } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { resolveCompatibleRuntimeMode, runtimeModeConfig } from "./runtimeModeConfig";
+import {
+  resolveCompatibleRuntimeMode,
+  runtimeModeConfig,
+  permissionPresentation,
+  type RuntimeModeRestrictions,
+} from "./runtimeModeConfig";
 import "./compact-model-picker.css";
 
 /**
@@ -18,6 +23,7 @@ export function ModeAccessPicker(props: {
   readonly interactionMode: "default" | "plan";
   readonly onToggleInteractionMode: () => void;
   readonly runtimeMode: RuntimeMode;
+  readonly restrictions?: RuntimeModeRestrictions;
   readonly maxRuntimeMode?: RuntimeMode | undefined;
   /** Modes the selected provider offers; every mode when omitted. */
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
@@ -32,13 +38,20 @@ export function ModeAccessPicker(props: {
   );
   const planning = props.interactionMode === "plan";
   const modeLabel = planning ? t("plans") : t("builds");
-  const AccessIcon = runtimeModeConfig[mode].icon;
+  const { message, effective } = permissionPresentation(mode, props.restrictions);
+  const AccessIcon = message ? LockKeyholeIcon : runtimeModeConfig[effective].icon;
   const setPlanning = (next: boolean) => {
     if (next !== planning) props.onToggleInteractionMode();
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) props.restrictions?.onOpen?.();
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -46,8 +59,9 @@ export function ModeAccessPicker(props: {
             variant="ghost"
             aria-label={t("Mode and access: {mode}, {access}", {
               mode: modeLabel,
-              access: t(runtimeModeConfig[mode].label),
+              access: t(runtimeModeConfig[effective].label),
             })}
+            aria-description={message ? t(message) : undefined}
             className="shrink-0 gap-1.5 px-2 text-muted-foreground/80 hover:text-foreground [&_svg]:mx-0"
           />
         }
@@ -87,24 +101,32 @@ export function ModeAccessPicker(props: {
           </div>
           <div className="cmp-think-row">
             <span className="cmp-think-label">{t("Access")}</span>
-            {props.maxRuntimeMode !== undefined && !modes.includes(mode) ? (
+            {!modes.includes(mode) ? (
               <p role="status" className="text-xs text-muted-foreground">
-                {t("Lower this thread's access to continue under the managed limit.")}
+                {props.maxRuntimeMode !== undefined
+                  ? t("Lower this thread's access to continue under the managed limit.")
+                  : t("Choose a mode this account permits.")}
               </p>
             ) : null}
             <div role="radiogroup" aria-label={t("Access")} className="mac-list">
               {modes.map((option) => {
                 const config = runtimeModeConfig[option];
                 const Icon = config.icon;
-                const selected = option === mode;
+                const selected = option === effective;
+                const reason = permissionPresentation(option, props.restrictions).message;
                 return (
                   <button
                     key={option}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    className={cn("mac-row no-drag")}
+                    aria-disabled={reason ? true : undefined}
+                    className={cn(
+                      "mac-row no-drag",
+                      reason && "cursor-default text-muted-foreground",
+                    )}
                     onClick={() => {
+                      if (reason) return;
                       props.onRuntimeModeChange(option);
                       setOpen(false);
                     }}
@@ -112,9 +134,14 @@ export function ModeAccessPicker(props: {
                     <Icon aria-hidden="true" className="size-4 shrink-0 opacity-80" />
                     <span className="mac-row-text">
                       <span className="mac-row-title">{t(config.label)}</span>
-                      <span className="mac-row-hint">{t(config.description)}</span>
+                      <span className="mac-row-hint">{t(reason ?? config.description)}</span>
                     </span>
-                    {selected ? (
+                    {reason ? (
+                      <LockKeyholeIcon
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 opacity-70"
+                      />
+                    ) : selected ? (
                       <CheckIcon aria-hidden="true" className="size-3.5 shrink-0" />
                     ) : null}
                   </button>

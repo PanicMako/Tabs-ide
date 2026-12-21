@@ -424,8 +424,48 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
 
     assert.deepEqual(queryPolicy, {
       permissionMode: "auto",
-      installPermissionCallback: false,
+      installPermissionCallback: true,
     });
+  });
+
+  it("narrows bypass and Auto even with CLI permission overrides", () => {
+    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy;
+    const limits = [{ mode: "full-access", reason: "managed-settings" }] as const;
+    const both = [...limits, { mode: "auto", reason: "project-settings" }] as const;
+    assert.deepEqual(policy(CLAUDE_TEST_RUNTIME_POLICY, limits, "--dangerously-skip-permissions"), {
+      permissionMode: "auto",
+      installPermissionCallback: true,
+    });
+    assert.deepEqual(
+      policy(CLAUDE_TEST_RUNTIME_POLICY, both, "--permission-mode bypassPermissions"),
+      {
+        permissionMode: "default",
+        installPermissionCallback: true,
+      },
+    );
+    assert.equal(
+      policy({ ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "auto" }, both).permissionMode,
+      "default",
+    );
+    assert.equal(
+      policy(
+        { ...CLAUDE_TEST_RUNTIME_POLICY, runtimeMode: "approval-required" },
+        [],
+        "--dangerously-skip-permissions",
+      ).permissionMode,
+      "default",
+    );
+    assert.deepEqual(
+      policy(
+        { ...CLAUDE_TEST_RUNTIME_POLICY, interactionMode: "plan" },
+        [],
+        "--permission-mode bypassPermissions",
+      ),
+      {
+        permissionMode: "plan",
+        installPermissionCallback: true,
+      },
+    );
   });
 
   it("keeps approval-required mode interactive with danger-full-access sandboxing", () => {
@@ -1033,6 +1073,18 @@ describe("ClaudeAdapterV2 session permissions", () => {
         destination: "session",
       },
     ]);
+  });
+
+  it("does not turn a single approval into a mode change or a broader fallback grant", () => {
+    const result = ClaudeAdapterV2.permissionResultFromDecision({
+      toolName: "Bash",
+      decision: "acceptForSession",
+      toolInput: { command: "git status" },
+      toolUseID: "limited",
+      suggestions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }],
+    });
+    assert.equal(result.behavior, "allow");
+    if (result.behavior === "allow") assert.deepEqual(result.updatedPermissions, []);
   });
 
   it("adds a whole-tool session rule when Claude offers no suggestion", () => {
@@ -2209,6 +2261,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
 
   const makeWakeHarnessWithOptions = (options?: {
+    readonly modeLimits?: ClaudeAdapterV2.ClaudeAdapterV2Options["runtimeModeLimitsForCwd"];
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
     readonly interrupt?: Effect.Effect<void>;
     readonly stopTask?: (taskId: string, messages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
@@ -2244,6 +2297,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CLAUDE_SETTINGS,
         environment: options?.environment ?? {},
+        ...(options?.modeLimits ? { runtimeModeLimitsForCwd: options.modeLimits } : {}),
         attachmentsDir,
         fileSystem,
         path: yield* Path.Path,
@@ -2359,6 +2413,51 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       };
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
+
+  it.effect("forwards approval requests left open by a restricted Full access account", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          modeLimits: () => Effect.succeed([{ mode: "full-access", reason: "managed-settings" }]),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("restricted-full"),
+            text: "Check the status",
+            attachments: [],
+          }),
+        );
+        const options = harness.getOpenedOptions()!;
+        assert.equal(options.permissionMode, "auto");
+        assert.isUndefined(options.allowDangerouslySkipPermissions);
+        const answer = yield* Effect.promise(() =>
+          options.canUseTool!(
+            "Bash",
+            { command: "git status" },
+            {
+              signal: new AbortController().signal,
+              toolUseID: "limited-bash",
+              requestId: "limited-request",
+            },
+          ),
+        ).pipe(Effect.forkScoped);
+        yield* awaitUntil(
+          () => harness.events.some((e) => e.type === "runtime_request.updated"),
+          "approval",
+        );
+        const event = harness.events.find((e) => e.type === "runtime_request.updated");
+        if (event?.type !== "runtime_request.updated") return assert.fail("Missing approval");
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: event.runtimeRequest.id,
+          decision: "decline",
+        });
+        assert.equal((yield* Fiber.join(answer))?.behavior, "deny");
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
 
   it.effect("offers sign-in for a Claude MCP server and reconnects after a pasted callback", () =>
     Effect.scoped(

@@ -177,6 +177,19 @@ describe("wsNativeApi", () => {
     expect(requestMock).toHaveBeenNthCalledWith(2, WS_METHODS.reviewGetDiffPreview, input);
   });
 
+  it("checks permission limits for the exact provider account and checkout", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const input = { instanceId: ProviderInstanceId.make("claude-b"), cwd: "/tmp/work" };
+    const result = { limits: [{ mode: "auto", reason: "managed-settings" }] };
+    requestMock.mockResolvedValueOnce(result);
+    await expect(api.server.getProviderRuntimeModeLimits!(input)).resolves.toEqual(result);
+    expect(requestMock).toHaveBeenCalledExactlyOnceWith(
+      WS_METHODS.serverGetProviderRuntimeModeLimits,
+      input,
+    );
+  });
+
   it("routes usage summaries to the V2 service and reads authoritative quota snapshots", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();

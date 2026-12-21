@@ -1106,6 +1106,8 @@ export function createWsNativeApi(options?: {
         }
         return complete;
       },
+      getProviderRuntimeModeLimits: (input) =>
+        transport.request(WS_METHODS.serverGetProviderRuntimeModeLimits, input),
       refreshProviders: async (input) => {
         const payload = await transport.request<ServerProviderUpdatedPayload>(
           WS_METHODS.serverRefreshProviders,

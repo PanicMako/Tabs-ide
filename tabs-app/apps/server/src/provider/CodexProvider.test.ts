@@ -1,6 +1,35 @@
 import { assert, it } from "@effect/vitest";
 
-import { applyPreferredCodexDefaultModel, mapCodexModelCapabilities } from "./CodexProvider.ts";
+import {
+  applyPreferredCodexDefaultModel,
+  mapCodexModelCapabilities,
+  codexSupportedRuntimeModes,
+} from "./CodexProvider.ts";
+
+it("matches access levels to the account's managed sandbox requirements", () => {
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({
+      requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
+    }),
+    ["approval-required", "auto-accept-edits", "auto"],
+  );
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({ requirements: { allowedSandboxModes: ["workspace-write"] } }),
+    ["auto-accept-edits", "auto"],
+  );
+  assert.deepStrictEqual(
+    codexSupportedRuntimeModes({ requirements: { allowedSandboxModes: ["read-only"] } }),
+    ["approval-required"],
+  );
+  for (const result of [
+    undefined,
+    { requirements: null },
+    { requirements: {} },
+    { requirements: { allowedSandboxModes: [] } },
+  ]) {
+    assert.isUndefined(codexSupportedRuntimeModes(result));
+  }
+});
 
 it("maps current Codex model capability fields", () => {
   const capabilities = mapCodexModelCapabilities({

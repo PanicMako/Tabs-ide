@@ -28,6 +28,7 @@ import {
   TerminalAgentInputRef,
   ToolActivitySource,
   type OrchestrationThreadActivity,
+  type OrchestrationV2RuntimeRequest,
 } from "@tabs/contracts";
 import * as Schema from "effect/Schema";
 
@@ -626,6 +627,69 @@ export function withoutActiveLimitError(
   );
 }
 
+/** A saved or inherited tool row is not authority to answer an approval.
+ * Match the current thread's live request to its own provider turn and item.
+ */
+export function liveApprovalActivities(
+  requests: ReadonlyArray<
+    Pick<
+      OrchestrationV2RuntimeRequest,
+      "id" | "kind" | "status" | "providerTurnId" | "responseCapability"
+    >
+  >,
+  items: ReadonlyArray<ItemRecord>,
+  threadId: string,
+): OrchestrationThreadActivity[] {
+  const activities: OrchestrationThreadActivity[] = [];
+  for (const request of requests) {
+    if (
+      request.status !== "pending" ||
+      request.responseCapability.type !== "live" ||
+      request.kind === "user_input" ||
+      request.kind === "auth_refresh" ||
+      request.kind === "dynamic_tool_call"
+    )
+      continue;
+    const item = items.findLast(
+      (row) =>
+        row.type === "approval_request" &&
+        row.threadId === threadId &&
+        row.requestId === request.id &&
+        row.requestKind === request.kind &&
+        row.providerTurnId === request.providerTurnId,
+    );
+    if (!item) continue;
+    const native = item.nativeItemRef as ItemRecord | null;
+    const command =
+      request.kind === "command" && native?.nativeId
+        ? items.findLast(
+            (row) =>
+              row.type === "command_execution" &&
+              row.threadId === threadId &&
+              row.providerTurnId === request.providerTurnId &&
+              (row.nativeItemRef as ItemRecord | null)?.nativeId === native.nativeId,
+          )
+        : undefined;
+    activities.push(
+      toActivity(item, {
+        tone: "info",
+        kind: "approval.requested",
+        summary: "Approval requested",
+        payload: {
+          requestId: request.id,
+          requestKind: request.kind,
+          detail: item.prompt,
+          command: typeof command?.input === "string" ? command.input : undefined,
+          pendingCommandId: command?.id,
+          appName: item.appName,
+          options: item.options,
+        },
+      }),
+    );
+  }
+  return activities;
+}
+
 /** Activities for every tool-related item in a projection, in the server's committed order. */
 export function activitiesFromTurnItems(
   items: ReadonlyArray<ItemRecord>,
@@ -644,19 +708,22 @@ export function mergeTurnItemActivities(
   existing: ReadonlyArray<OrchestrationThreadActivity> | undefined,
   derived: ReadonlyArray<OrchestrationThreadActivity>,
 ): OrchestrationThreadActivity[] {
-  const questionRequestId = (activity: OrchestrationThreadActivity) =>
-    (activity.kind === "user-input.requested" || activity.kind === "user-input.resolved") &&
+  const projectedRequestId = (activity: OrchestrationThreadActivity) =>
+    (activity.kind === "user-input.requested" ||
+      activity.kind === "user-input.resolved" ||
+      activity.kind === "approval.requested" ||
+      activity.kind === "approval.resolved") &&
     activity.payload &&
     typeof activity.payload === "object" &&
     "requestId" in activity.payload
       ? text(activity.payload.requestId)
       : null;
   const projectedRequests = new Set(
-    derived.flatMap((activity) => questionRequestId(activity) ?? []),
+    derived.flatMap((activity) => projectedRequestId(activity) ?? []),
   );
   const others = (existing ?? []).filter((activity) => {
     if (String(activity.id).startsWith(TURN_ITEM_ACTIVITY_ID_PREFIX)) return false;
-    const requestId = questionRequestId(activity);
+    const requestId = projectedRequestId(activity);
     return requestId === null || !projectedRequests.has(requestId);
   });
   return [...others, ...derived];

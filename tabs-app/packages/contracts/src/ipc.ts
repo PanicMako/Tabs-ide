@@ -385,6 +385,8 @@ import type {
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
+  ProviderRuntimeModeLimitsInput,
+  ProviderRuntimeModeLimitsResult,
   ServerProviderUpdateInput,
   ServerProviderUpdatedPayload,
   ServerRemoveKeybindingResult,
@@ -2347,6 +2349,9 @@ export interface LocalApi {
      * configured instance is probed; otherwise every configured instance is
      * refreshed (legacy untargeted refresh).
      */
+    getProviderRuntimeModeLimits?: (
+      input: ProviderRuntimeModeLimitsInput,
+    ) => Promise<ProviderRuntimeModeLimitsResult>;
     refreshProviders: (input?: {
       readonly instanceId?: ProviderInstanceId;
       readonly cwd?: string;
