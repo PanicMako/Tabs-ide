@@ -70,3 +70,49 @@ it("classifies Cursor and Antigravity API-key auth without claiming an account l
     });
   }
 });
+
+describe("account model names", () => {
+  const builtin = {
+    slug: "gpt-5.4",
+    name: "GPT-5.4",
+    shortName: "5.4",
+    aliases: ["5.4"],
+    isDefault: true,
+    isCustom: false,
+    capabilities: OPENCODE_CUSTOM_MODEL_CAPABILITIES,
+  };
+  it("changes the displayed label without changing the dispatch ID or runtime options", () => {
+    const renamed = providerModelsFromSettings(
+      [builtin],
+      [
+        {
+          slug: "gpt-5.4",
+          name: "Team model",
+          capabilities: { optionDescriptors: [] },
+        },
+      ],
+      null,
+    );
+    const { shortName: _short, ...original } = builtin;
+    expect(renamed).toEqual([{ ...original, name: "Team model" }]);
+    expect(providerModelsFromSettings([builtin], ["gpt-5.4"], null)[0]).toBe(builtin);
+  });
+  it("preserves an exact alias collision and uses the first saved definition in either overload", () => {
+    const entries = [
+      { slug: " 5.4 ", name: "Legacy", capabilities: OPENCODE_CUSTOM_MODEL_CAPABILITIES },
+      "5.4",
+      "r/a",
+    ];
+    const result = providerModelsFromSettings([builtin], entries, null);
+    expect(result).toEqual(
+      providerModelsFromSettings([builtin], ProviderDriverKind.make("codex"), entries, null),
+    );
+    expect(result.map((model) => model.slug)).toEqual(["gpt-5.4", "5.4", "r/a"]);
+    expect(result[1]).toMatchObject({
+      name: "Legacy",
+      isCustom: true,
+      capabilities: { optionDescriptors: OPENCODE_CUSTOM_MODEL_CAPABILITIES.optionDescriptors },
+    });
+    expect(result[2]?.capabilities).toBeNull();
+  });
+});

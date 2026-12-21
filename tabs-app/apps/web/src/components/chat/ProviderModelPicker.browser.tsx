@@ -6,7 +6,7 @@ import { render } from "vitest-browser-react";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { getCustomModelOptionsByProvider } from "../../modelSelection";
 import { makeTestServerProvider } from "../../test/serverProviderFixture";
-import { DEFAULT_UNIFIED_SETTINGS } from "@tabs/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@tabs/contracts/settings";
 
 function effort(value: string, isDefault = false) {
   return {
@@ -103,6 +103,7 @@ async function mountPicker(props: {
   model: ModelSlug;
   lockedProvider: ProviderKind | null;
   providers?: ReadonlyArray<ServerProvider>;
+  settings?: UnifiedSettings;
   triggerVariant?: "ghost" | "outline";
 }) {
   const host = document.createElement("div");
@@ -110,7 +111,7 @@ async function mountPicker(props: {
   const onProviderModelChange = vi.fn();
   const providers = props.providers ?? TEST_PROVIDERS;
   const modelOptionsByProvider = getCustomModelOptionsByProvider(
-    DEFAULT_UNIFIED_SETTINGS,
+    props.settings ?? DEFAULT_UNIFIED_SETTINGS,
     providers,
     props.provider,
     props.model,
@@ -231,6 +232,31 @@ describe("ProviderModelPicker", () => {
         ).toEqual(["Claude Opus 4.6", "Claude Sonnet 4.6", "Claude Haiku 4.5"]);
         expect(document.querySelector('[role="menuitem"]')).toBeNull();
       });
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("shows a custom name and dispatches the original built-in ID", async () => {
+    const mounted = await mountPicker({
+      provider: "codex",
+      model: "gpt-5-codex",
+      lockedProvider: "codex",
+      settings: {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providers: {
+          ...DEFAULT_UNIFIED_SETTINGS.providers,
+          codex: {
+            ...DEFAULT_UNIFIED_SETTINGS.providers.codex,
+            customModels: [{ slug: "gpt-5.3-codex", name: "Studio release" }],
+          },
+        },
+      },
+    });
+    try {
+      await page.getByRole("button").click();
+      await page.getByRole("menuitemradio", { name: "Studio release" }).click();
+      expect(mounted.onProviderModelChange).toHaveBeenCalledWith("codex", "gpt-5.3-codex");
     } finally {
       await mounted.cleanup();
     }

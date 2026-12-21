@@ -75,6 +75,28 @@ On updated machines, hiding the results of a search leaves changes outside
 that search alone, even when someone edits the list from another device.
 Older machines use the settings format they support.
 
+## Custom models and defaults
+
+A model name belongs to one account on one machine. Renaming a built-in
+changes the label in the picker and keeps the model ID, effort choices
+and other capabilities. A project default takes precedence over the machine’s
+default for a new thread.
+
+If you manage settings as JSON, use the account’s `config.customModels`
+list. A plain string adds an ID. An object gives the ID a display name.
+For example, this list renames a built-in and adds a model from a router.
+
+```json
+[
+  { "slug": "gpt-5.4", "name": "Studio release" },
+  { "slug": "acme/cedar", "name": "Cedar Pro" }
+]
+```
+
+Use the exact ID your provider accepts. Adding a name does not grant access
+to a model. Accounts with a managed catalog can only use the models offered
+by the service. Search the picker by name or ID to find a saved model.
+
 ## Continue after a usage limit
 
 When an account runs out of usage, the notice names the account that

@@ -66,6 +66,38 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("preserves legacy model names only for the corresponding enabled-only default", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const customModels = ["lab", { slug: "gateway/team", name: "Studio" }];
+      const legacy = { customModels, binaryPath: "/other" };
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          providers: { codex: legacy, claudeAgent: legacy, cursor: legacy },
+          providerInstances: {
+            codex: { driver: "codex", enabled: false },
+            claudeAgent: { driver: "claudeAgent", enabled: true, config: {} },
+            other: { driver: "codex", enabled: true },
+            cursor: { driver: "codex", enabled: false },
+          },
+        }),
+      );
+      const service = yield* ServerSettingsService;
+      const settings = yield* service.getSettings;
+      const entry = (id: string) => settings.providerInstances[ProviderInstanceId.make(id)];
+      assert.deepEqual(entry("codex"), {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: false,
+        config: { customModels },
+      });
+      assert.deepEqual(entry("claudeAgent")?.config, {});
+      assert.isUndefined(entry("other")?.config);
+      assert.isUndefined(entry("cursor")?.config);
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("resets only original built-in names, once, on the next settings write", () =>
     Effect.gen(function* () {
       const { settingsPath } = yield* ServerConfig;

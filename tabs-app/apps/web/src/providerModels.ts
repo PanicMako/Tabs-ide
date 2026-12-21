@@ -103,11 +103,10 @@ export function getProviderModelCapabilities(
   ) {
     return EMPTY_CAPABILITIES;
   }
-  const slug = normalizeModelSlug(model, provider);
-  return (
-    models.find((candidate) => candidate.slug === slug)?.capabilities ??
-    DEFAULT_FALLBACK_MODEL_CAPABILITIES
-  );
+  const direct = models.find((candidate) => candidate.slug === model?.trim());
+  const selected =
+    direct ?? models.find((candidate) => candidate.slug === normalizeModelSlug(model, provider));
+  return selected?.capabilities ?? DEFAULT_FALLBACK_MODEL_CAPABILITIES;
 }
 
 export function getDefaultServerModel(

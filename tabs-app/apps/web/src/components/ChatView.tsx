@@ -400,6 +400,7 @@ import {
 import { useSettings, useUpdateSettings } from "../hooks/useSettings";
 import {
   getAppModelOptions,
+  modelSettingsForEnvironment,
   makeAppModelSelection,
   resolveAppModelSelection,
 } from "../modelSelection";
@@ -2160,8 +2161,17 @@ export default function ChatView({
     });
   }, [threadApi, queryClient, environmentId]);
   // For new threads, default to the provider the user configured in Settings.
-  const settingsDefaultProvider = settings.textGenerationModelSelection?.instanceId ?? "codex";
   const environmentSettings = serverConfigQuery.data?.settings;
+  const modelSettings = useMemo(
+    () =>
+      modelSettingsForEnvironment(
+        settings,
+        environmentSettings,
+        isPrimaryEnvironment(environmentId),
+      ),
+    [settings, environmentSettings, environmentId],
+  );
+  const settingsDefaultProvider = modelSettings.textGenerationModelSelection?.instanceId ?? "codex";
   const draftDefaultSelection =
     activeProject?.defaultModelSelection ??
     environmentSettings?.defaultModelSelection ??
@@ -2192,7 +2202,7 @@ export default function ChatView({
       usageFallback ?? (isLocalDraftThread ? draftDefaultSelection : activeThread?.modelSelection),
     projectModelSelection: activeProject?.defaultModelSelection,
     isNewThread: !hasThreadStarted,
-    settings,
+    settings: modelSettings,
   });
   const selectedProviderModels = getProviderModels(providerStatuses, selectedProvider);
   const composerProviderState = useMemo(
@@ -3397,13 +3407,13 @@ export default function ChatView({
     for (const snapshot of providerStatuses) {
       if (!snapshot.enabled || snapshot.capabilities?.agentSessions === "unsupported") continue;
       result[snapshot.instanceId as ProviderPickerKind] = getAppModelOptions(
-        settings,
+        modelSettings,
         providerStatuses,
         snapshot.instanceId,
       );
     }
     return result;
-  }, [providerStatuses, settings]);
+  }, [providerStatuses, modelSettings]);
   const selectedModelForPickerWithCustomFallback = useMemo(() => {
     const currentOptions = modelOptionsByProvider[selectedProvider] ?? [];
     return currentOptions.some((option) => option.slug === selectedModelForPicker)

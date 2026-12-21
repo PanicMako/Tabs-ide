@@ -320,3 +320,16 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     assert.strictEqual(hydrated.models[0]?.slug, "gpt-5.4");
   });
 });
+
+it("uses only current custom models, including after removal of the last one", () => {
+  const row = { slug: "old", name: "Old", isCustom: true, capabilities: null };
+  const listed = { ...row, slug: "native", isCustom: false };
+  const cachedProvider = makeProvider(CODEX_DRIVER, { models: [row, listed] });
+  for (const models of [[], [{ ...row, slug: "new" }]]) {
+    const fallbackProvider = makeProvider(CODEX_DRIVER, { models });
+    assert.deepEqual(hydrateCachedProvider({ cachedProvider, fallbackProvider }).models, [
+      ...models,
+      listed,
+    ]);
+  }
+});

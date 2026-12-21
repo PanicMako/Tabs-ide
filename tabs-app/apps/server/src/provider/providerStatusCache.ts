@@ -39,7 +39,10 @@ const mergeProviderModels = (
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
-  return [...fallbackModels, ...cachedModels.filter((model) => !fallbackSlugs.has(model.slug))];
+  return [
+    ...fallbackModels,
+    ...cachedModels.filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug)),
+  ];
 };
 
 export const orderProviderSnapshots = (
@@ -76,10 +79,8 @@ export const hydrateCachedProvider = (input: {
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   // PR-003: Preserve last-known-good model catalog when fallback provider has empty models or during refresh failure
-  const models =
-    input.fallbackProvider.models.length > 0
-      ? mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models)
-      : input.cachedProvider.models;
+  // Settings own custom entries, including the empty list after the last removal.
+  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
 
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,

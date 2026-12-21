@@ -1,5 +1,5 @@
 import { SettingsDivider, SettingsPageTitle } from "./SettingsLayout";
-import { ProviderInstanceId } from "@tabs/contracts";
+import { type CustomModelSetting, ProviderInstanceId } from "@tabs/contracts";
 import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
@@ -88,7 +88,11 @@ import {
 import { getFavoriteModels, isFavoritesFirst } from "~/modelFavorites";
 import { getDefaultServerModel, getProviderModels } from "~/providerModels";
 import { MAX_CUSTOM_MODEL_LENGTH, resolveAppModelSelectionState } from "~/modelSelection";
-import { normalizeModelSlug } from "@tabs/shared/model";
+import {
+  applyCustomModelSettings,
+  normalizeCustomModelSlug,
+  readCustomModelEntries,
+} from "@tabs/shared/model";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   PROVIDER_DISPLAY_NAMES,
@@ -522,11 +526,11 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
       const customModelInput = customModelInputByProvider[provider];
       const providerSettingsMap = settings.providers as Record<string, any>;
       const defaultProvidersMap = DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
-      const customModels: string[] =
+      const customModels: readonly CustomModelSetting[] =
         providerSettingsMap[provider]?.customModels ??
         defaultProvidersMap[provider]?.customModels ??
         [];
-      const normalized = normalizeModelSlug(customModelInput, provider);
+      const normalized = normalizeCustomModelSlug(customModelInput);
       if (!normalized) {
         setCustomModelErrorByProvider((existing) => ({
           ...existing,
@@ -554,7 +558,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         }));
         return;
       }
-      if (customModels.includes(normalized)) {
+      if (readCustomModelEntries(customModels).some((entry) => entry.slug === normalized)) {
         setCustomModelErrorByProvider((existing) => ({
           ...existing,
           [provider]: "That custom model is already saved.",
@@ -604,7 +608,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
     (provider: ProviderSettingsKey, slug: string) => {
       const providerSettingsMap = settings.providers as Record<string, any>;
       const defaultProvidersMap = DEFAULT_UNIFIED_SETTINGS.providers as Record<string, any>;
-      const customModels: string[] =
+      const customModels: readonly CustomModelSetting[] =
         providerSettingsMap[provider]?.customModels ??
         defaultProvidersMap[provider]?.customModels ??
         [];
@@ -613,7 +617,9 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
           ...settings.providers,
           [provider]: {
             ...(providerSettingsMap[provider] ?? defaultProvidersMap[provider]),
-            customModels: customModels.filter((model: string) => model !== slug),
+            customModels: customModels.filter(
+              (model) => (typeof model === "string" ? model : model.slug).trim() !== slug,
+            ),
           },
         },
       });
@@ -652,21 +658,14 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         liveProvider?.models && liveProvider.models.length > 0
           ? liveProvider.models
           : getProviderModels(serverProviders, providerSettings.provider);
-      const seenSlugs = new Set(baseModels.map((m: ServerProviderModel) => m.slug));
-      const mergedModels: ServerProviderModel[] = [...baseModels];
-      for (const customSlug of providerSettings.provider === "copilot"
-        ? []
-        : (providerConfig.customModels ?? [])) {
-        if (!seenSlugs.has(customSlug)) {
-          seenSlugs.add(customSlug);
-          mergedModels.push({
-            slug: customSlug,
-            name: customSlug,
-            isCustom: true,
-            capabilities: null,
-          });
-        }
-      }
+      const mergedModels =
+        providerSettings.provider === "copilot" ||
+        providerSettings.provider === "antigravity" ||
+        providerSettings.provider === "droid" ||
+        providerSettings.provider === "openrouter" ||
+        liveProvider?.auth.subscriptionSharing
+          ? baseModels
+          : applyCustomModelSettings(baseModels, providerConfig.customModels, null);
       const customOrder =
         draftModelOrders[providerSettings.provider] ??
         providerModelPreferences?.[providerSettings.provider as any]?.modelOrder;

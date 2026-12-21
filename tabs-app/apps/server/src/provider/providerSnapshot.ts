@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Data from "effect/Data";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
-import { normalizeModelSlug, readCustomModelEntries } from "@tabs/shared/model";
+import { applyCustomModelSettings } from "@tabs/shared/model";
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import { createProviderVersionAdvisory } from "./providerMaintenance.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
@@ -173,61 +173,25 @@ export function parseGenericCliVersion(output: string): string | null {
 export function providerModelsFromSettings(
   builtInModels: ReadonlyArray<ServerProviderModel>,
   customModels: ReadonlyArray<CustomModelSetting>,
-  customModelCapabilities: ModelCapabilities,
+  customModelCapabilities: ModelCapabilities | null,
 ): ReadonlyArray<ServerProviderModel>;
 export function providerModelsFromSettings(
   builtInModels: ReadonlyArray<ServerProviderModel>,
   provider: ProviderDriverKind,
   customModels: ReadonlyArray<CustomModelSetting>,
-  customModelCapabilities: ModelCapabilities,
+  customModelCapabilities: ModelCapabilities | null,
 ): ReadonlyArray<ServerProviderModel>;
 export function providerModelsFromSettings(
   builtInModels: ReadonlyArray<ServerProviderModel>,
   arg2: ReadonlyArray<CustomModelSetting> | ProviderDriverKind,
-  arg3: ModelCapabilities | ReadonlyArray<CustomModelSetting>,
-  arg4?: ModelCapabilities,
+  arg3: ModelCapabilities | null | ReadonlyArray<CustomModelSetting>,
+  arg4?: ModelCapabilities | null,
 ): ReadonlyArray<ServerProviderModel> {
-  const resolvedBuiltInModels = [...builtInModels];
-  const seen = new Set(resolvedBuiltInModels.map((model) => model.slug));
-  const customEntries: ServerProviderModel[] = [];
-
-  if (typeof arg2 === "string") {
-    const provider = arg2 as ProviderDriverKind;
-    const customModels = arg3 as ReadonlyArray<CustomModelSetting>;
-    const customModelCapabilities = arg4!;
-    for (const candidate of customModels) {
-      const slugCandidate = typeof candidate === "string" ? candidate : candidate.slug;
-      const normalized = normalizeModelSlug(slugCandidate, provider);
-      if (!normalized || seen.has(normalized)) {
-        continue;
-      }
-      seen.add(normalized);
-      const name = typeof candidate === "string" ? normalized : (candidate.name ?? normalized);
-      customEntries.push({
-        slug: normalized,
-        name,
-        isCustom: true,
-        capabilities: customModelCapabilities,
-      });
-    }
-  } else {
-    const customModels = arg2 as ReadonlyArray<CustomModelSetting>;
-    const customModelCapabilities = arg3 as ModelCapabilities;
-    for (const entry of readCustomModelEntries(customModels)) {
-      if (seen.has(entry.slug)) {
-        continue;
-      }
-      seen.add(entry.slug);
-      customEntries.push({
-        slug: entry.slug,
-        name: entry.name,
-        isCustom: true,
-        capabilities: entry.capabilities ?? customModelCapabilities,
-      });
-    }
-  }
-
-  return [...resolvedBuiltInModels, ...customEntries];
+  // The legacy overload passes a driver kind. Never expand a custom ID through
+  // that driver's built-in aliases.
+  return typeof arg2 === "string"
+    ? applyCustomModelSettings(builtInModels, arg3, arg4 ?? null)
+    : applyCustomModelSettings(builtInModels, arg2, arg3 as ModelCapabilities | null);
 }
 
 export function buildSelectOptionDescriptor(input: {

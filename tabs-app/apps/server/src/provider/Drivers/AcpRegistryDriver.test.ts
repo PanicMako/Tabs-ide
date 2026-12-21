@@ -47,6 +47,24 @@ function catalogWithInspection(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
+  it("keeps a named account model and its option descriptors after discovery", () => {
+    const fast = { type: "boolean", label: "Fast", id: "fast", currentValue: true } as const;
+    const custom = {
+      slug: "router/lab",
+      name: "Studio",
+      capabilities: { optionDescriptors: [fast] },
+    };
+    const settings = decodeSettings({ agentId: "test-agent", customModels: ["legacy", custom] });
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings,
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
+    });
+    expect(snapshot.models.find((model) => model.slug === "router/lab")).toMatchObject(custom);
+    expect(snapshot.models.some((model) => model.slug === "legacy")).toBe(true);
+  });
+
   it("treats a live empty command advertisement as an authoritative replacement", () => {
     const provider = buildCheckedAcpRegistrySnapshot({
       ...identity,

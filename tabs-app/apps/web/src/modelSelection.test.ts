@@ -4,6 +4,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@ta
 
 import {
   getAppModelOptions,
+  modelSettingsForEnvironment,
   getCustomModelOptionsByInstance,
   resolveNewDraftModelSeed,
 } from "./modelSelection";
@@ -204,4 +205,60 @@ it("uses the live model only for fresh drafts and leaves existing conversations 
   expect(deriveEffectiveComposerModelState({ ...input, isNewThread: false }).selectedModel).toBe(
     "gpt-5.4",
   );
+});
+
+describe("account-specific custom models", () => {
+  const id = ProviderInstanceId.make("codex-team");
+  const catalog = {
+    ...copilotProvider,
+    instanceId: id,
+    driver: ProviderDriverKind.make("codex"),
+    models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+  };
+  const customModels = Array.from({ length: 53 }, (_, i) => ({
+    slug: "team/" + i,
+    name: "Studio " + i,
+  }));
+  const settings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerInstances: {
+      [id]: {
+        driver: catalog.driver,
+        config: { customModels: [{ slug: "gpt-5.4", name: "Flagship" }, ...customModels] },
+      },
+    },
+  };
+  it("keeps identically named accounts separate, even before the remote settings arrive", () => {
+    const remote = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [id]: { driver: catalog.driver, config: { customModels: ["remote/only"] } },
+      },
+    };
+    const fromRemote = modelSettingsForEnvironment(settings, remote, false);
+    expect(
+      getAppModelOptions(fromRemote, [catalog], id)
+        .map(({ slug }) => slug)
+        .sort(),
+    ).toEqual(["gpt-5.4", "remote/only"]);
+    expect(
+      getAppModelOptions(modelSettingsForEnvironment(settings, undefined, false), [catalog], id),
+    ).toHaveLength(1);
+    expect(modelSettingsForEnvironment(settings, undefined, true)).toBe(settings);
+  });
+  it("offers all saved rows by name, preserving the built-in identity", () => {
+    const options = getAppModelOptions(settings, [catalog], id);
+    expect(options).toHaveLength(54);
+    expect(options).toContainEqual({ slug: "team/52", name: "Studio 52", isCustom: true });
+    expect(options).toContainEqual({ slug: "gpt-5.4", name: "Flagship", isCustom: false });
+    expect(
+      getAppModelOptions(settings, [catalog], "codex").some((row) => row.slug.startsWith("team/")),
+    ).toBe(false);
+  });
+  it("does not synthesize models for a subscription with a managed catalog", () => {
+    const managed = { ...catalog, auth: { ...catalog.auth, subscriptionSharing: true } };
+    expect(getAppModelOptions(settings, [managed], id, "team/52").map((row) => row.slug)).toEqual([
+      "gpt-5.4",
+    ]);
+  });
 });

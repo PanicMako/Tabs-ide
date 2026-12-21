@@ -1,11 +1,19 @@
 import {
   DEFAULT_MODEL,
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
   type ModelSelection,
   ProviderInstanceId,
   type ProviderKind,
   type ServerProvider,
 } from "@tabs/contracts";
-import { normalizeModelSlug, resolveSelectableModel } from "@tabs/shared/model";
+import {
+  applyCustomModelSettings,
+  normalizeCustomModelSlug,
+  normalizeModelSlug,
+  readCustomModelEntries,
+  resolveSelectableModel,
+} from "@tabs/shared/model";
 import { type ProviderPickerKind } from "./session-logic";
 import { getComposerProviderState } from "./components/chat/composerProviderRegistry";
 import { UnifiedSettings } from "@tabs/contracts/settings";
@@ -16,7 +24,6 @@ import {
 } from "./providerModels";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 
-const MAX_CUSTOM_MODEL_COUNT = 32;
 export const MAX_CUSTOM_MODEL_LENGTH = 256;
 
 const AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS = new Set([
@@ -117,13 +124,13 @@ export const MODEL_PROVIDER_SETTINGS = Object.values(PROVIDER_CUSTOM_MODEL_CONFI
 export function normalizeCustomModelSlugs(
   models: Iterable<string | null | undefined>,
   builtInModelSlugs: ReadonlySet<string>,
-  provider: string = "codex",
+  _provider: string = "codex",
 ): string[] {
   const normalizedModels: string[] = [];
   const seen = new Set<string>();
 
   for (const candidate of models) {
-    const normalized = normalizeModelSlug(candidate, provider);
+    const normalized = normalizeCustomModelSlug(candidate);
     if (
       !normalized ||
       normalized.length > MAX_CUSTOM_MODEL_LENGTH ||
@@ -135,9 +142,6 @@ export function normalizeCustomModelSlugs(
 
     seen.add(normalized);
     normalizedModels.push(normalized);
-    if (normalizedModels.length >= MAX_CUSTOM_MODEL_COUNT) {
-      break;
-    }
   }
 
   return normalizedModels;
@@ -145,53 +149,71 @@ export function normalizeCustomModelSlugs(
 
 import { applyCustomModelOrdering } from "./modelOrdering";
 
+/** Never merge custom models from the primary machine into a remote catalog
+ * with an identically named instance. Keep local preferences for older primary servers. */
+export function modelSettingsForEnvironment(
+  client: UnifiedSettings,
+  server: ServerSettings | undefined,
+  primary: boolean,
+): UnifiedSettings {
+  if (!server && primary) return client;
+  const owner = server ?? DEFAULT_SERVER_SETTINGS;
+  return {
+    ...client,
+    providers: owner.providers,
+    providerInstances: owner.providerInstances,
+    providerModelPreferences:
+      owner.providerModelPreferences ?? (primary ? client.providerModelPreferences : {}),
+    textGenerationModelSelection: owner.textGenerationModelSelection,
+  };
+}
+
+type ModelSettings = Pick<UnifiedSettings, "providers"> &
+  Partial<Pick<UnifiedSettings, "providerInstances">>;
+
+function accountCustomModels(settings: ModelSettings, provider: string) {
+  const instance = settings.providerInstances?.[ProviderInstanceId.makeUnsafe(provider)];
+  if (instance !== undefined) {
+    const config = instance.config;
+    return config && typeof config === "object" && "customModels" in config
+      ? config.customModels
+      : [];
+  }
+  return settings.providers[provider as keyof UnifiedSettings["providers"]]?.customModels;
+}
+
 export function getAppModelOptions(
-  settings: Pick<UnifiedSettings, "providers"> & {
+  settings: ModelSettings & {
     providerModelPreferences?: UnifiedSettings["providerModelPreferences"] | null | undefined;
   },
   providers: ReadonlyArray<ServerProvider>,
   provider: string,
   selectedModel?: string | null,
 ): AppModelOption[] {
-  const options: AppModelOption[] = getProviderModels(providers, provider).map(
-    ({ slug, name, isCustom }) => ({
-      slug,
-      name,
-      isCustom,
-    }),
-  );
+  const snapshot = providers.find((entry) => entry.instanceId === provider);
+  const driver = snapshot?.driver ?? provider;
+  const authoritative =
+    AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(driver) ||
+    snapshot?.auth.subscriptionSharing === true ||
+    driver === "antigravity" ||
+    driver === "openrouter" ||
+    driver === "droid";
+  const base = getProviderModels(providers, provider);
+  const options: AppModelOption[] = (
+    authoritative
+      ? base
+      : applyCustomModelSettings(base, accountCustomModels(settings, provider), null)
+  ).map(({ slug, name, isCustom }) => ({ slug, name, isCustom }));
   const seen = new Set(options.map((option) => option.slug));
   const trimmedSelectedModel = selectedModel?.trim().toLowerCase();
-  const builtInModelSlugs = new Set(
-    getProviderModels(providers, provider)
-      .filter((model) => !model.isCustom)
-      .map((model) => model.slug),
-  );
-
-  const driver = providers.find((entry) => entry.instanceId === provider)?.driver ?? provider;
-  const customModels = AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(driver)
-    ? []
-    : ((settings.providers as Record<string, { customModels?: ReadonlyArray<string> }>)?.[provider]
-        ?.customModels ?? []);
-  for (const slug of normalizeCustomModelSlugs(customModels, builtInModelSlugs, provider)) {
-    if (seen.has(slug)) {
-      continue;
-    }
-
-    seen.add(slug);
-    options.push({
-      slug,
-      name: slug,
-      isCustom: true,
-    });
-  }
-
-  const normalizedSelectedModel = normalizeModelSlug(selectedModel, provider);
+  const exact = normalizeCustomModelSlug(selectedModel);
+  const normalizedSelectedModel =
+    exact && seen.has(exact) ? exact : normalizeModelSlug(selectedModel, provider);
   const selectedModelMatchesExistingName =
     typeof trimmedSelectedModel === "string" &&
     options.some((option) => option.name.toLowerCase() === trimmedSelectedModel);
   if (
-    !AUTHORITATIVE_RUNTIME_CATALOG_PROVIDERS.has(driver) &&
+    !authoritative &&
     normalizedSelectedModel &&
     !seen.has(normalizedSelectedModel) &&
     !selectedModelMatchesExistingName
@@ -228,7 +250,9 @@ export function resolveNewDraftModelSeed(
     snapshot.models.length > 0 &&
     selectedModel === DEFAULT_MODEL &&
     !snapshot.models.some((model) => model.slug === selectedModel) &&
-    !settings.providers.codex.customModels.includes(selectedModel)
+    !readCustomModelEntries(accountCustomModels(settings, provider)).some(
+      (entry) => entry.slug === selectedModel,
+    )
   ) {
     return null;
   }

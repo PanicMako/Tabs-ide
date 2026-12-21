@@ -1,5 +1,6 @@
 import {
   type CustomModelSetting,
+  type ServerProviderModel,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_SLUG_ALIASES_BY_PROVIDER,
@@ -485,6 +486,33 @@ export function readCustomModelEntries(value: unknown): CustomModelDefinition[] 
     });
   }
   return entries;
+}
+
+/**
+ * Model IDs belong to the selected account. A matching built-in can be renamed
+ * but keeps its capabilities, availability, aliases and ordering. Exact custom
+ * IDs win even if another model advertises that ID as an alias.
+ */
+export function applyCustomModelSettings(
+  models: ReadonlyArray<ServerProviderModel>,
+  settings: unknown,
+  fallback: ModelCapabilities | null,
+): ReadonlyArray<ServerProviderModel> {
+  const entries = readCustomModelEntries(settings);
+  if (!entries.length) return models;
+  const bySlug = new Map(entries.map((entry) => [entry.slug, entry]));
+  const catalog = models.map((model) => {
+    const entry = bySlug.get(model.slug);
+    if (!entry) return model;
+    bySlug.delete(model.slug);
+    if (entry.name === entry.slug) return model;
+    const { shortName: _short, ...rest } = model;
+    return { ...rest, name: entry.name };
+  });
+  for (const { slug, name, capabilities } of bySlug.values()) {
+    catalog.push({ slug, name, isCustom: true, capabilities: capabilities ?? fallback });
+  }
+  return catalog;
 }
 
 export function toCustomModelSetting(entry: CustomModelDefinition): CustomModelSetting {

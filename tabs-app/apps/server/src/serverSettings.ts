@@ -114,6 +114,23 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   const providerInstances: Record<string, ProviderInstanceConfig> = {};
   for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
     const config = instance.config;
+    // Older builds saved an enabled-only default while its models stayed in
+    // providers. Never inherit launch paths or credentials into an overlay.
+    if (
+      config === undefined &&
+      instanceId === instance.driver &&
+      Object.hasOwn(settings.providers, instanceId)
+    ) {
+      const legacy = settings.providers[instanceId as keyof ServerSettings["providers"]];
+      if (legacy.customModels.length > 0) {
+        providerInstances[instanceId] = {
+          ...instance,
+          config: { customModels: legacy.customModels },
+        };
+        changed = true;
+        continue;
+      }
+    }
     // Only fold boolean flags: a malformed `enabled` (e.g. `"false"`) must
     // stay in the blob so driver schema validation flags it instead of the
     // fold silently repairing the config.
