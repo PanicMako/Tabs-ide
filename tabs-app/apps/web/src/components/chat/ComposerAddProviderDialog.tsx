@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { isElectron } from "../../env";
 import { serverQueryKeys } from "../../lib/serverReactQuery";
+import { CodexAccountDialog } from "../settings/CodexAccountDialog";
+import { managedCodexConfig } from "../settings/codexSetup.logic";
 import { AddProviderDialog } from "../settings/AddProviderDialog";
 import { providerSetupAccounts } from "../settings/addProvider.logic";
 import { bindProviderSetup, canSetUpProvider } from "../settings/providerSetupConnection";
@@ -20,6 +22,7 @@ import { modelAccountBlock, modelAccountNotice } from "./modelPickerCatalog";
 type Created = {
   id: ProviderInstanceId;
   name: string;
+  managed?: boolean;
   snapshot?: ServerProvider | undefined;
 };
 
@@ -86,6 +89,7 @@ export function ComposerAddProviderDialog(props: {
         open
         managedPolicy={props.config.managedPolicy}
         environmentLabel={machine}
+        canConnectChatGpt={!!connection.setup}
         getRegistry={connection.server}
         onOpenChange={openChanged}
         {...providerSetupAccounts(props.config.settings.providerInstances, props.config.providers)}
@@ -99,11 +103,31 @@ export function ComposerAddProviderDialog(props: {
             .server()
             .mutateProviderInstance({ operation: "create", instanceId, instance });
           if (!mounted.current || !connection.current()) return false;
-          const account = { id: instanceId, name: instance.displayName ?? id };
+          const account = {
+            id: instanceId,
+            name: instance.displayName ?? id,
+            managed: instance.driver === "codex" && managedCodexConfig(instance.config),
+          };
           setCreated(account);
-          await check(account, false);
+          if (!account.managed) await check(account, false);
           return true;
         }}
+      />
+    );
+  }
+  if (!unavailable && connection && created?.managed) {
+    return (
+      <CodexAccountDialog
+        key={created.id}
+        connection={connection}
+        name={created.name}
+        machine={machine}
+        instanceId={created.id}
+        onClose={props.onClose}
+        onBrowse={props.onBrowse}
+        onConfig={(next) =>
+          queryClient.setQueryData(serverQueryKeys.config(props.environmentId), next)
+        }
       />
     );
   }

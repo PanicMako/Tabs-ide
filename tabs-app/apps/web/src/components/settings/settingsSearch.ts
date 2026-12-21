@@ -85,6 +85,13 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
     keywords: "default worktree checkout",
   },
   { id: "agent-cli", section: "general", title: "Agent CLI" },
+  {
+    id: "provider-accounts",
+    section: "providers",
+    title: "Accounts and agents",
+    keywords:
+      "ChatGPT account OpenAI Codex Claude subscription reconnect login sign in add provider ACP authentication",
+  },
   { id: "archive-confirmation", section: "general", title: "Archive confirmation" },
   { id: "terminal-close-confirmation", section: "general", title: "Terminal close confirmation" },
   { id: "unpin-confirmation", section: "general", title: "Unpin confirmation" },

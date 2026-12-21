@@ -4,12 +4,13 @@ import {
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ServerProvider,
+  type ServerConfig,
 } from "@tabs/contracts";
 import { PlusIcon, TerminalSquareIcon, Trash2Icon } from "lucide-react";
-import { useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 
 import { ensureNativeApi } from "~/nativeApi";
-import { refreshServerConfig } from "~/state/settings";
+import { refreshServerConfig, setServerConfig } from "~/state/settings";
 import { FxIcon, KiroIcon } from "../Icons";
 import { Button } from "../ui/button";
 import {
@@ -17,12 +18,9 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogPanel,
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { AddProviderDialog } from "./AddProviderDialog";
@@ -31,13 +29,13 @@ import { withProviderAccent } from "./providerAccent";
 import { instanceLoginCommand, providerSetupAccounts } from "./addProvider.logic";
 import type { ProviderSettingsKey } from "./providerSettings.shared";
 import { AntigravityAccount } from "./AntigravityAccount";
-import { CodexSavedSignIns } from "./CodexSavedSignIns";
+import { CodexAccountDialog } from "./CodexAccountDialog";
+import { managedCodexConfig } from "./codexSetup.logic";
+import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
 import { getDriverOption } from "./providerDriverMeta";
 import { managedProviderFields, managedProviderFieldLabels } from "./providerSettings.shared";
 import { ProviderEnvironmentDialog } from "./ProviderEnvironmentDialog";
 import { SettingsRow, SettingsSection } from "./SettingsLayout";
-
-const primaryProviderRegistry = () => ensureNativeApi().server;
 
 const ACP_DRIVER = ProviderDriverKind.make("acpRegistry");
 
@@ -117,18 +115,46 @@ async function mutate(
 }
 
 export function CustomAgentProviders(props: {
+  readonly serverConfig: ServerConfig | null;
   readonly managedPolicy?: import("@tabs/contracts").ManagedPolicySummary | undefined;
   readonly instances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly serverProviders: ReadonlyArray<ServerProvider>;
   /** Runs a sign-in command in a terminal, as the provider cards do. */
   readonly startProviderAction?: (action: {
     provider: ProviderSettingsKey;
+    providerInstanceId?: ProviderInstanceId;
     providerName: string;
     command: string;
     kind: "login";
   }) => void;
 }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [adding, setAdding] = useState<ProviderSetupBinding | null>(null);
+  const [managed, setManaged] = useState<{
+    connection: ProviderSetupBinding;
+    instanceId: ProviderInstanceId;
+    name: string;
+  } | null>(null);
+  const openSetup = (instanceId?: string, name?: string) => {
+    const binding = props.serverConfig && bindProviderSetup(props.serverConfig);
+    if (!binding?.primary || !binding.current()) {
+      toastManager.add({ type: "error", title: "Reconnect to this machine to manage providers." });
+      return;
+    }
+    if (instanceId)
+      setManaged({
+        connection: binding,
+        instanceId: ProviderInstanceId.make(instanceId),
+        name: name ?? instanceId,
+      });
+    else setAdding(binding);
+  };
   const [removing, setRemoving] = useState<string | null>(null);
   const [editingEnvironment, setEditingEnvironment] = useState<string | null>(null);
   // Everything beyond each provider's built-in default: extra accounts and ACP agents.
@@ -149,8 +175,14 @@ export function CustomAgentProviders(props: {
     <>
       <SettingsSection
         title="Accounts and agents"
+        searchId="provider-accounts"
         headerAction={
-          <Button size="sm" variant="outline" onClick={() => setDialogOpen(true)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!props.serverConfig?.canManageProviders}
+            onClick={() => openSetup()}
+          >
             <PlusIcon className="mr-1.5 size-3.5" />
             Add provider
           </Button>
@@ -174,13 +206,19 @@ export function CustomAgentProviders(props: {
             const denied = allowed !== undefined && !allowed.includes(instance.driver);
             const enabled = !denied && instance.enabled !== false;
             const fields = managedProviderFields(props.managedPolicy, instance.driver);
+            const isChatGpt = instance.driver === "codex" && managedCodexConfig(instance.config);
             const baseLogin = live?.lifecycleActions?.find((action) => action.kind === "login");
             const loginCommand =
-              instance.driver !== "antigravity" &&
-              instance.driver !== ACP_DRIVER &&
-              baseLogin?.command
-                ? instanceLoginCommand(instance.driver, instance.config, baseLogin.command)
-                : null;
+              isChatGpt ||
+              !enabled ||
+              instance.driver === "antigravity" ||
+              instance.driver === ACP_DRIVER
+                ? null
+                : instance.driver === "codex" && live?.installed
+                  ? "codex login"
+                  : baseLogin?.command
+                    ? instanceLoginCommand(instance.driver, instance.config, baseLogin.command)
+                    : null;
             return (
               <SettingsRow
                 key={instanceId}
@@ -196,18 +234,20 @@ export function CustomAgentProviders(props: {
                     <Icon className="size-3.5" />
                     {!enabled
                       ? "Disabled"
-                      : live?.status === "ready"
-                        ? "Ready"
-                        : live?.installed === false
-                          ? "Not installed"
-                          : (live?.status ?? "Checking…")}
+                      : isChatGpt && live?.installed && live.auth.status === "unauthenticated"
+                        ? "Sign-in needed"
+                        : live?.status === "ready"
+                          ? "Ready"
+                          : live?.installed === false
+                            ? "Not installed"
+                            : (live?.status ?? "Checking…")}
                     {preset?.badge ? (
                       <span className="text-[11px] text-muted-foreground/80">· {preset.badge}</span>
                     ) : null}
                   </span>
                 }
                 control={
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <ProviderAccentPicker
                       name={instance.displayName ?? instanceId}
                       value={instance.accentColor}
@@ -223,13 +263,27 @@ export function CustomAgentProviders(props: {
                         )
                       }
                     />
+                    {isChatGpt && enabled && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!props.serverConfig?.canManageProviders}
+                        onClick={() => openSetup(instanceId, instance.displayName)}
+                      >
+                        {live?.auth.status === "authenticated"
+                          ? "Manage ChatGPT"
+                          : "Connect ChatGPT"}
+                      </Button>
+                    )}
                     {loginCommand && props.startProviderAction ? (
                       <Button
                         size="xs"
                         variant="outline"
+                        disabled={!props.serverConfig?.canManageProviders}
                         onClick={() =>
                           props.startProviderAction?.({
                             provider: instance.driver as ProviderSettingsKey,
+                            providerInstanceId: ProviderInstanceId.make(instanceId),
                             providerName: instance.displayName ?? instanceId,
                             command: loginCommand,
                             kind: "login",
@@ -279,11 +333,6 @@ export function CustomAgentProviders(props: {
                     {managedProviderFieldLabels(fields)}.
                   </p>
                 ) : null}
-                {instance.driver === "codex" && live?.setup?.canAuthenticate ? (
-                  <div className="-mx-4 mt-3 sm:-mx-5">
-                    <CodexSavedSignIns instanceId={live.instanceId} />
-                  </div>
-                ) : null}
                 {instance.driver === "antigravity" && enabled && live?.installed ? (
                   <div className="-mx-4 mt-3 sm:-mx-5">
                     <AntigravityAccount
@@ -306,31 +355,45 @@ export function CustomAgentProviders(props: {
           onClose={() => setEditingEnvironment(null)}
         />
       ) : null}
-      {dialogOpen ? (
+      {adding ? (
         <AddProviderDialog
           open
-          getRegistry={primaryProviderRegistry}
+          getRegistry={adding.server}
+          canConnectChatGpt={!!adding.setup}
           managedPolicy={props.managedPolicy}
-          onOpenChange={setDialogOpen}
+          onOpenChange={(open) => {
+            if (!open) setAdding(null);
+          }}
           {...providerSetupAccounts(props.instances, props.serverProviders)}
-          onCreate={async (instanceId, instance) => {
-            let created = false;
-            await run(
-              () =>
-                mutate({
-                  operation: "create",
-                  instanceId: ProviderInstanceId.make(instanceId),
-                  instance,
-                }).then(() => {
-                  created = true;
-                  setDialogOpen(false);
-                }),
-              "Could not add provider",
-            );
-            return created;
+          onCreate={async (id, instance) => {
+            const instanceId = ProviderInstanceId.make(id);
+            await adding.read();
+            if (!mounted.current) return false;
+            await adding
+              .server()
+              .mutateProviderInstance({ operation: "create", instanceId, instance });
+            if (!mounted.current || !adding.current()) return false;
+            setAdding(null);
+            if (instance.driver === "codex" && managedCodexConfig(instance.config)) {
+              setManaged({ connection: adding, instanceId, name: instance.displayName ?? id });
+            } else {
+              await refreshServerConfig();
+            }
+            return true;
           }}
         />
       ) : null}
+      {managed &&
+        props.serverConfig?.canManageProviders &&
+        props.serverConfig.environment.environmentId === managed.connection.id && (
+          <CodexAccountDialog
+            key={managed.instanceId}
+            {...managed}
+            machine="This machine"
+            onConfig={setServerConfig}
+            onClose={() => setManaged(null)}
+          />
+        )}
       <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
         <DialogPopup className="max-w-sm">
           <DialogHeader>

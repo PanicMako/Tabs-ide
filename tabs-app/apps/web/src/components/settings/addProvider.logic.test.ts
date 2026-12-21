@@ -57,6 +57,26 @@ describe("add provider logic", () => {
     expect(sharesLoginAcrossInstances("codex")).toBe(false);
   });
 
+  it("never carries a CLI override or login folder into a managed ChatGPT account", () => {
+    const fields = {
+      label: " Work ",
+      accountFolder: "/login",
+      binaryPath: "/bin/test",
+      managedCodex: true,
+    };
+    expect(buildBuiltInInstance({ driver: "codex", ...fields })).toEqual({
+      driver: "codex",
+      displayName: "Work",
+      enabled: true,
+      config: { enabled: true, setupMode: "managed" },
+    });
+    expect(buildBuiltInInstance({ driver: "claudeAgent", ...fields }).config).toEqual({
+      enabled: true,
+      homePath: "/login",
+      binaryPath: "/bin/test",
+    });
+  });
+
   it("keeps login folders separate from other accounts and the shared Codex home", () => {
     const field = accountFolderFieldFor("codex")!;
     const instances = {

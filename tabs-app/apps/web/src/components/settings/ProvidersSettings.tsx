@@ -4,7 +4,8 @@ import { SecretProvidersSettings } from "./SecretProvidersSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { providerNextAction, isProviderDetectionPending } from "./providerNextAction";
 import { ProviderFocusBar, type ProviderView } from "./ProviderFocusBar";
-import { CodexSavedSignIns } from "./CodexSavedSignIns";
+import { CodexAccountDialog } from "./CodexAccountDialog";
+import { bindProviderSetup, type ProviderSetupBinding } from "./providerSetupConnection";
 import { AntigravityAccount } from "./AntigravityAccount";
 import { ProviderInstallProgress } from "./ProviderInstallProgress";
 import { ProviderDirectory } from "./ProviderDirectory";
@@ -71,7 +72,7 @@ import {
   useEnvironmentModelPreferences,
   useUpdateEnvironmentModelPreferences,
 } from "~/hooks/useEnvironmentModelPreferences";
-import { useServerConfig } from "~/state/settings";
+import { useServerConfig, setServerConfig } from "~/state/settings";
 import { useSettingsViewState } from "~/state/scopedStateStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { readNativeApi } from "~/nativeApi";
@@ -406,6 +407,7 @@ export interface ProvidersSettingsProps {
 
 export default function ProvidersSettings(props: ProvidersSettingsProps) {
   const { refreshProviders, isRefreshingProviders, startProviderAction } = props;
+  const [codexSetup, setCodexSetup] = useState<ProviderSetupBinding | null>(null);
   const [clearingProviderCredentials, setClearingProviderCredentials] = useState(false);
   const providerActionBusy = props.providerActionBusy || clearingProviderCredentials;
 
@@ -690,9 +692,10 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         badgeLabel: liveProvider?.badgeLabel ?? null,
         binaryPlaceholder: providerSettings.binaryPlaceholder,
         binaryDescription: providerSettings.binaryDescription,
-        hasBinaryPath: providerSettings.hasBinaryPath !== false,
+        usesManagedCodex,
+        hasBinaryPath: !usesManagedCodex && providerSettings.hasBinaryPath !== false,
         hasApiKey: providerSettings.hasApiKey === true,
-        homePathKey: providerSettings.homePathKey,
+        homePathKey: usesManagedCodex ? undefined : providerSettings.homePathKey,
         homePlaceholder: providerSettings.homePlaceholder,
         homeDescription: providerSettings.homeDescription,
         binaryPathValue,
@@ -706,14 +709,16 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
         statusStyle,
         summary,
         versionLabel: getProviderVersionLabel(liveProvider?.version),
-        updatePrompt: getProviderUpdatePrompt(liveProvider?.versionAdvisory),
+        updatePrompt: usesManagedCodex
+          ? null
+          : getProviderUpdatePrompt(liveProvider?.versionAdvisory),
         needsInstall: Boolean(
           providerConfig.enabled &&
           liveProvider &&
           !liveProvider.installed &&
           !isProviderDetectionPending(liveProvider),
         ),
-        installCommand: providerSettings.installCommand,
+        installCommand: usesManagedCodex ? undefined : providerSettings.installCommand,
         needsAuth: Boolean(
           providerConfig.enabled &&
           liveProvider?.installed === true &&
@@ -1039,6 +1044,7 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           </Tooltip>
                         ) : null}
                         {providerCard.isDirty &&
+                        !providerCard.usesManagedCodex &&
                         !providerCard.managedFields.some((field) => field.startsWith("config.")) ? (
                           <Tooltip>
                             <TooltipTrigger
@@ -1516,13 +1522,37 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
                           />
                         ) : null}
 
-                        {providerCard.provider === "codex" &&
-                        providerCard.liveProvider?.setup?.canAuthenticate ? (
-                          <CodexSavedSignIns
-                            key={providerCard.liveProvider.instanceId}
-                            instanceId={providerCard.liveProvider.instanceId}
-                          />
-                        ) : null}
+                        {providerCard.usesManagedCodex && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-4 py-3 sm:px-5">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <h4 className="text-xs font-medium">ChatGPT account</h4>
+                              <p className="text-xs text-muted-foreground">
+                                Manage sign-in and the Codex runtime on this machine.
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                !serverConfig?.canManageProviders ||
+                                !providerCard.providerConfig.enabled
+                              }
+                              onClick={() => {
+                                const binding = serverConfig && bindProviderSetup(serverConfig);
+                                if (!binding?.primary || !binding.current()) {
+                                  toastManager.add({
+                                    type: "error",
+                                    title: "Reconnect to this machine to manage providers.",
+                                  });
+                                  return;
+                                }
+                                setCodexSetup(binding);
+                              }}
+                            >
+                              {providerCard.isAuthenticated ? "Manage ChatGPT" : "Connect ChatGPT"}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                       {providerCard.provider === "antigravity" && providerCard.liveProvider ? (
                         <ProviderInstallProgress
@@ -2084,7 +2114,23 @@ export default function ProvidersSettings(props: ProvidersSettingsProps) {
           });
         })()}
       </div>
+      {codexSetup &&
+        serverConfig?.canManageProviders &&
+        serverConfig.environment.environmentId === codexSetup.id && (
+          <CodexAccountDialog
+            connection={codexSetup}
+            instanceId={ProviderInstanceId.make("codex")}
+            name={
+              serverProviders.find((provider) => provider.instanceId === "codex")?.displayName ??
+              "Codex"
+            }
+            machine="This machine"
+            onConfig={setServerConfig}
+            onClose={() => setCodexSetup(null)}
+          />
+        )}
       <CustomAgentProviders
+        serverConfig={serverConfig}
         managedPolicy={policy}
         instances={settings.providerInstances ?? {}}
         serverProviders={serverProviders}

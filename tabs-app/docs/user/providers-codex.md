@@ -27,6 +27,37 @@ Choose another account in the [composer](composer.md#switch-models-or-accounts)
 and send your next message. The divider in the conversation shows the switch.
 Each machine resolves its own account folders.
 
+## Connect a ChatGPT account
+
+In the composer’s model picker or **Settings → Providers → Accounts and agents**,
+choose **Add provider → Codex**. Name the account, choose **ChatGPT**, then
+**Add and connect**. **Existing CLI** remains the default for a CLI sign-in.
+
+1. Check the machine and runtime. Tabs can use a compatible local Codex
+   installation. If one is missing, **Install Codex** downloads it to the
+   selected machine. Cancelling an installation affects that machine’s other
+   Codex accounts.
+2. Choose **Continue with ChatGPT** and allow token sharing on OpenAI.
+   The desktop app receives the response on this computer. If the browser
+   cannot return, expand **Paste a redirect URL** and paste the final local
+   address, even if the page failed to load.
+3. After the account is ready, **Choose model** returns to the composer.
+   The current conversation and draft stay in place until you choose and send.
+   **Finish later** leaves the account in provider settings.
+
+Use **Manage ChatGPT** on a connected account to see plan usage, disconnect,
+or change accounts. ChatGPT reports usage across connected apps. To see
+individual limits or use speed controls in Tabs, use a Codex CLI login.
+
+A saved connection lets you sign in again with its original account on OpenAI.
+**Use a different account** starts a new registration. Removing an incomplete
+registration leaves completed ones intact. Changing a sign-in or disconnecting
+can stop active sessions. Threads keep their history.
+
+For a disconnected managed account, **Use existing CLI** switches back to the
+machine’s CLI without copying credentials. An extra account keeps a separate
+login folder. Use **Sign in** on its row to open the right terminal.
+
 ## Sign-in permissions
 
 To manage sign-ins or install a provider, you need permission to operate

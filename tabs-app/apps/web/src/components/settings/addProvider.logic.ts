@@ -167,13 +167,18 @@ export function buildBuiltInInstance(input: {
   readonly label: string;
   readonly accountFolder: string;
   readonly binaryPath: string;
+  readonly managedCodex?: boolean;
 }): ProviderInstanceConfig {
   const folderField = accountFolderFieldFor(input.driver);
   const config: Record<string, unknown> = { enabled: true };
-  const folder = input.accountFolder.trim();
-  if (folderField && folder) config[folderField.configKey] = folder;
-  const binaryPath = input.binaryPath.trim();
-  if (binaryPath) config.binaryPath = binaryPath;
+  if (input.driver === "codex" && input.managedCodex) {
+    config.setupMode = "managed";
+  } else {
+    const folder = input.accountFolder.trim();
+    if (folderField && folder) config[folderField.configKey] = folder;
+    const binaryPath = input.binaryPath.trim();
+    if (binaryPath) config.binaryPath = binaryPath;
+  }
   return {
     driver: input.driver,
     displayName: input.label.trim(),

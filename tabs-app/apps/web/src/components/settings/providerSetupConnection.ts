@@ -47,6 +47,8 @@ export function bindProviderSetup(config: ServerConfig) {
   };
 }
 
+export type ProviderSetupBinding = NonNullable<ReturnType<typeof bindProviderSetup>>;
+
 export function canSetUpProvider(config: ServerConfig | undefined, environmentId?: string) {
   return (
     config?.canManageProviders === true &&

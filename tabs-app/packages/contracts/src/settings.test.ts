@@ -22,6 +22,17 @@ const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 
+it("can switch the legacy Codex instance between managed and existing setup", () => {
+  for (const setupMode of ["existing", "managed"]) {
+    const patch = { providers: { codex: { setupMode } } };
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(decodeServerSettings(patch)).toMatchObject(patch);
+  }
+  expect(() =>
+    decodeServerSettingsPatch({ providers: { codex: { setupMode: "other" } } }),
+  ).toThrow();
+});
+
 it("keeps native computer use opt-in and remembers the preferred controller separately", () => {
   const defaults = decodeServerSettings({});
   expect(defaults.computerUseEnabled).toBe(false);

@@ -13,6 +13,8 @@ const host = vi.hoisted(() => ({
   api: {
     server: {
       getConfig: vi.fn(),
+      providerSetup: vi.fn(),
+      refreshProviders: vi.fn(),
       mutateProviderInstance: vi.fn(),
       searchAcpRegistry: vi.fn(),
       prepareAcpRegistryAgent: vi.fn(),
@@ -294,4 +296,83 @@ test("scopes ACP preparation to the same owner and never loads untrusted registr
       config: { source: "registry", agentId: "orchard", distribution: "auto" },
     }),
   });
+});
+
+test("creates ChatGPT accounts with a fresh ID, waits for the server, then lets the user choose a model", async () => {
+  const api = host.api.server;
+  const start = vi.fn();
+  const subscribeAuth = vi.fn(({ instanceId }, change) => {
+    change({ instanceId, phase: "idle", flowId: null, methods: [{ id: "chatgpt" }] });
+    return vi.fn();
+  });
+  const subscribeInstall = vi.fn((_input, change) => {
+    change({ driver: "codex", phase: "idle", installedVersion: "1.0", source: "local" });
+    return vi.fn();
+  });
+  api.providerSetup.mockReturnValue({
+    current: () => true,
+    subscribeAuth,
+    subscribeInstall,
+    start,
+  });
+  let id = "";
+  api.mutateProviderInstance.mockImplementation(async ({ instanceId, instance }) => {
+    id = instanceId;
+    const created = {
+      ...config,
+      settings: { ...config.settings, providerInstances: { [id]: instance } },
+      providers: [
+        makeTestServerProvider({
+          instanceId: id,
+          driver: "codex",
+          displayName: "Studio",
+          setup: { canAuthenticate: true, canInstall: true },
+          auth: { status: "authenticated", subscriptionSharing: true },
+          models: [{ slug: "fixture", name: "Fixture", isCustom: false, capabilities: null }],
+        }),
+      ],
+    };
+    api.getConfig.mockResolvedValueOnce(config).mockResolvedValue(created);
+    return created.settings;
+  });
+  const { onBrowse, client } = await setup();
+  await page.getByRole("textbox", { name: "Find a provider or agent" }).fill("ChatGPT");
+  await button(/^Codex/).click();
+  await nameField().fill("Studio");
+  await folder().fill("~/stale");
+  await button("Advanced").click();
+  await page.getByRole("textbox", { name: "Instance ID" }).fill("old_id");
+  await page.getByRole("textbox", { name: "Binary path" }).fill("/stale");
+  await page.getByRole("radio", { name: "ChatGPT" }).click();
+  expect(folder().query()).toBeNull();
+  expect(button("Advanced").query()).toBeNull();
+  await page.getByRole("radio", { name: "Existing CLI" }).click();
+  await expect.element(folder()).toHaveValue("~/stale");
+  await page.getByRole("radio", { name: "ChatGPT" }).click();
+  await button("Add and connect").click();
+  await expect.element(button("Choose model")).toBeEnabled();
+  expect(id).toMatch(/^codex_[a-f0-9-]{36}$/);
+  expect(api.mutateProviderInstance).toHaveBeenCalledExactlyOnceWith({
+    operation: "create",
+    instanceId: id,
+    instance: {
+      driver: "codex",
+      displayName: "Studio",
+      enabled: true,
+      config: { enabled: true, setupMode: "managed" },
+    },
+  });
+  expect(subscribeAuth).toHaveBeenCalledTimes(1);
+  expect(start).not.toHaveBeenCalled();
+  expect(client.getQueryData(serverQueryKeys.config("desktop"))).toBeUndefined();
+  expect(onBrowse).not.toHaveBeenCalled();
+  await button("Choose model").click();
+  expect(onBrowse).toHaveBeenCalledExactlyOnceWith(id);
+});
+
+test("never offers a managed connection without the machine's setup API", async () => {
+  await setup();
+  await button(/^Codex/).click();
+  expect(page.getByRole("radio", { name: "ChatGPT" }).query()).toBeNull();
+  await expect.element(folder()).toBeVisible();
 });

@@ -2819,6 +2819,7 @@ export const GitAiSettingsPatch = Schema.Struct({
 export type GitAiSettingsPatch = typeof GitAiSettingsPatch.Type;
 
 const CodexSettingsPatch = Schema.Struct({
+  setupMode: CodexSettings.fields.setupMode,
   enabled: Schema.optionalKey(Schema.Boolean),
   binaryPath: Schema.optionalKey(TrimmedString),
   homePath: Schema.optionalKey(TrimmedString),

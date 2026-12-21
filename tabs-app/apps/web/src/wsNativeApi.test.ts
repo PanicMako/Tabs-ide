@@ -157,6 +157,13 @@ describe("wsNativeApi", () => {
       operation: "remove" as const,
       instanceId: ProviderInstanceId.make("codex_work"),
     };
+    const patch = { providers: { codex: { setupMode: "existing" as const } } };
+    await api.server.updateSettings(patch);
+    expect(requestMock).toHaveBeenCalledWith(
+      WS_METHODS.serverUpdateSettings,
+      { patch },
+      { connectedOnly: true },
+    );
     await api.server.mutateProviderInstance(providerInstanceMutation);
     await api.server.prepareAcpRegistryAgent({ agentId: "fixture" });
     expect(requestMock).toHaveBeenCalledWith(

@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 
+import { randomUUID } from "~/lib/utils";
+import { SegmentedControl } from "../ui/segmented-control";
 import { RegistryAgentIcon } from "./RegistryAgentIcon";
 import { ProviderAccentPicker } from "./ProviderAccentPicker";
 import { withProviderAccent } from "./providerAccent";
@@ -167,6 +169,7 @@ function errorText(error: unknown, fallback: string): string {
 export function AddProviderDialog(props: {
   readonly open: boolean;
   readonly environmentLabel?: string | undefined;
+  readonly canConnectChatGpt?: boolean;
   readonly getRegistry: () => ProviderRegistryServer;
   readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly onOpenChange: (open: boolean) => void;
@@ -186,6 +189,9 @@ export function AddProviderDialog(props: {
   const [preparingId, setPreparingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [binaryPath, setBinaryPath] = useState("");
+  const [codexMode, setCodexMode] = useState<"existing" | "managed">("existing");
+  // A registration can survive removal from Settings. Never derive its ID from a reused name.
+  const [newCodexId] = useState(() => `codex_${randomUUID()}`);
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [saving, setSaving] = useState(false);
@@ -291,7 +297,8 @@ export function AddProviderDialog(props: {
   const builtIns = BUILT_IN_CHOICES.filter(
     (entry) =>
       (allowedDrivers?.some((driver) => driver === entry.driver) ?? true) &&
-      entry.label.toLowerCase().includes(needle),
+      (entry.label.toLowerCase().includes(needle) ||
+        (entry.driver === "codex" && props.canConnectChatGpt && "chatgpt".includes(needle))),
   );
   const showLocal =
     acpAllowed &&
@@ -336,10 +343,16 @@ export function AddProviderDialog(props: {
   );
 
   const driver = choice?.kind === "builtIn" ? choice.choice.driver : "acpRegistry";
-  const instanceId = idOverride ?? availableInstanceId(driver, name, props.takenIds);
   const fields = managedProviderFields(props.managedPolicy, driver);
+  const canChooseCodexMode =
+    driver === "codex" && props.canConnectChatGpt === true && !fields.includes("config.setupMode");
+  const managedCodex = canChooseCodexMode && codexMode === "managed";
+  const instanceId = managedCodex
+    ? newCodexId
+    : (idOverride ?? availableInstanceId(driver, name, props.takenIds));
   const binaryManaged = fields.includes("config.binaryPath");
-  const folderField = choice?.kind === "builtIn" ? accountFolderFieldFor(driver) : undefined;
+  const folderField =
+    choice?.kind === "builtIn" && !managedCodex ? accountFolderFieldFor(driver) : undefined;
   const folderManaged =
     folderField !== undefined && fields.includes(`config.${folderField.configKey}`);
   const accountFolder = folderOverride ?? folderField?.suggest(instanceId) ?? "";
@@ -360,6 +373,7 @@ export function AddProviderDialog(props: {
             label: name,
             accountFolder: folderManaged ? "" : accountFolder,
             binaryPath: binaryManaged ? "" : binaryPath,
+            managedCodex,
           })
         : choice.kind === "registry"
           ? buildRegistryInstance({
@@ -654,6 +668,29 @@ export function AddProviderDialog(props: {
                   onChange={setAccent}
                 />
               </div>
+              {canChooseCodexMode && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">Connection</span>
+                    <SegmentedControl
+                      aria-label="Codex connection"
+                      size="sm"
+                      value={codexMode}
+                      onValueChange={setCodexMode}
+                      options={[
+                        { value: "existing", label: "Existing CLI", disabled: busy },
+                        { value: "managed", label: "ChatGPT", disabled: busy },
+                      ]}
+                    />
+                  </div>
+                  {managedCodex && (
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      Connect with ChatGPT in your browser. Tabs keeps this sign-in separate from
+                      the CLI. You can review the runtime before installing anything.
+                    </p>
+                  )}
+                </div>
+              )}
               {hasAccount && folderField ? (
                 <Alert variant="info" role="note">
                   <InfoIcon aria-hidden />
@@ -705,7 +742,7 @@ export function AddProviderDialog(props: {
                   Use another instance for a different binary or settings.
                 </p>
               ) : null}
-              {choice.kind === "builtIn" ? (
+              {choice.kind === "builtIn" && !managedCodex ? (
                 <Details className="text-xs">
                   <Summary className="cursor-pointer text-muted-foreground">Advanced</Summary>
                   <div className="mt-2 space-y-1.5">
@@ -815,7 +852,7 @@ export function AddProviderDialog(props: {
               ) : (
                 <CheckIcon aria-hidden className="mr-1.5 size-3.5" />
               )}
-              {saving ? "Adding…" : "Add"}
+              {saving ? "Adding…" : managedCodex ? "Add and connect" : "Add"}
             </Button>
           ) : null}
         </DialogFooter>

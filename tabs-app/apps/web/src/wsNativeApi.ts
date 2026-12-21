@@ -1129,7 +1129,10 @@ export function createWsNativeApi(options?: {
       getSettings: () => transport.request(WS_METHODS.serverGetSettings),
       answerAgentFeedbackRequest: (input) =>
         transport.request(WS_METHODS.agentFeedbackAnswerRequest, input),
-      updateSettings: (patch) => transport.request(WS_METHODS.serverUpdateSettings, { patch }),
+      updateSettings: (patch) =>
+        patch.providers !== undefined || patch.providerInstances !== undefined
+          ? transport.request(WS_METHODS.serverUpdateSettings, { patch }, { connectedOnly: true })
+          : transport.request(WS_METHODS.serverUpdateSettings, { patch }),
       listTextGeneratorModels: (input) =>
         transport.request(WS_METHODS.serverListTextGeneratorModels, input),
       checkOtlpEndpoint: (input) => transport.request(WS_METHODS.serverCheckOtlpEndpoint, input),
