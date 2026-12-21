@@ -1,3 +1,4 @@
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
 // node:sqlite reads live OpenCode databases; Node fs walks legacy JSON history.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFSP from "node:fs/promises";
@@ -21,7 +22,25 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-/** OpenCode stores uncached input and reasoning separately from input/output. */
+// OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
+const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
+const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
+// Free gateway models whose IDs lack the usual `-free` suffix.
+const FREE_GATEWAY_MODELS = new Set(["opencode/big-pickle", "opencode-go/beam-contributor"]);
+// LiteLLM lists NVIDIA's vendor-namespaced IDs (z-ai/glm-5.3-flash) unpriced, so they take the
+// model maker's own rate; bare names are ambiguous across resellers.
+const NVIDIA_MAKER_PREFIXES = new Map([
+  ["minimaxai", "minimax"],
+  ["moonshotai", "moonshot"],
+  ["z-ai", "zai"],
+]);
+
+function nvidiaRateModel(model: string): string | undefined {
+  const slash = model.indexOf("/");
+  const maker = NVIDIA_MAKER_PREFIXES.get(model.slice(0, slash));
+  return slash === -1 || maker === undefined ? undefined : `${maker}${model.slice(slash)}`;
+}
+
 function parseOpenCodeMessage(
   source: string,
   fallback: {
@@ -42,6 +61,7 @@ function parseOpenCodeMessage(
   const cache = object(usage.cache);
   const modelReference = object(message.model);
   const model = text(modelReference.id) || text(modelReference.modelID) || text(message.modelID);
+  const providerId = text(modelReference.providerID) || text(message.providerID);
   const timestampMs = object(message.time).created ?? fallback.timestampMs;
   if (!model || typeof timestampMs !== "number" || !Number.isFinite(timestampMs)) return null;
   const reasoningTokens = tokens(usage.reasoning);
@@ -52,18 +72,30 @@ function parseOpenCodeMessage(
     outputTokens: tokens(usage.output) + reasoningTokens,
     reasoningTokens,
   };
-  if (totalTokens(totals) === 0) return null;
   const id = fallback.id || text(message.id);
   const cost = message.cost;
+  const paid = typeof cost === "number" && Number.isFinite(cost) && cost > 0;
+  if (totalTokens(totals) === 0 && !paid) return null;
+  const prefix = LITELLM_PREFIXES.get(providerId);
+  const rateModel =
+    prefix !== undefined && !model.includes("/")
+      ? `${prefix}/${model}`
+      : providerId === "nvidia"
+        ? nvidiaRateModel(model)
+        : undefined;
+  const free =
+    OPENCODE_GATEWAYS.has(providerId) &&
+    (model.endsWith("-free") || FREE_GATEWAY_MODELS.has(`${providerId}/${model}`));
   return {
     provider: "opencode",
     timestampMs,
     model,
+    ...(rateModel ? { rateModel } : {}),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
-    // OpenCode writes zero for models without a known rate, including paid
-    // subscription models. Let the shared price table estimate those records.
-    reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null,
+    // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
+    // gateways' free models report zero; shared pricing estimates every other zero.
+    reportedCostUsd: paid || (free && cost === 0) ? cost : null,
     speed: "standard",
     dedupeKey: id ? `opencode:${id}` : null,
   };

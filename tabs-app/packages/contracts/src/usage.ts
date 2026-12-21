@@ -106,6 +106,9 @@ export const UsageCategoryCost = Schema.Struct({
 });
 export type UsageCategoryCost = typeof UsageCategoryCost.Type;
 
+// Directory identity must survive the wire, including meaningful trailing spaces.
+const UsageSourcePath = Schema.String.check(Schema.isPattern(/\S/));
+
 /**
  * One `(day, hourStart?, provider, model)` cell. `hourStart` is the UTC start
  * instant of a rolling bucket and is present only for hourly requests.
@@ -121,7 +124,7 @@ export const UsageBucket = Schema.Struct({
   provider: UsageProviderKind,
   model: TrimmedNonEmptyString,
   /** Source directory, so overlapping multi-home environments merge once per source. */
-  sourcePath: Schema.optional(TrimmedNonEmptyString),
+  sourcePath: Schema.optional(UsageSourcePath),
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
   /**
@@ -130,6 +133,8 @@ export const UsageBucket = Schema.Struct({
    * rather than derived on the client.
    */
   cacheSavingsUsd: Schema.Number,
+  /** Cached input with a known read price. Older machines omit the count. */
+  pricedCachedInputTokens: Schema.optional(NonNegativeInt),
   /**
    * `costUsd` by token category. Cost with no known rates stays out of it, and
    * it is absent when nothing could be split or the server predates it.
@@ -144,6 +149,8 @@ export const UsageBucket = Schema.Struct({
   /** Distinct assistant responses, after de-duplication. */
   records: NonNegativeInt,
   unpricedRecords: NonNegativeInt,
+  /** Token count from unpriced records. Reasoning is already in the output. */
+  unpricedTokens: Schema.optional(NonNegativeInt),
   /** Distinct transcript sessions that contributed to this cell. */
   sessions: NonNegativeInt,
 });
@@ -159,7 +166,7 @@ export type UsageBucket = typeof UsageBucket.Type;
 export const UsageSourceFingerprint = Schema.Struct({
   hostId: TrimmedNonEmptyString,
   provider: UsageProviderKind,
-  resolvedHomePath: TrimmedNonEmptyString,
+  resolvedHomePath: UsageSourcePath,
   /**
    * Filesystem identity of the transcript directory, as `device:inode`.
    *

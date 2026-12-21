@@ -12,11 +12,14 @@ const rates: RateTable = new Map([
       outputCostPerToken: 5e-5,
       cacheReadCostPerToken: 1e-6,
       cacheCreationCostPerToken: 1.25e-5,
+      cacheCreation1hCostPerToken: 2e-5,
+      contextTiers: [],
       fast: {
         inputCostPerToken: 2e-5,
         outputCostPerToken: 1e-4,
         cacheReadCostPerToken: 2e-6,
         cacheCreationCostPerToken: 2.5e-5,
+        cacheCreation1hCostPerToken: 4e-5,
       },
       ultrafast: null,
     },
@@ -300,5 +303,60 @@ describe("resolveModelAliases", () => {
         ["preview", "example-model"],
       ]),
     );
+  });
+});
+
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
+describe("usage coverage and model mappings", () => {
+  const options = { sinceDay: "2026-08-01", untilDay: "2026-08-31", timeZone: "UTC", rates };
+  it("counts unpriced tokens directly, including cached input and excluding duplicate reasoning", () => {
+    const mixed = aggregate([
+      record({ model: "unknown" }),
+      record({
+        model: "unknown",
+        reportedCostUsd: 0,
+        totals: { ...record().totals, outputTokens: 12345, reasoningTokens: 123 },
+      }),
+    ]).buckets[0];
+    expect(mixed).toMatchObject({
+      unpricedRecords: 1,
+      unpricedTokens: 1160,
+      pricedCachedInputTokens: 0,
+    });
+    expect(aggregate([record()]).buckets[0]).toMatchObject({
+      unpricedTokens: 0,
+      pricedCachedInputTokens: 1000,
+    });
+  });
+  it("matches the original model and provider before applying an alias and keeps the source path intact", () => {
+    const target = "mapped\u0000name";
+    const aggregator = new UsageAggregator({
+      ...options,
+      modelAliases: new Map([["beta", target]]),
+      modelFilter: { include: [{ provider: "claude", model: "beta" }] },
+    });
+    expect(aggregator.add(record({ model: "beta" }), "/tmp/a")).toBe(true);
+    expect(aggregator.add(record({ model: "beta", provider: "codex" }), "/tmp/b")).toBe(false);
+    expect(aggregator.add(record({ model: target }), "/tmp/b")).toBe(false);
+    expect(aggregator.finish().buckets).toMatchObject([
+      { model: target, sourcePath: "/tmp/a", records: 1 },
+    ]);
+  });
+  it("resolves long chains and maps neither a cycle nor its incoming path", () => {
+    const aliases = Object.fromEntries(
+      Array.from({ length: 15000 }, (_, i) => ["alias" + i, "alias" + (i + 1)]),
+    );
+    const resolved = resolveModelAliases({ ...aliases, a: "b", b: "c", c: "b" });
+    expect(resolved.size).toBe(15000);
+    expect(resolved.get("alias0")).toBe("alias15000");
+  });
+  it("rejects an invalid timestamp without stopping a scan", () => {
+    const result = aggregate([
+      record({ timestampMs: NaN }),
+      record({ timestampMs: 1e20 }),
+      record(),
+    ]);
+    expect(result.outOfWindow).toBe(2);
+    expect(result.buckets[0]?.records).toBe(1);
   });
 });

@@ -355,7 +355,9 @@ describe("parseGrokLine", () => {
       reasoningTokens: 180,
     });
     expect(record?.reportedCostUsd).toBeCloseTo(230_272_000 / GROK_COST_USD_TICKS_PER_DOLLAR, 12);
-    expect(record?.dedupeKey).toBe("019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:grok-4.5-build");
+    expect(record?.dedupeKey).toBe(
+      "019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:1786372566485:grok-4.5-build",
+    );
   });
 
   it("emits one record per model when modelUsage has several entries", () => {
@@ -425,7 +427,9 @@ describe("parseGrokLine", () => {
       reasoningTokens: 180,
     });
     expect(record?.reportedCostUsd).toBeCloseTo(230_272_000 / GROK_COST_USD_TICKS_PER_DOLLAR, 12);
-    expect(record?.dedupeKey).toBe("019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:grok");
+    expect(record?.dedupeKey).toBe(
+      "019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:1786372566485:grok",
+    );
   });
 
   it("pro-rates top-level cost ticks across multi-model turns without per-model ticks", () => {
@@ -552,12 +556,37 @@ describe("parseGrokLine", () => {
     expect(parseGrokLine(line)[0]?.dedupeKey).toBeNull();
   });
 
+  it("keeps aggregate Grok counts when every model reports zero", () => {
+    const emptyModels = { a: { inputTokens: 0 }, b: { outputTokens: 0 } };
+    expect(parseGrokLine(turnCompleted({ modelUsage: emptyModels }))).toEqual(
+      parseGrokLine(turnCompleted({ modelUsage: null })),
+    );
+  });
+  it("distinguishes repeated prompt IDs after resuming the same Grok session", () => {
+    for (const modelUsage of [null, { a: { inputTokens: 2 } }]) {
+      const initial = parseGrokLine(turnCompleted({ modelUsage }))[0];
+      const resumed = parseGrokLine(
+        turnCompleted({ modelUsage, agentTimestampMs: 1_786_372_567_485 }),
+      )[0];
+      expect(initial?.dedupeKey).not.toEqual(resumed?.dedupeKey);
+      expect(initial?.dedupeKey).toEqual(
+        parseGrokLine(turnCompleted({ modelUsage }))[0]?.dedupeKey,
+      );
+    }
+  });
   it("ignores non-turn lines and empty usage", () => {
     expect(parseGrokLine(JSON.stringify({ method: "session/update", params: {} }))).toEqual([]);
     expect(parseGrokLine("not json")).toEqual([]);
     expect(
       parseGrokLine(
         turnCompleted({
+          usage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedReadTokens: 0,
+            reasoningTokens: 0,
+            costUsdTicks: 0,
+          },
           modelUsage: {
             "grok-4.5-build": {
               inputTokens: 0,
@@ -595,4 +624,49 @@ describe("parseGrokLine", () => {
     const records = parseGrokLine(line);
     expect(records[0]?.timestampMs).toBe(1_786_372_566_000);
   });
+});
+
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
+it("retains a Claude hour-long write split and bounds reasoning by billed output", () => {
+  const record = parseClaudeLine(
+    JSON.stringify({
+      type: "assistant",
+      timestamp: "2026-08-07T04:05:00Z",
+      message: {
+        model: "cedar",
+        usage: {
+          input_tokens: 4,
+          output_tokens: 3,
+          cache_creation_input_tokens: 9,
+          cache_creation: { ephemeral_1h_input_tokens: 5 },
+          output_tokens_details: { thinking_tokens: 12 },
+        },
+      },
+    }),
+  );
+  expect(record).toMatchObject({
+    cacheCreation1hTokens: 5,
+    totals: { cacheCreationTokens: 9, outputTokens: 3, reasoningTokens: 3 },
+  });
+  expect(totalTokens(record!.totals)).toBe(16);
+});
+it("uses Grok's aggregate call count only when one contributing model is known", () => {
+  const parse = (modelUsage: object) =>
+    parseGrokLine(
+      JSON.stringify({
+        timestamp: 1780000000,
+        params: {
+          update: {
+            sessionUpdate: "turn_completed",
+            usage: { inputTokens: 100, modelCalls: 4, modelUsage },
+          },
+        },
+      }),
+    );
+  expect(parse({ a: { inputTokens: 100 }, ignored: { inputTokens: 0 } })[0]?.modelCalls).toBe(4);
+  expect(
+    parse({ a: { inputTokens: 10, modelCalls: 2 }, b: { inputTokens: 90 } }).map(
+      (row) => row.modelCalls,
+    ),
+  ).toEqual([2, undefined]);
 });

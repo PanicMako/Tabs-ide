@@ -453,6 +453,59 @@ describe("UsageService", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.live(
+    "prices OpenCode Go, NVIDIA and zero-cost gateway models without changing the displayed ID",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const dir = NodePath.join(home, "opencode", "storage", "message", "session");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(dir, { recursive: true });
+          const cases = [
+            ["opencode-go", "fast-1"],
+            ["nvidia", "z-ai/glm-5.3"],
+            ["opencode", "big-pickle"],
+            ["opencode-go", "cedar-free"],
+            ["other", "not-free"],
+          ];
+          for (const [index, [providerID, modelID]] of cases.entries()) {
+            const data = encodeUnknownJsonString({
+              role: "assistant",
+              model: { providerID, modelID },
+              time: { created: Date.parse("2026-08-01T10:00:00Z") },
+              tokens: { input: 100 },
+              cost: 0,
+            });
+            await NodeFSP.writeFile(NodePath.join(dir, index + ".json"), data);
+          }
+        });
+        const rate = (value: number) => ({ input_cost_per_token: value, output_cost_per_token: 1 });
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-gateway",
+              home,
+              settings,
+              ratesDocument: {
+                "opencode_go/fast-1": rate(0.2),
+                "fast-1": rate(5),
+                "zai/glm-5.3": rate(0.1),
+                "z-ai/glm-5.3": rate(2),
+                "big-pickle": rate(8),
+                "cedar-free": rate(1),
+                "not-free": rate(0.3),
+              },
+            }),
+          ),
+        );
+        const summary = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          Object.fromEntries(summary.buckets.map((b) => [b.model, b.costUsd])),
+          { "fast-1": 20, "z-ai/glm-5.3": 10, "big-pickle": 0, "cedar-free": 0, "not-free": 30 },
+        );
+      }),
+  );
+
   it.live("counts aliased OpenCode and Antigravity directories once", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
@@ -903,7 +956,7 @@ describe("UsageService", () => {
 
         yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
-          const cachePath = NodePath.join(stateDir, "usage-scan-cache-v5.json");
+          const cachePath = NodePath.join(stateDir, "usage-scan-cache-v6.json");
           const legacyPath = NodePath.join(stateDir, "usage-scan-cache.json");
           yield* (yield* UsageService.make).readSummary(WINDOW);
 

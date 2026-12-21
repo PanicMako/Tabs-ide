@@ -27,6 +27,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - ACP agents can use saved model IDs even when their lists omit them. If the agent cannot switch, Tabs stops before sending your prompt and explains how to choose another model.
 - Claude accounts discover router models by name, honor custom thinking defaults and use the model ID their backend accepts. Checkout overrides stay local to that checkout.
 - Edit model names and options on a specific machine and account. Copy supported choices from a built-in model, set defaults, and undo removals before saving.
+- Usage estimates now account for model aliases, long prompts, one-hour Claude cache writes and provider-specific prices. Grok turns keep their totals across resumed sessions, and cached Pi and Muse usage survives restarts.
 
 ## [v2.16.0] - 2026-12-19
 

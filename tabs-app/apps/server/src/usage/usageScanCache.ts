@@ -16,6 +16,7 @@
  */
 import type { UsageProviderKind } from "@tabs/contracts";
 
+import { providerRateModel } from "./providerRateModel.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 import type { CodexScanState, UsageRecord, UsageSpeed } from "./usageTranscripts.ts";
 
@@ -26,16 +27,18 @@ import type { CodexScanState, UsageRecord, UsageSpeed } from "./usageTranscripts
 // v4: records carry Claude fast mode, which v3 rows never captured.
 // v5: Codex records carry their service tier. v4 rows store speed the same
 // way, so v4 entries still load; see `decodeScanCache` for v4 Codex entries.
-const USAGE_SCAN_CACHE_VERSION = 5 as const;
+// v6 preserves Claude one-hour cache writes and Grok model call counts.
+const USAGE_SCAN_CACHE_VERSION = 6 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
  * Each cache version writes its own file in the state directory. An older
  * server sharing that directory cannot read a newer cache and would replace
  * it, dropping saved usage for deleted transcripts. Separate files keep both.
- * A v5 server reads the legacy (v4) file once, when its own file is missing.
+ * Read the newest existing earlier format once, when our file is missing.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v5.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v6.json";
+export const PREVIOUS_SCAN_CACHE_FILE_NAME = "usage-scan-cache-v5.json";
 export const LEGACY_SCAN_CACHE_FILE_NAME = "usage-scan-cache.json";
 
 /** Serialised as the index into this list. */
@@ -79,6 +82,9 @@ type SerializedRecord = readonly [
   dedupeKey: string | null,
   reportedCostUsd: number | null,
   speed: number,
+  cacheCreation1hTokens?: number,
+  modelCalls?: number,
+  rateModelIndex?: number,
 ];
 
 interface SerializedFile {
@@ -137,6 +143,17 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
     record.dedupeKey,
     record.reportedCostUsd,
     SPEEDS.indexOf(record.speed),
+    ...(record.rateModel !== undefined
+      ? ([
+          record.cacheCreation1hTokens ?? 0,
+          record.modelCalls ?? 1,
+          intern(tables.models, tables.modelIndex, record.rateModel),
+        ] as const)
+      : record.modelCalls !== undefined
+        ? ([record.cacheCreation1hTokens ?? 0, record.modelCalls] as const)
+        : record.cacheCreation1hTokens !== undefined
+          ? ([record.cacheCreation1hTokens] as const)
+          : ([] as const)),
   ];
   return {
     s: entry.size,
@@ -258,6 +275,9 @@ export function decodeScanCache(document: unknown): ScanCache {
         dedupeKey,
         reportedCostUsd,
         speedIndex,
+        hour = 0,
+        calls = 1,
+        rateModelIndex,
       ] = row as SerializedRecord;
       const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
 
@@ -265,7 +285,13 @@ export function decodeScanCache(document: unknown): ScanCache {
       if (
         typeof timestampMs !== "number" ||
         !Number.isFinite(timestampMs) ||
+        !Number.isSafeInteger(hour) ||
+        hour < 0 ||
+        !Number.isSafeInteger(calls) ||
+        calls < 1 ||
         model === undefined ||
+        (rateModelIndex !== undefined &&
+          (!Number.isSafeInteger(rateModelIndex) || models[rateModelIndex] === undefined)) ||
         !Number.isFinite(uncached) ||
         !Number.isFinite(cached) ||
         !Number.isFinite(cacheCreation) ||
@@ -276,10 +302,26 @@ export function decodeScanCache(document: unknown): ScanCache {
         return null;
       }
 
+      // Old copies may be the only surviving record for a deleted transcript.
+      // Match their keys to the ones emitted when a moved copy is scanned.
+      const savedKey = typeof dedupeKey === "string" ? dedupeKey : null;
+      const migratedKey =
+        provider === "grok" && version < 6 && savedKey?.endsWith(`:${model}`)
+          ? `${savedKey.slice(0, -model.length)}${timestampMs}:${model}`
+          : savedKey;
+      const rateModel =
+        rateModelIndex !== undefined
+          ? models[rateModelIndex]
+          : version < 6 && provider === "pi" && model !== "Tools/summaries" && model.includes("/")
+            ? providerRateModel(provider, model)
+            : undefined;
       records.push({
         provider,
+        ...(rateModel !== undefined ? { rateModel } : {}),
         timestampMs,
         model,
+        ...(hour > 0 ? { cacheCreation1hTokens: hour } : {}),
+        ...(calls > 1 ? { modelCalls: calls } : {}),
         sessionId: (typeof sessionIndex === "number" ? sessions[sessionIndex] : undefined) ?? "",
         totals: {
           uncachedInputTokens: uncached,
@@ -290,7 +332,7 @@ export function decodeScanCache(document: unknown): ScanCache {
         },
         reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
         speed,
-        dedupeKey: typeof dedupeKey === "string" ? dedupeKey : null,
+        dedupeKey: migratedKey,
       });
     }
     return records;
@@ -300,7 +342,14 @@ export function decodeScanCache(document: unknown): ScanCache {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedFile>;
     if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;
-    if (entry.p !== "claude" && entry.p !== "codex" && entry.p !== "grok") continue;
+    if (
+      entry.p !== "claude" &&
+      entry.p !== "codex" &&
+      entry.p !== "grok" &&
+      entry.p !== "pi" &&
+      entry.p !== "muse"
+    )
+      continue;
     if (!isRecordArray(entry.r) || !isRecordArray(entry.t)) continue;
     // Position fields feed byte offsets and a Buffer allocation in the reader,
     // so anything outside their real ranges must reject the entry: a bogus
@@ -323,7 +372,8 @@ export function decodeScanCache(document: unknown): ScanCache {
     // v4 Codex records predate service tiers, so they all priced as standard.
     // Keep them, because the rollout may be gone, but make a live rollout
     // re-parse whole: no file has size -1, and a zero position cannot resume.
-    const legacyCodex = entry.p === "codex" && version < USAGE_SCAN_CACHE_VERSION;
+    const legacyCodex = entry.p === "codex" && version < 5;
+    const reparse = legacyCodex || (version < 6 && (entry.p === "claude" || entry.p === "grok"));
     const codexState = legacyCodex ? null : decodeCodexState(entry.cs);
     if (codexState === undefined) continue;
 
@@ -333,12 +383,12 @@ export function decodeScanCache(document: unknown): ScanCache {
     if (records === null || tailRecords === null) continue;
 
     cache.set(path, {
-      size: legacyCodex ? -1 : entry.s,
+      size: reparse ? -1 : entry.s,
       mtimeMs: entry.m,
       provider,
       records,
       tailRecords,
-      position: legacyCodex
+      position: reparse
         ? { resumeOffset: 0, guardLength: 0, guardHash: 0, codexState: null }
         : { resumeOffset: entry.o, guardLength: entry.gl, guardHash: entry.gh, codexState },
     });

@@ -24,6 +24,10 @@ export interface UsageRecord {
    * does not know, such as Cursor's `claude-opus-5-5-high`. Defaults to `model`.
    */
   readonly rateModel?: string;
+  /** Subset of cacheCreationTokens written with a one-hour lifetime. */
+  readonly cacheCreation1hTokens?: number;
+  /** Number of requests in an aggregate turn, when reported. */
+  readonly modelCalls?: number;
   readonly sessionId: string;
   readonly totals: UsageTokenTotals;
   readonly reportedCostUsd: number | null;
@@ -142,6 +146,17 @@ export function parseClaudeRecord(parsed: unknown): UsageRecord | null {
     messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`;
 
   const cost = record["costUSD"];
+  const writes = usageRecord["cache_creation"];
+  const hour =
+    writes && typeof writes === "object" && "ephemeral_1h_input_tokens" in writes
+      ? int(writes.ephemeral_1h_input_tokens)
+      : 0;
+  const output = int(usageRecord["output_tokens"]);
+  const details = usageRecord["output_tokens_details"];
+  const thinking =
+    details && typeof details === "object" && "thinking_tokens" in details
+      ? int(details.thinking_tokens)
+      : 0;
 
   return {
     provider: "claude",
@@ -152,10 +167,10 @@ export function parseClaudeRecord(parsed: unknown): UsageRecord | null {
       uncachedInputTokens: int(usageRecord["input_tokens"]),
       cachedInputTokens: int(usageRecord["cache_read_input_tokens"]),
       cacheCreationTokens: int(usageRecord["cache_creation_input_tokens"]),
-      outputTokens: int(usageRecord["output_tokens"]),
-      // Anthropic folds thinking tokens into output and does not break them out.
-      reasoningTokens: 0,
+      outputTokens: output,
+      reasoningTokens: Math.min(thinking, output),
     },
+    ...(hour > 0 ? { cacheCreation1hTokens: hour } : {}),
     reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
     speed: usageRecord["speed"] === "fast" ? "fast" : "standard",
     dedupeKey,
@@ -360,6 +375,7 @@ interface GrokUsageTotals {
   readonly cachedReadTokens: number;
   readonly cacheCreationTokens: number;
   readonly reasoningTokens: number;
+  readonly modelCalls: number;
   readonly costUsdTicks: number | null;
 }
 
@@ -372,8 +388,11 @@ function readGrokUsageTotals(value: unknown): GrokUsageTotals | null {
     cachedReadTokens: int(record["cachedReadTokens"]),
     cacheCreationTokens: int(record["cacheCreationTokens"]),
     reasoningTokens: int(record["reasoningTokens"]),
+    modelCalls: int(record["modelCalls"]),
     costUsdTicks:
-      typeof record["costUsdTicks"] === "number" && Number.isFinite(record["costUsdTicks"])
+      typeof record["costUsdTicks"] === "number" &&
+      Number.isFinite(record["costUsdTicks"]) &&
+      record["costUsdTicks"] >= 0
         ? record["costUsdTicks"]
         : null,
   };
@@ -462,11 +481,13 @@ export function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
     for (const [model, raw] of Object.entries(modelUsage as Record<string, unknown>)) {
       if (model.length === 0) continue;
       const totals = readGrokUsageTotals(raw);
-      if (totals === null) continue;
+      if (totals === null || totalTokens(grokTotalsToUsage(totals)) === 0) continue;
       modelEntries.push({ model, totals });
     }
   }
 
+  // A turn can have a nonzero total even with no usable per-model counts.
+  // Resuming a Grok process can reuse prompt IDs, so include the timestamp.
   if (modelEntries.length === 0) {
     if (totalTokens(grokTotalsToUsage(topLevel)) === 0) return [];
     return [
@@ -476,10 +497,11 @@ export function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
         model: "grok",
         sessionId,
         totals: grokTotalsToUsage(topLevel),
+        ...(topLevel.modelCalls > 1 ? { modelCalls: topLevel.modelCalls } : {}),
         reportedCostUsd: grokCostTicksToUsd(topLevel.costUsdTicks),
         speed: "standard",
         // No prompt id means we cannot tell two same-second updates apart.
-        dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:grok`,
+        dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:grok`,
       },
     ];
   }
@@ -497,7 +519,6 @@ export function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   let untickedTokenDenominator = 0;
   for (const entry of modelEntries) {
     const tokens = totalTokens(grokTotalsToUsage(entry.totals));
-    if (tokens === 0) continue;
     if (entry.totals.costUsdTicks !== null) {
       usedTickedCostUsd += grokCostTicksToUsd(entry.totals.costUsdTicks) ?? 0;
     } else {
@@ -510,22 +531,24 @@ export function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   const results: UsageRecord[] = [];
   for (const entry of modelEntries) {
     const totals = grokTotalsToUsage(entry.totals);
-    if (totalTokens(totals) === 0) continue;
 
     let reportedCostUsd = grokCostTicksToUsd(entry.totals.costUsdTicks);
     if (reportedCostUsd === null && remainingCostUsd !== null && untickedTokenDenominator > 0) {
       reportedCostUsd = remainingCostUsd * (totalTokens(totals) / untickedTokenDenominator);
     }
 
+    const calls = entry.totals.modelCalls || (modelEntries.length === 1 ? topLevel.modelCalls : 1);
     results.push({
       provider: "grok",
+      ...(calls > 1 ? { modelCalls: calls } : {}),
       timestampMs,
       model: entry.model,
       sessionId,
       totals,
       reportedCostUsd,
       speed: "standard",
-      dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:${entry.model}`,
+      dedupeKey:
+        promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:${entry.model}`,
     });
   }
   return results;

@@ -1,3 +1,4 @@
+// Adapted from T3 Code, copyright (c) 2026 T3 Tools Inc. (MIT).
 // @effect-diagnostics globalDate:off
 /**
  * Folds parsed transcript records into `(day, hourStart?, provider, model)`
@@ -22,8 +23,9 @@ import type {
   UsageTokenTotals,
 } from "@tabs/contracts";
 
-import { EMPTY_TOTALS, type UsageRecord } from "./usageTranscripts.ts";
-import { cacheSavingsUsd, priceUsage, type RateTable } from "./usagePricing.ts";
+import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "./usageTranscripts.ts";
+import { providerRateModel } from "./providerRateModel.ts";
+import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
 
 /**
  * Formats an instant as a `YYYY-MM-DD` day in `timeZone`.
@@ -60,7 +62,9 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
     let day = days.get(slot);
     if (day === undefined) {
       const first = format.format(new Date(slot * QUARTER_HOUR_MS));
-      const last = format.format(new Date((slot + 1) * QUARTER_HOUR_MS - 1));
+      const last = format.format(
+        new Date(Math.min(8_640_000_000_000_000, (slot + 1) * QUARTER_HOUR_MS - 1)),
+      );
       day = first === last ? first : null;
       days.set(slot, day);
     }
@@ -75,12 +79,14 @@ interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   cacheSavingsUsd: number;
+  pricedCachedInputTokens: number;
   categoryCostUsd: UsageCategoryCost | null;
   fastCostUsd: number;
   ultrafastCostUsd: number;
   speedPremiumUsd: number;
   records: number;
   unpricedRecords: number;
+  unpricedTokens: number;
   providerReportedRecords: number;
   sessions: Set<string>;
 }
@@ -107,16 +113,26 @@ export interface AggregateOptions {
 export function resolveModelAliases(
   aliases: Readonly<Record<string, string>>,
 ): ReadonlyMap<string, string> {
-  const resolved = new Map<string, string>();
-  for (const model of Object.keys(aliases)) {
-    const seen = new Set([model]);
-    let target = aliases[model]!;
-    while (Object.hasOwn(aliases, target) && !seen.has(target)) {
-      seen.add(target);
+  const models = Object.keys(aliases);
+  const memo = new Map<string, string | null>();
+  for (const model of models) {
+    if (memo.has(model)) continue;
+    const path: string[] = [];
+    let target = model;
+    while (Object.hasOwn(aliases, target) && !memo.has(target)) {
+      path.push(target);
+      // Null marks both the active walk and paths that end in a cycle.
+      memo.set(target, null);
       target = aliases[target]!;
     }
-    // Stopping on a mapped model means the chain entered a loop.
-    if (!Object.hasOwn(aliases, target)) resolved.set(model, target);
+    const terminal = Object.hasOwn(aliases, target) ? (memo.get(target) ?? null) : target;
+    for (const alias of path) memo.set(alias, terminal);
+  }
+
+  const resolved = new Map<string, string>();
+  for (const model of models) {
+    const target = memo.get(model);
+    if (target !== null && target !== undefined) resolved.set(model, target);
   }
   return resolved;
 }
@@ -201,6 +217,13 @@ export class UsageAggregator {
       return false;
     }
 
+    if (
+      !Number.isFinite(record.timestampMs) ||
+      Math.abs(record.timestampMs) > 8_640_000_000_000_000
+    ) {
+      this.#outOfWindow++;
+      return false;
+    }
     const day = this.#toDay(record.timestampMs);
     if (
       this.#hourlyWindow === null &&
@@ -216,7 +239,11 @@ export class UsageAggregator {
         : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
     const bucket = this.#bucketFor(day, hourIndex, record.provider, record.model, sourcePath ?? "");
 
-    const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
+    const priced = priceUsageWithCacheSavings(
+      this.#options.rates,
+      record,
+      this.#options.priceOverrides,
+    );
 
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
@@ -241,24 +268,34 @@ export class UsageAggregator {
     if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
     if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
     bucket.speedPremiumUsd += priced.speedPremiumUsd;
-    bucket.cacheSavingsUsd += cacheSavingsUsd(
-      this.#options.rates,
-      record,
-      this.#options.priceOverrides,
-    );
+    if (priced.cacheSavingsUsd !== null) {
+      bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
+      bucket.pricedCachedInputTokens += record.totals.cachedInputTokens;
+    }
     bucket.records += 1;
-    if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;
+    if (priced.costSource === "unpriced") {
+      bucket.unpricedRecords += 1;
+      bucket.unpricedTokens += totalTokens(record.totals);
+    }
     if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
 
-  /** The target's own rate applies, so a provider-specific `rateModel` is dropped. */
+  // A target with a published price wins over provider-specific suffix rules.
   #mapModel(record: UsageRecord): UsageRecord {
     const model = this.#options.modelAliases?.get(record.model);
-    if (model === undefined) return record;
+    if (model === undefined) {
+      if (record.provider !== "antigravity" || record.rateModel !== undefined) return record;
+      const rateModel = providerRateModel(record.provider, record.model);
+      return rateModel === record.model ? record : { ...record, rateModel };
+    }
     const { rateModel: _rateModel, ...rest } = record;
-    return { ...rest, model };
+    const rateModel =
+      lookupRate(this.#options.rates, model) === null
+        ? providerRateModel(record.provider, model)
+        : model;
+    return rateModel === model ? { ...rest, model } : { ...rest, model, rateModel };
   }
 
   /**
@@ -287,19 +324,22 @@ export class UsageAggregator {
     const window = this.#hourlyWindow;
     const hourStart =
       window === null ? "" : new Date(window.sinceTimeMs + hourIndex * HOUR_MS).toISOString();
-    const key = `${day}\u0000${hourStart}\u0000${provider}\u0000${model}\u0000${source}`;
+    // Model IDs may include a separator. Encode the tuple instead of splitting user data.
+    const key = JSON.stringify([day, hourStart, provider, model, source]);
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {
       bucket = {
         totals: { ...EMPTY_TOTALS },
         costUsd: 0,
         cacheSavingsUsd: 0,
+        pricedCachedInputTokens: 0,
         categoryCostUsd: null,
         fastCostUsd: 0,
         ultrafastCostUsd: 0,
         speedPremiumUsd: 0,
         records: 0,
         unpricedRecords: 0,
+        unpricedTokens: 0,
         providerReportedRecords: 0,
         sessions: new Set<string>(),
       };
@@ -312,8 +352,13 @@ export class UsageAggregator {
   finish(): AggregateResult {
     const buckets: UsageBucket[] = [];
     for (const [key, bucket] of this.#buckets) {
-      const [day = "", hourStart = "", provider = "", model = "", sourcePath = ""] =
-        key.split("\u0000");
+      const [day, hourStart, provider, model, sourcePath] = JSON.parse(key) as [
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
       const category = bucket.categoryCostUsd;
       const fastCostUsd = roundUsd(bucket.fastCostUsd);
       const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
@@ -327,6 +372,9 @@ export class UsageAggregator {
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,
+        ...(bucket.totals.cachedInputTokens > 0
+          ? { pricedCachedInputTokens: bucket.pricedCachedInputTokens }
+          : {}),
         // Zero and unknown figures are omitted to keep payloads small.
         ...(category === null
           ? {}
@@ -344,6 +392,7 @@ export class UsageAggregator {
         costSource: resolveCostSource(bucket),
         records: bucket.records,
         unpricedRecords: bucket.unpricedRecords,
+        unpricedTokens: bucket.unpricedTokens,
         sessions: bucket.sessions.size,
       });
     }

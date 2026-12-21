@@ -57,6 +57,48 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("retains Pi rates and Muse costs even when the transcripts are no longer on disk", () => {
+    const files: ScanCache = new Map();
+    for (const provider of ["pi", "muse"] as const) {
+      files.set(provider, {
+        size: 120,
+        mtimeMs: 300,
+        provider,
+        position: position(),
+        records:
+          provider === "pi"
+            ? [
+                record({ provider, model: "acme/gateway/test", rateModel: "gateway/test" }),
+                record({ provider, model: "Tools/summaries" }),
+              ]
+            : [record({ provider, model: "sonnet", reportedCostUsd: 1.25 })],
+        tailRecords: [],
+      });
+    }
+    const encoded = encodeScanCache(files);
+    expect(decodeScanCache(encoded)).toEqual(files);
+    const legacy = JSON.parse(JSON.stringify(encoded));
+    legacy.version = 5;
+    legacy.files.pi.r[0].length = 11;
+    expect(decodeScanCache(legacy)).toEqual(files);
+    legacy.files.pi.r[0].push(0, 1, 999);
+    expect(decodeScanCache(legacy).has("pi")).toBe(false);
+  });
+  it("matches retained Grok turns to rescanned copies when migrating old cache keys", () => {
+    const files: ScanCache = new Map();
+    files.set("old", {
+      size: 120,
+      mtimeMs: 300,
+      provider: "grok",
+      position: position(),
+      records: [record({ provider: "grok", model: "vendor:grok", dedupeKey: "s:p:vendor:grok" })],
+      tailRecords: [],
+    });
+    const legacy = { ...encodeScanCache(files), version: 5 };
+    expect(decodeScanCache(legacy).get("old")?.records[0]?.dedupeKey).toBe(
+      "s:p:1786000000000:vendor:grok",
+    );
+  });
   it("restores records unchanged", () => {
     const original = cacheWith([
       [
@@ -266,4 +308,34 @@ describe("dedupeWithinFile", () => {
       dedupeWithinFile([record({ dedupeKey: null }), record({ dedupeKey: null })]),
     ).toHaveLength(2);
   });
+});
+
+// Cache copies can outlive the source transcript.
+it("persists call counts and one-hour writes while retaining earlier records for deleted files", () => {
+  const cache = cacheWith([
+    ["/file", 10, [record({ cacheCreation1hTokens: 5 }), record({ modelCalls: 3 })]],
+  ]);
+  const encoded = encodeScanCache(cache);
+  expect(decodeScanCache(encoded)).toEqual(cache);
+  const file = encoded.files["/file"]!;
+  const legacy = decodeScanCache({
+    ...encoded,
+    version: 5,
+    files: { "/file": { ...file, r: file.r.map((row) => row.slice(0, 11)) } },
+  });
+  expect(legacy.get("/file")?.records.length).toBe(2);
+  expect(legacy.get("/file")?.size).toBe(-1);
+  expect(legacy.get("/file")?.position.resumeOffset).toBe(0);
+  for (const [hour, calls] of [
+    [1, -3],
+    [-1, 2],
+    [1, 0],
+    [0, 1.25],
+  ]) {
+    const damaged = {
+      ...encoded,
+      files: { "/file": { ...file, r: [[...file.r[0]!.slice(0, 11), hour, calls]] } },
+    };
+    expect(decodeScanCache(damaged).size).toBe(0);
+  }
 });
