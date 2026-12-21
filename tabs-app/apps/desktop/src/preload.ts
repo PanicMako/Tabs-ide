@@ -384,6 +384,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   replaceMisspelling: (word: string) => ipcRenderer.invoke(REPLACE_MISSPELLING_CHANNEL, word),
   addWordToDictionary: (word: string) => ipcRenderer.invoke(ADD_TO_DICTIONARY_CHANNEL, word),
   openExternal: (url: string) => ipcRenderer.invoke(OPEN_EXTERNAL_CHANNEL, url),
+  receiveCodexAuthCallback: (url: string) => ipcRenderer.invoke("desktop:receive-codex-auth", url),
+  cancelCodexAuthCallback: (url: string) => ipcRenderer.invoke("desktop:cancel-codex-auth", url),
   isPopout: isPopoutProcess,
   getCursorPosition: () => ipcRenderer.invoke("desktop:cursor-position"),
   dockConversation: (path: string) => ipcRenderer.invoke("desktop:dock-conversation", path),

@@ -44,18 +44,30 @@ export type ProviderAuthMethod = typeof ProviderAuthMethod.Type;
 
 // These describe client interactions, not OAuth grant types. The provider
 // adapter remains responsible for credentials, callbacks, and refresh.
+// Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+// The client may open these addresses on behalf of a different machine.
+export const ProviderSignInUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(16_384),
+  Schema.isPattern(/^https?:\/\//iu),
+  Schema.makeFilter((value) => {
+    const url = URL.parse(value);
+    return (url !== null && !url.username && !url.password) || "Invalid sign-in address.";
+  }),
+);
+
 export const ProviderAuthInteraction = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("browser"),
     id: SetupOperationId,
-    url: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+    url: ProviderSignInUrl,
     requiresConsent: Schema.Boolean,
     acceptsCallback: Schema.optionalKey(Schema.Boolean),
+    callbackKind: Schema.optionalKey(Schema.Literals(["url", "code"])),
   }),
   Schema.Struct({
     type: Schema.Literal("deviceCode"),
     id: SetupOperationId,
-    url: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+    url: ProviderSignInUrl,
     userCode: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   }),
   Schema.Struct({
@@ -136,7 +148,7 @@ export const ProviderAuthState = Schema.Struct({
     "cancelled",
   ]),
   flowId: Schema.NullOr(SetupOperationId),
-  authorizationUrl: Schema.NullOr(Schema.String),
+  authorizationUrl: Schema.NullOr(ProviderSignInUrl),
   expiresAt: Schema.NullOr(IsoDateTime),
   message: Schema.NullOr(Schema.String),
   // Newer servers may add method types, interactions, or owners; older

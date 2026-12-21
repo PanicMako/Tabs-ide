@@ -1,3 +1,14 @@
+import type {
+  ProviderAuthCancelInput,
+  ProviderAuthCompleteInput,
+  ProviderAuthRemoveMethodInput,
+  ProviderAuthRespondInput,
+  ProviderAuthStartInput,
+  ProviderAuthState,
+  ProviderInstallCancelInput,
+  ProviderInstallState,
+  ProviderSetupInput,
+} from "./providerSetup.ts";
 import type { AgentFeedbackAnswerInput } from "./agentFeedback.ts";
 import type {
   OrchestrationSearchThreadsInput,
@@ -1959,6 +1970,8 @@ export interface DesktopBridge {
   replaceMisspelling?: (word: string) => Promise<void>;
   addWordToDictionary?: (word: string) => Promise<void>;
   openExternal: (url: string) => Promise<boolean>;
+  receiveCodexAuthCallback?: (url: string) => Promise<string>;
+  cancelCodexAuthCallback?: (url: string) => Promise<void>;
   isPopout?: boolean;
   getCursorPosition?: () => Promise<{ x: number; y: number }>;
   dockConversation?: (path: string) => Promise<void>;
@@ -2374,6 +2387,8 @@ export interface LocalApi {
     checkOtlpEndpoint: (input: OtlpEndpointCheckInput) => Promise<OtlpEndpointCheckResult>;
     /** Creates, replaces or removes one `providerInstances` entry atomically. */
     mutateProviderInstance: (mutation: ProviderInstanceMutation) => Promise<ServerSettings>;
+    /** Bound to the live connection. Sign-in responses must never be queued across reconnects. */
+    providerSetup?: () => ProviderSetupConnection;
     searchAcpRegistry: (input: AcpRegistrySearchInput) => Promise<AcpRegistrySearchResult>;
     prepareAcpRegistryAgent: (input: AcpRegistryPrepareInput) => Promise<AcpRegistryPrepareResult>;
     discoverSourceControl: () => Promise<SourceControlDiscoveryResult>;
@@ -2906,6 +2921,28 @@ export interface DesktopCloneRepositoryInput {
 export type DesktopCloneRepositoryResult =
   | { ok: true; path: string }
   | { ok: false; error: string };
+
+export interface ProviderSetupConnection {
+  current: () => boolean;
+  subscribeAuth: (
+    input: ProviderSetupInput,
+    onChange: (state: ProviderAuthState) => void,
+    onError: () => void,
+  ) => () => void;
+  start: (input: ProviderAuthStartInput) => Promise<ProviderAuthState>;
+  respond: (input: ProviderAuthRespondInput) => Promise<ProviderAuthState>;
+  complete: (input: ProviderAuthCompleteInput) => Promise<ProviderAuthState>;
+  cancel: (input: ProviderAuthCancelInput) => Promise<ProviderAuthState>;
+  logout: (input: ProviderSetupInput) => Promise<ProviderAuthState>;
+  removeMethod: (input: ProviderAuthRemoveMethodInput) => Promise<ProviderAuthState>;
+  subscribeInstall: (
+    input: ProviderSetupInput,
+    onChange: (state: ProviderInstallState) => void,
+    onError: () => void,
+  ) => () => void;
+  install: (input: ProviderSetupInput) => Promise<ProviderInstallState>;
+  cancelInstall: (input: ProviderInstallCancelInput) => Promise<ProviderInstallState>;
+}
 
 export interface NativeApi extends LocalApi, EnvironmentApi {
   maintenance?: {

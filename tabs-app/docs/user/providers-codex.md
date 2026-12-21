@@ -26,3 +26,13 @@ Start a new thread when the other account should receive no earlier messages.
 Choose another account in the [composer](composer.md#switch-models-or-accounts)
 and send your next message. The divider in the conversation shows the switch.
 Each machine resolves its own account folders.
+
+## Sign-in permissions
+
+To manage sign-ins or install a provider, you need permission to operate
+threads and change settings on that machine. Thread control alone lets you
+choose an available account. It does not grant access to sign-in links.
+
+If the machine disconnects during sign-in, reconnect and reopen setup.
+Tabs never forwards a pending sign-in to a replacement connection. Keep
+redirect URLs out of chat, terminal commands and support reports.

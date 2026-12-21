@@ -370,8 +370,9 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     setIdentityFailure: (value: "issuer" | "audience" | "signature") => {
       identityFailure = value;
     },
-    mismatchCallbackState: () => {
-      mismatchedState = true;
+    prepareCallback,
+    mismatchCallbackState: (value = true) => {
+      mismatchedState = value;
     },
     setCallbackClientId: (value: string) => {
       callbackClientId = value;
@@ -946,16 +947,38 @@ it.effect("fresh sign-in ignores a registration left by the old disconnect behav
   ),
 );
 
-it.effect("rejects mismatched callback state before any token exchange or credential write", () =>
+// Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+it.effect("rejects stray requests while keeping the real loopback sign-in available", () =>
   provision(
     Effect.gen(function* () {
       const h = yield* makeHarness;
       h.mismatchCallbackState();
       yield* h.signIn;
-      assert.include((yield* h.phase("failed")).message!, "could not be verified");
+      assert.include(h.callbackResponses[0]!.body, "does not belong");
       assert.strictEqual(h.exchanges.length, 0);
       assert.deepEqual(h.storedRecords(), []);
       assert.isTrue(Option.isNone(yield* h.auth.read));
+      h.mismatchCallbackState(false);
+      const waiting = yield* h.phase("waiting");
+      const callback = h.prepareCallback(waiting);
+      for (const [url, status] of [
+        [callback.origin + "//", 404],
+        [callback.href + "&state=duplicate", 400],
+        [callback.href + "&code=another", 400],
+        [callback.href + "&error=access_denied", 400],
+      ] as const) {
+        const response = yield* Effect.promise(() => fetch(url));
+        assert.strictEqual(response.status, status);
+        assert.strictEqual(response.headers.get("cache-control"), "no-store");
+      }
+      assert.strictEqual(h.exchanges.length, 0);
+      const response = yield* Effect.promise(() => fetch(callback));
+      assert.strictEqual(response.status, 200);
+      const html = yield* Effect.promise(() => response.text());
+      assert.include(html, "Tabs");
+      assert.notInclude(html, "<strong>T3");
+      yield* h.phase("succeeded");
+      assert.strictEqual(h.exchanges.length, 1);
     }),
   ),
 );
@@ -1000,16 +1023,16 @@ it.effect("returns successful desktop sign-in to the original Welcome step", () 
   provision(
     Effect.gen(function* () {
       const h = yield* makeHarness;
-      h.setReturnUrl("t3code-dev://app/welcome#agents:test-environment");
+      h.setReturnUrl("tabs-dev://app/welcome#agents:test-environment");
       yield* h.signIn;
       yield* h.phase("succeeded");
       assert.include(
         h.callbackResponses[0]!.body,
-        'content="1;url=t3code-dev://app/welcome#agents:test-environment"',
+        'content="1;url=tabs-dev://app/welcome#agents:test-environment"',
       );
       assert.include(
         h.callbackResponses[0]!.body,
-        'href="t3code-dev://app/welcome#agents:test-environment"',
+        'href="tabs-dev://app/welcome#agents:test-environment"',
       );
     }),
   ),

@@ -43,6 +43,8 @@ export async function receiveCodexAuthCallback(
   // Keep early open/bind failures from leaving an unobserved rejection behind.
   void callback.promise.catch(() => undefined);
   const server = NodeHttp.createServer((incoming, response) => {
+    response.setHeader("cache-control", "no-store");
+    response.setHeader("referrer-policy", "no-referrer");
     try {
       if (incoming.method !== "GET") throw new Error("method");
       const url = codexCallbackUrl(
@@ -51,8 +53,6 @@ export async function receiveCodexAuthCallback(
         request.state,
       ).toString();
       const returnUrl = destination?.(url);
-      response.setHeader("cache-control", "no-store");
-      response.setHeader("referrer-policy", "no-referrer");
       response.setHeader("x-content-type-options", "nosniff");
       if (returnUrl) {
         response.writeHead(303, { location: returnUrl }).end();
@@ -92,8 +92,10 @@ export async function receiveCodexAuthCallback(
       server.listen(Number(new URL(request.redirectUri).port), "127.0.0.1", resolve);
     });
     if (abort.signal.aborted) throw new Error("Sign-in cancelled on this computer.");
-    if (!(await openBrowser(request.authorizationUrl)))
-      throw new Error("Could not open your sign-in browser.");
+    // A browser launch may stay pending until its window closes. A completed
+    // callback, timeout or cancellation must still release the loopback port.
+    const opened = await Promise.race([openBrowser(request.authorizationUrl), callback.promise]);
+    if (!opened) throw new Error("Could not open your sign-in browser.");
     return await callback.promise;
   } finally {
     clearTimeout(timer);

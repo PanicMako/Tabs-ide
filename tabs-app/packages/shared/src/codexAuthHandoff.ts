@@ -58,8 +58,12 @@ export function codexAuthorizationRequest(value: string) {
 
 /** Validation is shared by the desktop listener and the environment receiving the code. */
 export function codexCallbackUrl(value: string, redirectUri: string, state: string) {
-  const callback = new URL(value);
   const expected = new URL(redirectUri);
+  // Some address bars omit the scheme when copying a loopback URL.
+  const pasted = value.trimStart();
+  const callback = new URL(
+    pasted.startsWith(`${expected.host}/`) ? `${expected.protocol}//${pasted}` : pasted,
+  );
   const states = callback.searchParams.getAll("state");
   const codes = callback.searchParams.getAll("code");
   const errors = callback.searchParams.getAll("error");
@@ -85,7 +89,7 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
 }
 
 export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "t3code-dev" : "t3code"}://auth/codex`);
+  const url = new URL(`${development ? "tabs-dev" : "tabs"}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
@@ -95,7 +99,7 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
     const url = new URL(value);
     if (
       value.length > 32_768 ||
-      url.protocol !== (development ? "t3code-dev:" : "t3code:") ||
+      url.protocol !== (development ? "tabs-dev:" : "tabs:") ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

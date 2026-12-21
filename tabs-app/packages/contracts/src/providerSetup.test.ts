@@ -1,10 +1,43 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ProviderAuthResponse, ProviderAuthState } from "./providerSetup.ts";
+import {
+  ProviderAuthInteraction,
+  ProviderAuthResponse,
+  ProviderAuthState,
+} from "./providerSetup.ts";
 
 const decodeResponse = Schema.decodeUnknownSync(ProviderAuthResponse);
 const decodeState = Schema.decodeUnknownSync(ProviderAuthState);
+
+describe("provider browser interactions", () => {
+  const decode = Schema.decodeUnknownSync(ProviderAuthInteraction);
+  const base = {
+    type: "browser",
+    id: "login",
+    requiresConsent: false,
+    url: "https://example.test/authorize",
+    acceptsCallback: true,
+  };
+  it("recognizes codes and full callback addresses while preserving earlier methods", () => {
+    expect(decode(base)).toEqual(base);
+    for (const callbackKind of ["code", "url"])
+      expect(decode({ ...base, callbackKind })).toMatchObject({ callbackKind });
+    expect(() => decode({ ...base, callbackKind: "token" })).toThrow();
+  });
+  it("rejects non-web, embedded credential and oversized launch targets", () => {
+    for (const url of [
+      "file:///tmp/test",
+      "javascript:void(0)",
+      "https://user:pass@example.test/",
+      "https://",
+      "https://example.test/" + "x".repeat(16384),
+    ]) {
+      expect(() => decode({ ...base, url })).toThrow();
+      expect(() => decode({ type: "deviceCode", id: "code", url, userCode: "abcd" })).toThrow();
+    }
+  });
+});
 
 describe("provider credential responses", () => {
   it("accepts the advertised field limit and rejects oversized or invalid fields", () => {

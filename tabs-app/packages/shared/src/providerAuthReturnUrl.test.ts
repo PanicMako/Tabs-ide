@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
 describe("provider auth return destinations", () => {
-  it.each(["t3code", "t3code-dev"])(
+  it.each(["tabs", "tabs-dev"])(
     "returns to %s Welcome and the selected settings instance",
     (scheme) => {
       expect(providerAuthReturnUrl(`${scheme}://app/welcome?code=secret#agents:machine-id`)).toBe(
@@ -14,12 +14,14 @@ describe("provider auth return destinations", () => {
     },
   );
   it.each([
-    "t3code://attacker/welcome",
-    "t3code://app:123/welcome",
-    "t3code://app/auth/callback",
-    "t3code://user@ app/welcome",
-    "t3code://app/welcome/../evil",
+    "tabs://attacker/welcome",
+    "tabs://app:123/welcome",
+    "tabs://app/auth/callback",
+    "tabs://user@ app/welcome",
+    "tabs://app/welcome/../evil",
     "https://attacker.example/welcome",
+    "https://app.t3.codes/welcome",
+    "t3code://app/welcome",
     "file:///welcome",
     "javascript:alert(1)",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());

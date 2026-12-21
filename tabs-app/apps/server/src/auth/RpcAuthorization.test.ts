@@ -194,6 +194,66 @@ describe("RPC authorization scopes", () => {
 });
 
 it.effect(
+  "requires settings access for account operations, including saved logins and callbacks",
+  () =>
+    Effect.gen(function* () {
+      const method = WS_METHODS.providerAuthStart;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const instanceId = ProviderInstanceId.make("codex_work");
+      const handlers = group.toLayerHandler(method, () =>
+        Effect.succeed({
+          instanceId,
+          phase: "starting" as const,
+          flowId: "flow",
+          expiresAt: null,
+          authorizationUrl: null,
+          message: null,
+        }),
+      );
+      const operator = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(AuthStandardClientScopes))),
+      );
+      const manager = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handlers,
+            RpcAuthorization.layer([...AuthStandardClientScopes, AuthSettingsWriteScope]),
+          ),
+        ),
+      );
+      expect(yield* operator[method]({ instanceId }).pipe(Effect.flip)).toMatchObject({
+        requiredScope: AuthSettingsWriteScope,
+      });
+      expect(yield* manager[method]({ instanceId })).toMatchObject({ phase: "starting" });
+      for (const tag of [
+        WS_METHODS.providerAuthStart,
+        WS_METHODS.providerAuthRespond,
+        WS_METHODS.providerAuthSubscribe,
+        WS_METHODS.providerAuthCancel,
+        WS_METHODS.providerAuthComplete,
+        WS_METHODS.providerAuthLogout,
+        WS_METHODS.providerAuthRemoveMethod,
+        WS_METHODS.chatGptHandoffSubscribe,
+        WS_METHODS.chatGptReconnectProfile,
+        WS_METHODS.chatGptImportProfile,
+        WS_METHODS.codexAuthCallbackSubscribe,
+        WS_METHODS.providerInstallStart,
+        WS_METHODS.providerInstallCancel,
+        WS_METHODS.providerInstallRemove,
+      ]) {
+        expect(RpcAuthorization.requiresProviderManagement(tag, {}), tag).toBe(true);
+      }
+      expect(
+        RpcAuthorization.requiresProviderManagement(WS_METHODS.serverRefreshProviders, {}),
+      ).toBe(false);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
   "reserves account setup for settings editors while leaving operator preferences available",
   () =>
     Effect.gen(function* () {

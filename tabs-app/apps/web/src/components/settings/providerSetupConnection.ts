@@ -17,10 +17,12 @@ export function bindProviderSetup(config: ServerConfig) {
   if (config.canManageProviders !== true) return null;
   const api = connectedEnvironmentApi(id);
   if (!api) return null;
+  const setup = api.server.providerSetup?.();
   const primary = getPrimaryEnvironmentId() === id;
   const binding = primary ? null : bindConnectedRemoteEnvironment(id);
   if (!primary && !binding) return null;
   const current = () =>
+    setup?.current() !== false &&
     connectedEnvironmentApi(id) === api &&
     (primary ? getPrimaryEnvironmentId() === id : binding?.isCurrent() === true);
   const server = () => {
@@ -31,6 +33,7 @@ export function bindProviderSetup(config: ServerConfig) {
   return {
     id,
     primary,
+    setup,
     current,
     server,
     onDisconnect: binding?.onDisconnect,

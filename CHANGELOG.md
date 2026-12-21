@@ -16,6 +16,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - The model picker now shows saved names for default and single accounts. Long names fit beside search, and right-to-left names keep their reading order.
 - Add a provider from either model picker on the machine that owns the draft. Choose a name, colour and login folder, then browse the new account without switching until you pick a model. Provider configuration now requires settings access as well as thread control.
 - Browse every compatible ACP agent on the selected machine, search without downloading the catalog again on each change, and retry a failed lookup from the picker.
+- Provider sign-in and installation changes require settings access on the selected machine. Sign-in callbacks now stay with the initiating connection, ignore stray redirects and release their local port on cancellation.
 
 ## [v2.16.0] - 2026-12-19
 

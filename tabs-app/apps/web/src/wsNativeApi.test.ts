@@ -130,6 +130,26 @@ afterEach(() => {
 });
 
 describe("wsNativeApi", () => {
+  it("binds provider authorization to the live socket", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const binding = createWsNativeApi().server.providerSetup!();
+    const instanceId = ProviderInstanceId.make("codex_work");
+    const input = { instanceId, methodId: "chatgpt", callbackMode: "client" as const };
+    requestMock.mockResolvedValueOnce({
+      instanceId,
+      flowId: "flow",
+      phase: "starting",
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    });
+    expect((await binding.start(input)).phase).toBe("starting");
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.providerAuthStart, input, {
+      connectedOnly: true,
+      connectionGeneration: 18,
+    });
+  });
+
   it("never queues account writes or agent preparation for the next socket", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const api = createWsNativeApi();

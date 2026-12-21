@@ -1,3 +1,4 @@
+import { cancelCodexSignIn, receiveCodexSignIn } from "./codexSignIn";
 import {
   diskIconPath,
   refreshWindowsShellIcons,
@@ -4236,6 +4237,19 @@ function registerIpcHandlers(): void {
       event.sender.session.addWordToSpellCheckerDictionary(word);
     }
   });
+
+  ipcMain.removeHandler("desktop:receive-codex-auth");
+  handleTabsIpc("desktop:receive-codex-auth", async (event, url: unknown) => {
+    const callback = await receiveCodexSignIn(event.sender, url, (target) =>
+      shell.openExternal(target),
+    );
+    if (!event.sender.isDestroyed()) BrowserWindow.fromWebContents(event.sender)?.focus();
+    return callback;
+  });
+  ipcMain.removeHandler("desktop:cancel-codex-auth");
+  handleTabsIpc("desktop:cancel-codex-auth", (event, url: unknown) =>
+    cancelCodexSignIn(event.sender, url),
+  );
 
   ipcMain.removeHandler(OPEN_EXTERNAL_CHANNEL);
   handleTabsIpc(OPEN_EXTERNAL_CHANNEL, async (_event, rawUrl: unknown) => {

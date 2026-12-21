@@ -505,8 +505,35 @@ export function canManageProviders(scopes: ReadonlyArray<AuthEnvironmentScope>):
   return scopes.includes(AuthOrchestrationOperateScope) && scopes.includes(AuthSettingsWriteScope);
 }
 
-function writesProviderConfiguration(method: string, payload: unknown): boolean {
-  if (method === WS_METHODS.serverPrepareAcpRegistryAgent) return true;
+// These operations can disclose a sign-in link or change the credentials or executable
+// used by every client of the machine. Include the legacy profile transfer endpoints.
+const providerManagementMethods = new Set<string>([
+  WS_METHODS.serverPrepareAcpRegistryAgent,
+  WS_METHODS.serverUninstallAcpRegistryManagedBinary,
+  WS_METHODS.serverAcceptAcpRegistryUrlAuth,
+  WS_METHODS.serverSetAcpRegistryProvider,
+  WS_METHODS.serverDisableAcpRegistryProvider,
+  WS_METHODS.serverLogoutAcpRegistry,
+  WS_METHODS.providerAuthStart,
+  WS_METHODS.providerAuthRespond,
+  WS_METHODS.providerAuthComplete,
+  WS_METHODS.providerAuthSubscribe,
+  WS_METHODS.providerAuthCancel,
+  WS_METHODS.providerAuthLogout,
+  WS_METHODS.providerAuthRemoveMethod,
+  WS_METHODS.chatGptHandoffSubscribe,
+  WS_METHODS.chatGptReconnectProfile,
+  WS_METHODS.chatGptImportProfile,
+  WS_METHODS.codexAuthCallbackSubscribe,
+  WS_METHODS.providerInstallStart,
+  WS_METHODS.providerInstallCancel,
+  WS_METHODS.providerInstallRemove,
+  WS_METHODS.serverUpdateProvider,
+  WS_METHODS.serverRunProviderMaintenance,
+]);
+
+export function requiresProviderManagement(method: string, payload: unknown): boolean {
+  if (providerManagementMethods.has(method)) return true;
   if (method !== WS_METHODS.serverUpdateSettings || !payload || typeof payload !== "object")
     return false;
   if ("providerInstanceMutation" in payload && payload.providerInstanceMutation !== undefined)
@@ -526,7 +553,7 @@ export const layer = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
       scopes.includes(requiredScope) ||
       (requiredScope === AuthTerminalReadScope && scopes.includes(AuthTerminalOperateScope));
     if (!allowed) return Effect.fail(rpcAuthorizationError(requiredScope));
-    if (!canManageProviders(scopes) && writesProviderConfiguration(rpc._tag, payload)) {
+    if (!canManageProviders(scopes) && requiresProviderManagement(rpc._tag, payload)) {
       return Effect.fail(rpcAuthorizationError(AuthSettingsWriteScope));
     }
     return effect;

@@ -81,6 +81,7 @@ import {
   decodeT3ServerConfigStreamEvent,
 } from "./connection/sshEnvironmentCompatibility";
 import { WsTransport } from "./wsTransport";
+import { createProviderSetupConnection } from "./connection/providerSetup";
 import { showCustomConfirm } from "./lib/customConfirm";
 
 const decodeShellStreamItem = Schema.decodeUnknownSync(OrchestrationV2ShellStreamItem);
@@ -1141,6 +1142,7 @@ export function createWsNativeApi(options?: {
           },
           { connectedOnly: true },
         ),
+      providerSetup: () => createProviderSetupConnection(transport),
       searchAcpRegistry: (input) => transport.request(WS_METHODS.serverSearchAcpRegistry, input),
       prepareAcpRegistryAgent: (input) =>
         transport.request(WS_METHODS.serverPrepareAcpRegistryAgent, input, { connectedOnly: true }),

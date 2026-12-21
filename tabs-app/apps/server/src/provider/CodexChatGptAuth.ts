@@ -520,8 +520,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
             try: () =>
               new Promise<NodeHttp.Server>((resolve, reject) => {
                 const server = NodeHttp.createServer((request, response) => {
-                  const url = new URL(request.url ?? "/", "http://127.0.0.1");
-                  if (request.method !== "GET" || url.pathname !== "/auth/callback") {
+                  // Adapted from T3 Code. Copyright (c) 2026 T3 Tools Inc. MIT license.
+                  response.setHeader("cache-control", "no-store");
+                  response.setHeader("referrer-policy", "no-referrer");
+                  const expected = `http://127.0.0.1:${request.socket.localPort}/auth/callback`;
+                  const url = URL.parse(request.url ?? "/", expected);
+                  if (request.method !== "GET" || url?.pathname !== "/auth/callback") {
                     response.writeHead(404).end();
                     return;
                   }
@@ -529,8 +533,16 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                     response.writeHead(410).end("Sign-in is no longer active.");
                     return;
                   }
-                  used = true;
-                  callback.resolve({ url, response });
+                  // Browser probes and stale redirects must not consume the current sign-in.
+                  try {
+                    const returned = codexCallbackUrl(url.toString(), expected, state);
+                    used = true;
+                    callback.resolve({ url: returned, response });
+                  } catch {
+                    response
+                      .writeHead(400)
+                      .end("This response does not belong to the active sign-in.");
+                  }
                 });
                 server.once("error", reject);
                 server.listen(0, "127.0.0.1", () => resolve(server));
@@ -585,6 +597,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         url: url.toString(),
         requiresConsent: false,
         acceptsCallback: true,
+        callbackKind: "url",
       },
       undefined,
       (callbackUrl) =>
