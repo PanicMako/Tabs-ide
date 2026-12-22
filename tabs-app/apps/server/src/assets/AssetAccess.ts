@@ -1,3 +1,4 @@
+// Portions adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
 import type { AssetResource } from "@tabs/contracts";
 import {
   AssetAttachmentNotFoundError,
@@ -120,8 +121,7 @@ const AssetClaimsSchema = Schema.Union([
     /** Decided at mint time. Absent tokens (from before this field) serve
         inline, which is only ever the image case. */
     download: Schema.optionalKey(Schema.Boolean),
-    /** Display name and mime the caller supplied at mint time; drive the
-        download filename and Content-Type. */
+    /** Display name plus the type selected at issuance for generic attachments. */
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
@@ -601,7 +601,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const extension = parseAttachmentFileExtension(input.resource.attachmentId);
       const isGenericFile = extension !== null;
       const videoMimeType = input.resource.mimeType?.split(";", 1)[0]?.trim() ?? "";
-      const isVideo = INLINE_VIDEO_MIME_TYPE_PATTERN.test(videoMimeType);
+      const isVideo = isGenericFile && INLINE_VIDEO_MIME_TYPE_PATTERN.test(videoMimeType);
       const inlinePreviewMimeType =
         input.resource.disposition === "inline" && extension !== null
           ? inlinePreviewMimeTypeForExtension(extension)
@@ -609,19 +609,18 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       if (!isGenericFile) {
         imageDimensions = yield* readImageDimensionsFromHeader(attachmentPath);
       }
+      const download = isGenericFile && !isVideo && inlinePreviewMimeType === undefined;
+      // An image gets its type from the stored path, even if the caller supplied a document type.
+      const mimeType =
+        inlinePreviewMimeType ??
+        (isVideo ? videoMimeType : download ? input.resource.mimeType : undefined);
       claims = {
         version: 1,
         kind: "attachment",
         attachmentId: input.resource.attachmentId,
-        ...(isGenericFile && !isVideo && inlinePreviewMimeType === undefined
-          ? { download: true }
-          : {}),
+        ...(download ? { download: true } : {}),
         ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
-        ...(inlinePreviewMimeType !== undefined
-          ? { mimeType: inlinePreviewMimeType }
-          : input.resource.mimeType !== undefined
-            ? { mimeType: isVideo ? videoMimeType : input.resource.mimeType }
-            : {}),
+        ...(mimeType !== undefined ? { mimeType } : {}),
         expiresAt,
       };
       fileName = input.resource.fileName ?? path.basename(attachmentPath);
@@ -841,7 +840,11 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           path: attachmentPath,
           ...(claims.download ? { download: true } : {}),
           ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
-          ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
+          // Older image tokens could carry an untrusted MIME type.
+          ...(claims.mimeType !== undefined &&
+          parseAttachmentFileExtension(claims.attachmentId) !== null
+            ? { mimeType: claims.mimeType }
+            : {}),
         } satisfies ResolvedAsset)
       : null;
   }

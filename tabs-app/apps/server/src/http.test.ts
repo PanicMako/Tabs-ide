@@ -1,3 +1,4 @@
+// Portions adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vitest";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -643,11 +644,20 @@ describe("video asset byte ranges", () => {
         yield* assetFileResponse({ ...asset, mimeType: "Video/MP4" }, "bytes=0-1"),
       );
       expect(uppercase.status).toBe(206);
+      expect(uppercase.headers.get("content-type")).toBe("video/mp4");
       expect(yield* Effect.promise(() => uppercase.text())).toBe("01");
+      const inferred = HttpServerResponse.toWeb(
+        yield* assetFileResponse({ path: file }, "bytes=0-1"),
+      );
+      expect(inferred.status).toBe(206);
+      expect(inferred.headers.get("content-type")).toBe("video/mp4");
+      expect(inferred.headers.get("content-range")).toBe("bytes 0-1/10");
+      expect(yield* Effect.promise(() => inferred.text())).toBe("01");
       const image = HttpServerResponse.toWeb(
         yield* assetFileResponse({ path: file, mimeType: "image/png" }, "bytes=0-1"),
       );
       expect(image.status).toBe(200);
+      expect(image.headers.get("content-type")).toBe("image/png");
       expect(image.headers.has("accept-ranges")).toBe(false);
       expect(yield* Effect.promise(() => image.text())).toBe("0123456789");
     }).pipe(Effect.provide(layerFileResponse)),
@@ -733,19 +743,29 @@ describe("http dev routing", () => {
 });
 
 describe("assetResponseHeaders", () => {
-  it("sandboxes SVG assets", () => {
-    expect(assetResponseHeaders("/attachments/user-image.svg")).toMatchObject({
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-      "X-Content-Type-Options": "nosniff",
-    });
-    expect(assetResponseHeaders("/attachments/user-image.SVG")).toHaveProperty(
-      "Content-Security-Policy",
-    );
+  const xmlPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+  it("serves XML documents and SVG images with a script-free sandbox", () => {
+    for (const [name, type] of [
+      ["logo.SVG", "image/svg+xml"],
+      ["page.xhtml", "application/xhtml+xml"],
+      ["page.XHT", "application/xhtml+xml"],
+      ["data.xml", "application/xml"],
+      ["sheet.xsl", "application/xml"],
+      ["feed.rss", "application/rss+xml"],
+    ] as const) {
+      expect(assetResponseHeaders(`/workspace/${name}`)).toMatchObject({
+        "Content-Type": type,
+        "Content-Security-Policy": xmlPolicy,
+        "X-Content-Type-Options": "nosniff",
+      });
+    }
   });
 
   it("does not apply document policy to raster images", () => {
     expect(assetResponseHeaders("/attachments/user-image.png")).toEqual({
       "Cache-Control": "private, max-age=3600",
+      "Content-Type": "image/png",
       "X-Content-Type-Options": "nosniff",
     });
   });
@@ -775,7 +795,7 @@ describe("assetResponseHeaders", () => {
     });
   });
   it("serves HTML assets as utf-8 inside a sandboxed origin", () => {
-    for (const path of ["/workspace/page.html", "/workspace/PAGE.HTM", "/tmp/report.html"]) {
+    for (const path of ["/workspace/page.html", "/workspace/PAGE.HTM", "/tmp/report.shtml"]) {
       expect(assetResponseHeaders(path)).toMatchObject({
         "Content-Type": "text/html; charset=utf-8",
         "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups",
@@ -783,16 +803,76 @@ describe("assetResponseHeaders", () => {
     }
   });
 
-  it("serves XHTML as an active document only inside a sandboxed origin", () => {
-    const expected = {
-      "Content-Type": "application/xhtml+xml",
+  it("uses the declared type for both the response and sandbox when the extension disagrees", () => {
+    for (const mimeType of [
+      "Application/XHTML+XML",
+      "image/svg+xml",
+      "text/xml",
+      "application/xml-dtd",
+      "application/xml-external-parsed-entity",
+      "application/atom+xml",
+    ]) {
+      expect(
+        assetResponseHeaders("/workspace/index.html", { mimeType: ` ${mimeType} ; charset=UTF-8` }),
+      ).toMatchObject({
+        "Content-Type": mimeType.toLowerCase(),
+        "Content-Security-Policy": xmlPolicy,
+      });
+    }
+    expect(assetResponseHeaders("/workspace/logo.svg", { mimeType: "Text/HTML" })).toMatchObject({
+      "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups",
-    };
-    expect(assetResponseHeaders("/tmp/report.XHTML")).toMatchObject(expected);
-    expect(
-      assetResponseHeaders("/tmp/report", { mimeType: "Application/XHTML+XML" }),
-    ).toMatchObject(expected);
+    });
+    for (const path of ["/workspace/logo.svg", "/workspace/index.html"]) {
+      const headers = assetResponseHeaders(path, { mimeType: "image/png" });
+      expect(headers["Content-Type"]).toBe("image/png");
+      expect(headers).not.toHaveProperty("Content-Security-Policy");
+    }
   });
+
+  it("falls back to the extension or octet-stream for empty or invalid claims", () => {
+    for (const mimeType of ["", " ; charset=utf-8", "not a type", "image/png\r\nother: value"]) {
+      expect(assetResponseHeaders("/tmp/report.XHTML", { mimeType })).toMatchObject({
+        "Content-Type": "application/xhtml+xml",
+        "Content-Security-Policy": xmlPolicy,
+      });
+      expect(assetResponseHeaders("/attachments/unknown", { mimeType })).toMatchObject({
+        "Content-Type": "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
+      });
+    }
+  });
+
+  it.effect("preserves the XML sandbox on file and guarded responses, including HEAD", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "tabs-asset-headers-" });
+      const filePath = path.join(directory, "report.html");
+      const contents = "<svg/>";
+      yield* fs.writeFileString(filePath, contents);
+      const canonicalPath = yield* fs.realPath(filePath);
+      const asset = { path: canonicalPath, mimeType: "Image/SVG+XML; charset=UTF-8" };
+      const file = yield* openMediaFile(canonicalPath);
+      if (!file) throw new Error("Expected an opened asset file");
+      for (const [source, method] of [
+        [asset, "GET"],
+        [{ ...asset, file }, "HEAD"],
+        [{ ...asset, file }, "GET"],
+      ] as const) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse(source, "bytes=0-1", undefined, method),
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("image/svg+xml");
+        expect(response.headers.get("content-security-policy")).toBe(xmlPolicy);
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(response.headers.get("content-length")).toBe(String(contents.length));
+        expect(response.headers.has("accept-ranges")).toBe(false);
+        expect(yield* Effect.promise(() => response.text())).toBe(method === "GET" ? contents : "");
+      }
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
 
   it("downloads uploaded documents without executing their content", () => {
     expect(assetResponseHeaders("/attachments/upload.html", { download: true })).toMatchObject({
@@ -849,6 +929,15 @@ describe("assetResponseHeaders", () => {
 });
 
 describe("downloadContentDisposition", () => {
+  it("preserves literal percent escapes in filename* and neutralizes them in the fallback", () => {
+    expect(downloadContentDisposition("notes%20v1%2Fv2%2f.txt")).toBe(
+      `attachment; filename="notes_20v1_2Fv2_2f.txt"; filename*=UTF-8''notes%2520v1%252Fv2%252f.txt`,
+    );
+    expect(downloadContentDisposition("100% ready.txt")).toBe(
+      'attachment; filename="100% ready.txt"',
+    );
+  });
+
   it("quotes plain names and strips quotes and control characters", () => {
     expect(downloadContentDisposition("report.pdf")).toBe('attachment; filename="report.pdf"');
     expect(downloadContentDisposition('we"ird\n.pdf')).toBe('attachment; filename="we_ird_.pdf"');

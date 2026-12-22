@@ -48,6 +48,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Keep Git branch names, review comparisons and tracking status accurate when names overlap. A stale branch selection can no longer restore a file with the same name.
 - Tabs protects a checkout while another thread is working there. A new message can also rebuild a missing managed worktree on its saved branch, with setup retried when necessary.
 - Selecting a branch or a linked worktree keeps the current turn running. Git also keeps a refused branch name in the form for retry.
+- Attachment previews use the stored image type and isolate XML documents. Tabs keeps literal percent escapes in download names and accepts line-wrapped image uploads.
 
 ## [v2.16.0] - 2026-12-19
 

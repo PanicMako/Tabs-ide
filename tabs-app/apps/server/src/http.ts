@@ -1,3 +1,4 @@
+// Portions adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
 import Mime from "@effect/platform-node/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -30,6 +31,12 @@ import { OtlpTracer, OtlpSerialization } from "effect/unstable/observability";
 import * as ServerConfig from "./config.ts";
 import { compression } from "./HttpCompression.ts";
 import { ASSET_ROUTE_PREFIX, resolveAsset } from "./assets/AssetAccess.ts";
+import {
+  XML_CONTENT_SECURITY_POLICY,
+  downloadMimeType,
+  inlineAssetMimeType,
+  isXmlDocumentType,
+} from "./assets/AssetContentType.ts";
 import { githubMediaResponse } from "./assets/GitHubMediaFetch.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -58,26 +65,12 @@ const DESKTOP_RENDERER_ORIGINS = [
   "t3code://app",
   "t3code-dev://app",
 ];
-const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // HTML previews are agent output, not the app. The sandbox gives the document an
 // opaque origin: scripts run, but same-origin cookies, storage, and API calls are
 // out of reach. Relative sibling assets still load through their signed URLs.
 // No modals: agent HTML can open without a click (inline renders, and mobile
 // loads it as the top document), and must not raise blocking dialogs.
 const HTML_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms allow-popups";
-
-// Types a browser may render as a document if a proxy strips the disposition
-// header. Downloads of these fall back to octet-stream.
-const DOWNLOAD_MIME_TYPE_PATTERN = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/;
-const isSafeDownloadMimeType = (mimeType: string): boolean =>
-  DOWNLOAD_MIME_TYPE_PATTERN.test(mimeType) &&
-  !/(?:^text\/html$|\/xml(?:$|-)|\+xml$)/i.test(mimeType.trim().toLowerCase());
-const isSafeInlineMediaMimeType = (mimeType: string): boolean =>
-  DOWNLOAD_MIME_TYPE_PATTERN.test(mimeType) && /^(?:audio|video)\//i.test(mimeType);
-const isSafeInlineDocumentMimeType = (mimeType: string): boolean =>
-  mimeType === "application/pdf" ||
-  mimeType === "text/html" ||
-  mimeType === "application/xhtml+xml";
 
 /** RFC 6266 disposition with an ASCII fallback name plus a UTF-8 `filename*`. */
 export function downloadContentDisposition(fileName?: string): string {
@@ -90,7 +83,8 @@ export function downloadContentDisposition(fileName?: string): string {
       ? (fileName as any).toWellFormed()
       : fileName;
   const sanitized = wellFormed.replace(/[\p{Cc}"\\]/gu, "_");
-  const asciiFallback = sanitized.replace(/[^\u0020-\u007e]/g, "_");
+  // Some clients decode percent escapes in the legacy fallback. Keep them literal in filename*.
+  const asciiFallback = sanitized.replace(/[^\u0020-\u007e]|%(?=[0-9a-f]{2})/gi, "_");
   const needsExtended = asciiFallback !== sanitized;
   const extendedName = encodeURIComponent(sanitized).replace(
     /['()*]/g,
@@ -109,42 +103,27 @@ export function assetResponseHeaders(
     readonly mimeType?: string;
   },
 ): Record<string, string> {
-  const lowerPath = filePath.toLowerCase();
-  const inlineMimeType = options?.mimeType?.split(";", 1)[0]?.trim();
-  let documentMimeType = inlineMimeType?.toLowerCase();
-  if (!documentMimeType || !isSafeInlineDocumentMimeType(documentMimeType)) {
-    documentMimeType = lowerPath.endsWith(".xhtml")
-      ? "application/xhtml+xml"
-      : /\.html?$/.test(lowerPath)
-        ? "text/html"
-        : undefined;
+  const headers = { "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" };
+  if (options?.download) {
+    return {
+      ...headers,
+      "Content-Disposition": downloadContentDisposition(options.fileName),
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Type": downloadMimeType(options.mimeType),
+    };
+  }
+  const type = inlineAssetMimeType(filePath, options?.mimeType);
+  if (type === "text/html") {
+    return {
+      ...headers,
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY,
+    };
   }
   return {
-    "Cache-Control": "private, max-age=3600",
-    "X-Content-Type-Options": "nosniff",
-    ...(options?.download
-      ? {
-          "Content-Disposition": downloadContentDisposition(options.fileName),
-          "Content-Security-Policy": "default-src 'none'; sandbox",
-          "Content-Type":
-            options.mimeType !== undefined && isSafeDownloadMimeType(options.mimeType)
-              ? options.mimeType
-              : "application/octet-stream",
-        }
-      : inlineMimeType !== undefined && isSafeInlineMediaMimeType(inlineMimeType)
-        ? { "Content-Type": inlineMimeType }
-        : documentMimeType !== undefined
-          ? {
-              "Content-Type":
-                documentMimeType === "text/html" ? "text/html; charset=utf-8" : documentMimeType,
-              ...(documentMimeType !== "application/pdf"
-                ? { "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY }
-                : {}),
-            }
-          : {}),
-    ...(!options?.download && lowerPath.endsWith(".svg")
-      ? { "Content-Security-Policy": SVG_CONTENT_SECURITY_POLICY }
-      : {}),
+    ...headers,
+    "Content-Type": type,
+    ...(isXmlDocumentType(type) ? { "Content-Security-Policy": XML_CONTENT_SECURITY_POLICY } : {}),
   };
 }
 
@@ -219,7 +198,6 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   }
   if (mediaFile && mediaInfo) {
     const size = bytesToRead ?? mediaInfo.size;
-    headers["Content-Type"] ??= Mime.getType(asset.path) ?? "application/octet-stream";
     headers["Content-Length"] = String(size);
     if (!isMedia) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
@@ -431,9 +409,8 @@ export const layerAssetRoute = HttpRouter.add(
     }
     if (asset.kind === "github-media") {
       return yield* githubMediaResponse(asset, request.headers).pipe(
-        Effect.tapError((cause) =>
-          Effect.logWarning("Failed to fetch GitHub media.", { url: asset.url, cause }),
-        ),
+        // Signed redirect URLs and their credentials can occur in the original cause.
+        Effect.tapError(() => Effect.logWarning("Failed to fetch GitHub media.")),
         Effect.orElseSucceed(() =>
           HttpServerResponse.empty({
             status: 502,

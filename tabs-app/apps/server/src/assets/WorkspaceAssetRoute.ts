@@ -1,7 +1,7 @@
 import type * as http from "node:http";
-import Mime from "@effect/platform-node/Mime";
 import * as Effect from "effect/Effect";
 import { ASSET_ROUTE_PREFIX, resolveDraftWorkspaceAsset } from "./AssetAccess.ts";
+import { inlineAssetMimeType, isXmlDocumentType } from "./AssetContentType.ts";
 import { openMediaFile } from "./MediaFile.ts";
 
 export function parseMediaRange(
@@ -84,13 +84,13 @@ export const handleWorkspaceAssetRequest = Effect.fn("WorkspaceAssetRoute.handle
       }
       const start = range?.start ?? 0,
         end = range?.end ?? -1;
-      const mimeType = Mime.getType(filePath) ?? "application/octet-stream";
+      const mimeType = inlineAssetMimeType(filePath);
       response.writeHead(request.headers.range ? 206 : 200, {
         "Content-Type": mimeType,
         "Content-Length": String(Math.max(0, end - start + 1)),
         "Accept-Ranges": "bytes",
         // Active document types stay sandboxed; PDF and media viewers need their native handlers.
-        ...(["text/html", "image/svg+xml", "application/xhtml+xml"].includes(mimeType)
+        ...(mimeType === "text/html" || isXmlDocumentType(mimeType)
           ? { "Content-Security-Policy": "default-src 'none'; sandbox" }
           : {}),
         ...(request.headers.range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}),

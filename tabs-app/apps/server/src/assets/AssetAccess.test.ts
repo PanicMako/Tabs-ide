@@ -1,3 +1,4 @@
+// Portions adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
 // @effect-diagnostics nodeBuiltinImport:off - tests inject swaps at the native open boundary.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -178,6 +179,52 @@ describe("AssetAccess", () => {
       Effect.scoped,
     );
   });
+
+  it.effect("sandboxes XML media on the GitHub route and preserves ordinary images", () =>
+    Effect.gen(function* () {
+      const asset = {
+        url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
+        cwd: "/repo",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+      for (const mime of ["image/png", "image/svg+xml", "image/example+xml"]) {
+        const response = yield* githubMediaResponse(asset, {}).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(null, { headers: { "content-type": mime + "; charset=utf-8" } }),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(response.headers["content-type"]).toBe(mime);
+        expect(response.headers["content-security-policy"]).toBe(
+          mime === "image/png"
+            ? undefined
+            : "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        );
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mock(GitHubCli.GitHubCli)({
+          execute: () =>
+            Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              stdout: "",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            }),
+        }),
+      ),
+      Effect.scoped,
+    ),
+  );
 
   it.effect("serves an image a tool returned inline from the stored item", () =>
     Effect.gen(function* () {
@@ -979,6 +1026,28 @@ describe("AssetAccess", () => {
         kind: "file",
         path: attachmentPath,
       });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps image attachments tied to their stored type", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachmentId = "thread-1-00000000-0000-4000-8000-000000000003";
+      const attachmentPath = path.join(config.attachmentsDir, `${attachmentId}.png`);
+      yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fileSystem.writeFile(attachmentPath, screenshotPng);
+      for (const mimeType of ["text/html", "video/mp4", "image/svg+xml"]) {
+        const { relativeUrl } = yield* issueAssetUrl({
+          resource: { _tag: "attachment", attachmentId, mimeType, disposition: "inline" },
+        });
+        const [token] = relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+        expect(yield* resolveAsset(token!, "misleading.html")).toEqual({
+          kind: "file",
+          path: attachmentPath,
+        });
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 

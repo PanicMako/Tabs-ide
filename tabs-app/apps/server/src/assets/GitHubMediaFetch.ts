@@ -13,6 +13,7 @@ import {
   type HttpClientResponse,
 } from "effect/unstable/http";
 
+import { XML_CONTENT_SECURITY_POLICY, isXmlDocumentType } from "./AssetContentType.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 
@@ -53,10 +54,6 @@ const FORWARDED_RESPONSE_HEADERS = [
 ] as const;
 /** A pull request embeds pictures and recordings. Anything else is not served from our origin. */
 const MEDIA_CONTENT_TYPE_PATTERN = /^(?:image|video|audio)\/[\w!#$&^.+-]+$/i;
-const SVG_CONTENT_TYPE = "image/svg+xml";
-// An SVG is a document: same policy the asset route gives a workspace SVG, so one embedded in a
-// body cannot run script against this origin.
-const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 /**
  * A media request per image and one per video seek, each of which would otherwise spawn `gh`.
@@ -218,8 +215,8 @@ export const githubMediaResponse = Effect.fn("GitHubMediaFetch.githubMediaRespon
     if (value !== undefined) headers[name] = value;
   }
   headers["content-type"] = contentType;
-  if (contentType === SVG_CONTENT_TYPE) {
-    headers["content-security-policy"] = SVG_CONTENT_SECURITY_POLICY;
+  if (isXmlDocumentType(contentType)) {
+    headers["content-security-policy"] = XML_CONTENT_SECURITY_POLICY;
   }
   return HttpServerResponse.stream(response.stream, {
     status: response.status,

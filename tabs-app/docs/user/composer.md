@@ -2,6 +2,14 @@
 
 The message box takes plain Markdown. Tabs can write the symbols for you.
 
+## Preview attachments
+
+Click the paperclip or drop a file on the composer. An image preview uses
+the format Tabs stored, even if the display name changes. SVG and XHTML
+previews can show styles, but scripts stay disabled. Interactive HTML
+opens in a separate sandbox. Downloads keep literal text such as `%20`
+in the filename.
+
 ## Switch models or accounts
 
 Open the model name below your draft or type `/model`. Choose an account and a
