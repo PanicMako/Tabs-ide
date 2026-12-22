@@ -28,6 +28,7 @@ import { makeAppModelSelection } from "../../modelSelection";
 import { initializeComposerDraftsState } from "../../state/composerDrafts";
 import { registerDraftSource, unregisterDraftSource } from "../../state/settingsDraftRegistry";
 import { initializeWorkspaceShellState } from "../../state/workspaceShell";
+import { clearNotificationHistory, recordNotification } from "../../stores/notificationStore";
 import { useRightPanelStore } from "../../stores/rightPanelStore";
 import { useSettingsLabsStore } from "../../stores/settingsLabsStore";
 import { applyZoomFactor, handleZoomMenuAction, resetZoom } from "../../state/zoom";
@@ -320,27 +321,38 @@ describe("Settings screen in context", () => {
     }
   });
 
-  it("switches Settings pages even while the animation clock is paused", async () => {
-    const mounted = await mountSettings();
-    try {
-      await expect.element(page.getByRole("slider", { name: "Interface zoom" })).toBeVisible();
-      const nav = page.getByRole("navigation", { name: "Settings pages" });
-      const notifications = nav.getByRole("button", { name: "Notifications", exact: true });
-      const general = nav.getByRole("button", { name: "General", exact: true });
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      gsap.globalTimeline.pause();
-      await notifications.click();
-      await expect
-        .element(notifications, { timeout: 1000 })
-        .toHaveAttribute("aria-current", "page");
-      await general.click();
-      await expect.element(general, { timeout: 1000 }).toHaveAttribute("aria-current", "page");
-    } finally {
-      gsap.globalTimeline.resume();
-      vi.useRealTimers();
-      await mounted.cleanup();
-    }
-  });
+  it.each([false, true])(
+    "switches Settings pages even while the animation clock is paused (unread: %s)",
+    async (unread) => {
+      clearNotificationHistory();
+      if (unread) recordNotification("settings-test", "info", "Test notification");
+      const mounted = await mountSettings();
+      try {
+        await expect.element(page.getByRole("slider", { name: "Interface zoom" })).toBeVisible();
+        const nav = page.getByRole("navigation", { name: "Settings pages" });
+        const notifications = nav.getByRole("button", {
+          name: unread ? "Notifications 1" : "Notifications",
+          exact: true,
+        });
+        const general = nav.getByRole("button", { name: "General", exact: true });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        gsap.globalTimeline.pause();
+        await notifications.click();
+        await expect
+          .element(nav.getByRole("button", { name: "Notifications", exact: true }), {
+            timeout: 1000,
+          })
+          .toHaveAttribute("aria-current", "page");
+        await general.click();
+        await expect.element(general, { timeout: 1000 }).toHaveAttribute("aria-current", "page");
+      } finally {
+        gsap.globalTimeline.resume();
+        vi.useRealTimers();
+        await mounted.cleanup();
+        clearNotificationHistory();
+      }
+    },
+  );
 
   it("honors Cancel and Confirm when leaving a Settings draft", async () => {
     const previousDesign = useSettingsLabsStore.getState().editorialSettings;
