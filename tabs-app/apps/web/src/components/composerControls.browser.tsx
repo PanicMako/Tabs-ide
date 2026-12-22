@@ -36,8 +36,8 @@ it("reports false when the toolbar control is missing or disabled", () => {
 
 it("opens the composer's model picker, and only the one in the composer", () => {
   document.body.innerHTML = `
-    <form data-chat-composer-form="true"><button data-model-picker-trigger="true" id="composer-model">m</button></form>
-    <button data-model-picker-trigger="true" id="settings-model">s</button>`;
+    <form data-chat-composer-form="true"><button type="button" data-model-picker-trigger="true" id="composer-model">m</button></form>
+    <button type="button" data-model-picker-trigger="true" id="settings-model">s</button>`;
   const opened: string[] = [];
   for (const id of ["composer-model", "settings-model"]) {
     document.getElementById(id)!.addEventListener("click", () => opened.push(id));
