@@ -2374,6 +2374,26 @@ label:has(> select#reasoning-effort) select {
   color: var(--primary) !important;
 }
 
+/* Percentage minimums vanish when the strip sizes itself to its content.
+   Give real and pending tabs a definite minimum so the + stays beside them. */
+[data-slot="workspace-project-track"] > [data-slot="workspace-project-tab"] {
+  min-width: 9.5rem;
+  max-width: 15rem;
+}
+
+/* One tab, both gutters, the gap and the new-tab button occupy 13rem.
+   Below that threshold the strip fills the lane and can size a tab directly. */
+@container project-lane (width < 13rem) {
+  [data-slot="workspace-project-track"] {
+    width: 100%;
+  }
+
+  [data-slot="workspace-project-track"] > [data-slot="workspace-project-tab"] {
+    min-width: 100%;
+    max-width: 100%;
+  }
+}
+
 /* The macOS overlay includes space below its buttons. Align to their center
    while letting the tabs set the bottom edge of the strip. */
 [data-slot="workspace-tabbar"][data-mac-caption] {

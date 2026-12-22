@@ -79,6 +79,23 @@ function expectReachable(button: Element, left: number, right: number) {
   return bounds;
 }
 
+async function expectSelectedProjectInView(track: Element, message: string) {
+  await expect
+    .poll(
+      () => {
+        const viewport = track.getBoundingClientRect();
+        const fillets = Array.from(
+          track.querySelectorAll('[data-active="true"] .tab-bottom-fillet'),
+          (fillet) => fillet.getBoundingClientRect(),
+        );
+        expect(fillets).toHaveLength(2);
+        return Math.max(viewport.left - fillets[0]!.left, fillets[1]!.right - viewport.right);
+      },
+      { message },
+    )
+    .toBeLessThanOrEqual(1);
+}
+
 function withOverlayGeometry(platform: string) {
   let fullscreen: boolean | undefined;
   const fullscreenEvents = new EventTarget();
@@ -167,6 +184,123 @@ it("paints a single hover background on a dark project tab", async () => {
     await view.unmount();
   }
 });
+
+it.each(
+  platformCaptions.flatMap((caption) => [
+    { ...caption, pending: false },
+    { ...caption, pending: true },
+  ]),
+)(
+  "keeps both project tabs fully visible when they fit on $platform (pending: $pending)",
+  async ({ platform, baseZoom, nativeLeft, nativeRight, nativeHeight, pending }) => {
+    const initialSize = [window.innerWidth, window.innerHeight] as const;
+    const geometry = withOverlayGeometry(platform);
+    const projects = (pending ? ["project"] : ["project", "rushil portfolio"]).map(
+      (name): Project => ({
+        id: ProjectId.makeUnsafe(name),
+        name,
+        cwd: `/workspace/${name}`,
+        defaultModelSelection: null,
+        expanded: false,
+        scripts: [],
+      }),
+    );
+    function Tabs() {
+      const [activeId, setActiveId] = useState<ProjectId | null>(projects[1]?.id ?? null);
+      return (
+        <ProjectTabs
+          projects={projects}
+          openProjects={projects}
+          activeProjectId={activeId}
+          pendingTabIds={pending ? ["pending"] : []}
+          activePendingTabId={activeId ? null : "pending"}
+          onActivateProject={setActiveId}
+          onCloseProject={() => {}}
+          onNewTab={() => {}}
+          onActivatePendingTab={() => setActiveId(null)}
+          onClosePendingTab={() => {}}
+        />
+      );
+    }
+    const view = await render(
+      <div className="dark">
+        <TooltipProvider>
+          <Tabs />
+        </TooltipProvider>
+      </div>,
+    );
+    try {
+      const bar = document.querySelector('[data-slot="workspace-tabbar"]')!;
+      const track = bar.querySelector('[data-slot="workspace-project-track"]')!;
+      const add = page.getByRole("button", { name: "New tab", exact: true });
+      const tabs = projects.map(({ name }) => {
+        const button = page.getByRole("button", { name, exact: true });
+        return {
+          button,
+          label: button.getByText(name, { exact: true }).element(),
+          close: page.getByRole("button", { name: `Close ${name}`, exact: true }),
+        };
+      });
+      if (pending) {
+        const button = page.getByRole("button", { name: "New Tab", exact: true });
+        tabs.push({
+          button,
+          label: button.element(),
+          close: page.getByRole("button", { name: "Close tab", exact: true }),
+        });
+      }
+      for (const scale of ZOOM_SNAP_POINTS) {
+        const zoom = baseZoom * scale;
+        const left = nativeLeft / zoom;
+        const right = nativeRight / zoom;
+        await page.viewport(Math.round(1100 / zoom), Math.round(680 / zoom));
+        geometry.update(left, right, nativeHeight / zoom);
+        await expect
+          .poll(() => getComputedStyle(bar).paddingRight)
+          .toBe(expectedCaptionPadding(platform, 12, right));
+        const assertVisible = () => {
+          expect(
+            track.scrollWidth,
+            `track width at ${scale * 100}% (offset ${track.scrollLeft})`,
+          ).toBeLessThanOrEqual(track.clientWidth + 1);
+          expect(track.scrollLeft).toBe(0);
+          for (const { button, label, close } of tabs) {
+            expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth + 1);
+            expectReachable(button.element(), left, right);
+            expectReachable(close.element(), left, right);
+          }
+          expectReachable(add.element(), left, right);
+        };
+        // Clicking a button can scroll it into view and mask a clipped inactive project.
+        assertVisible();
+        for (const { button } of tabs) {
+          await button.click();
+          await expect.element(button).toHaveAttribute("aria-current", "page");
+          assertVisible();
+        }
+        if (scale !== 1) continue;
+        // Force overflow and then a single compressed tab before expanding again.
+        for (const width of [296, 200]) {
+          await page.viewport(Math.ceil(left + right) + width, 480);
+          await expectSelectedProjectInView(track, `Selected tab after resizing to ${width}px`);
+          for (const { button, close } of tabs) {
+            (button.element() as HTMLElement).focus({ preventScroll: true });
+            await userEvent.keyboard("{Enter}");
+            await expect.element(button).toHaveAttribute("aria-current", "page");
+            await expectSelectedProjectInView(track, `Selected tab after switching at ${width}px`);
+            expectReachable(button.element(), left, right);
+            expectReachable(close.element(), left, right);
+            expectReachable(add.element(), left, right);
+          }
+        }
+      }
+    } finally {
+      await view.unmount();
+      geometry.restore();
+      await page.viewport(...initialSize);
+    }
+  },
+);
 
 it.each([false, true])(
   "keeps the command dialog clear of native captions (project picker: %s)",
@@ -778,20 +912,7 @@ it.each(
           .poll(() => getComputedStyle(titlebar).paddingLeft)
           .toBe(expectedCaptionPadding(platform, 12, left));
         expectReachable(add.element(), left, right);
-        await expect
-          .poll(
-            () => {
-              const viewport = track.getBoundingClientRect();
-              const fillets = Array.from(
-                activeTab.querySelectorAll(".tab-bottom-fillet"),
-                (fillet) => fillet.getBoundingClientRect(),
-              );
-              expect(fillets).toHaveLength(2);
-              return Math.max(viewport.left - fillets[0]!.left, fillets[1]!.right - viewport.right);
-            },
-            { message: `Selected tab at ${scale * 100}% zoom` },
-          )
-          .toBeLessThanOrEqual(1);
+        await expectSelectedProjectInView(track, `Selected tab at ${scale * 100}% zoom`);
         if (platform === "darwin") {
           const barBounds = titlebar.getBoundingClientRect();
           const centerY = barBounds.top + nativeHeight / physicalScale / 2;

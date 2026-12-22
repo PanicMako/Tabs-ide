@@ -1512,7 +1512,7 @@ export function ProjectTabs(props: {
     >
       <div
         data-slot="workspace-project-lane"
-        className="flex min-w-0 flex-[1_1_12rem] items-end gap-2"
+        className="@container/project-lane flex min-w-0 flex-[1_1_12rem] items-end gap-2"
       >
         <div
           ref={tabLaneRef}
@@ -1536,7 +1536,7 @@ export function ProjectTabs(props: {
                   style={interfaceStudyAccent(project.id)}
                   data-active={active ? "true" : undefined}
                   className={cn(
-                    "group relative inline-flex min-w-[min(9.5rem,100%)] max-w-[min(15rem,100%)] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-colors duration-150 cursor-pointer select-none",
+                    "group relative inline-flex items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-colors duration-150 cursor-pointer select-none",
                     active
                       ? cn(
                           "relative -mb-px border-border bg-card text-card-foreground",
@@ -1622,7 +1622,7 @@ export function ProjectTabs(props: {
                 data-slot="workspace-project-tab"
                 data-active={active ? "true" : undefined}
                 className={cn(
-                  "group relative inline-flex min-w-[min(9.5rem,100%)] max-w-[min(15rem,100%)] items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-colors duration-150 cursor-pointer select-none",
+                  "group relative inline-flex items-center gap-2 rounded-t-xl border px-3.5 py-2 text-xs font-semibold transition-colors duration-150 cursor-pointer select-none",
                   active
                     ? cn(
                         "relative -mb-px border-border bg-card text-card-foreground",
