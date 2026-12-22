@@ -60,6 +60,11 @@ attach its conversation preview. Automatic feedback sends only a category and
 registered tool name when enabled. Feedback uses a new random ID per report.
 Machine-wide telemetry opt-outs block feedback delivery too.
 
+HTTP request logs and server spans omit signed asset, upload and webhook
+paths and recognized credential queries. Request referrers and response
+redirects are redacted in HTTP spans. These rules apply to newly recorded
+requests. Earlier diagnostic files may contain signed links.
+
 Provider secrets use the existing secure-storage mechanisms; platform support
 and migrations must be considered separately from analytics consent. Before
 sharing diagnostics or logs, remove credentials, private source/prompts,

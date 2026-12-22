@@ -5,6 +5,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
 } from "@tabs/contracts";
+import { httpHeaderRedactionLayer } from "@tabs/shared/httpObservability";
 import { isDevProxiedPath } from "@tabs/shared/devProxy";
 import { decodeOtlpTraceRecords } from "@tabs/shared/observability";
 import * as Data from "effect/Data";
@@ -15,6 +16,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
+import * as Headers from "effect/unstable/http/Headers";
 import { cast } from "effect/Function";
 import {
   HttpClient,
@@ -341,12 +344,8 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.as(HttpServerResponse.empty({ status: 204 })),
-        Effect.tapError((cause) =>
-          Effect.logWarning("Failed to export browser OTLP traces", {
-            cause,
-            otlpTracesUrl,
-          }),
-        ),
+        // Both the configured endpoint and the error may include credentials.
+        Effect.tapError(() => Effect.logWarning("Failed to export browser OTLP traces")),
         Effect.orElseSucceed(() =>
           HttpServerResponse.text("Trace export failed.", { status: 502 }),
         ),
@@ -361,22 +360,77 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_PATH]);
+const SIGNED_PATHS = [ASSET_ROUTE_PREFIX, ATTACHMENT_UPLOAD_ROUTE_PREFIX, WEBHOOK_ROUTE_PREFIX];
+const CREDENTIAL_QUERY_KEY =
+  /^(?:wsTicket|dpop|token|pairingUrl|code|state|challenge|access_token|api_?key|key|secret|signature|X-Goog-Credential|X-Goog-Signature|X-Amz-Signature)$/i;
 
-// Skips the HTTP server span for UNTRACED_REQUEST_PATHS. That span starts
-// before routing, so a route handler cannot skip it. TracerDisabledWhen is one
-// predicate for the whole server, and HttpRouter.serve builds its routes
-// privately, so it is provided to the served layer, never merged into the
-// routes. Add paths here instead of providing it again. The query string is
-// ignored, as in routing.
-const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((request) => {
-  const queryIndex = request.url.indexOf("?");
-  const path = queryIndex === -1 ? request.url : request.url.slice(0, queryIndex);
-  // Webhook URLs carry their secret token in the path, so they never reach a trace.
-  return UNTRACED_REQUEST_PATHS.has(path) || path.startsWith(`${WEBHOOK_ROUTE_PREFIX}/`);
-});
+// Effect rc.112 records the raw URL before routing. A rejected request, preflight or
+// absolute-form proxy request can carry the same credential as a successful GET.
+function hasPrivateRequestUrl(request: HttpServerRequest.HttpServerRequest): boolean {
+  let url = request.url;
+  try {
+    if (!url.startsWith("/")) {
+      const absolute = new URL(url);
+      if (absolute.username || absolute.password) return true;
+      url = absolute.pathname + absolute.search;
+    }
+    const query = url.indexOf("?");
+    if (query >= 0) {
+      for (const key of new URLSearchParams(url.slice(query + 1)).keys()) {
+        if (CREDENTIAL_QUERY_KEY.test(key)) return true;
+      }
+      url = url.slice(0, query);
+    }
+    // Match the router's case and slash normalization without changing the request.
+    const path = (url.includes("%") ? decodeURIComponent(url) : url)
+      .toLowerCase()
+      .replace(/[/\\]+/g, "/");
+    return (
+      path === OTLP_TRACES_PROXY_PATH ||
+      path === OTLP_TRACES_PROXY_PATH + "/" ||
+      SIGNED_PATHS.some((prefix) => path === prefix || path.startsWith(prefix + "/"))
+    );
+  } catch {
+    return true;
+  }
+}
 
-export const withUntracedRequests = Layer.provide(layerUntracedRequests);
+// rc.112 writes HTTP span attributes after the request fiber has released its
+// context. Capture the configured redactions here, before that deferred write.
+const layerServerHeaderRedaction = Layer.effect(
+  Tracer.Tracer,
+  Effect.gen(function* () {
+    const delegate = yield* Tracer.Tracer;
+    const names = yield* Headers.CurrentRedactedNames;
+    return Tracer.make({
+      ...(delegate.context ? { context: delegate.context } : {}),
+      span(options) {
+        const span = delegate.span(options);
+        if (options.kind === "server" && span.sampled) {
+          const attribute = span.attribute.bind(span);
+          span.attribute = (key, value) => {
+            const name = /^http\.(?:request|response)\.header\.(.+)$/.exec(key)?.[1];
+            attribute(key, name && Headers.isRedactedName(name, names) ? "<redacted>" : value);
+          };
+        }
+        return span;
+      },
+    });
+  }),
+).pipe(Layer.provideMerge(httpHeaderRedactionLayer));
+
+// The tracer runs outside the routing middleware. The logger has a separate switch.
+export const withUntracedRequests = Layer.provide(
+  Layer.merge(
+    Layer.succeed(HttpMiddleware.TracerDisabledWhen)(hasPrivateRequestUrl),
+    layerServerHeaderRedaction,
+  ),
+);
+export const protectRequestUrls = HttpMiddleware.make((app) =>
+  Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+    hasPrivateRequestUrl(request) ? HttpMiddleware.withLoggerDisabled(app) : app,
+  ),
+);
 
 export const layerAssetRoute = HttpRouter.add(
   "GET",

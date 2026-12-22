@@ -1,4 +1,6 @@
 // Portions adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+// @effect-diagnostics nodeBuiltinImport:off - issue proxy-style absolute request targets on loopback.
+import * as NodeHttp from "node:http";
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vitest";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -11,14 +13,17 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as Stream from "effect/Stream";
 import {
   HttpClient,
   HttpClientRequest,
   HttpRouter,
+  HttpServer,
   HttpServerResponse,
 } from "effect/unstable/http";
 import { openMediaFile } from "./assets/MediaFile.ts";
@@ -38,37 +43,103 @@ import {
 import * as ServerHttp from "./http.ts";
 
 describe("untraced requests", () => {
-  it.effect("drops the HTTP server span for browser trace exports, query string included", () => {
-    const spanNames: Array<string> = [];
+  it.effect("keeps signed paths and trace exports out of request logs and server spans", () => {
+    const serverSpans: Array<Tracer.NativeSpan> = [];
+    const loggedPaths: Array<string> = [];
+    const logger = Logger.make(({ fiber }) => {
+      const url = fiber.getRef(References.CurrentLogAnnotations)["http.url"];
+      if (typeof url === "string") loggedPaths.push(url);
+    });
     return Effect.gen(function* () {
       const layerRoutes = Layer.effectDiscard(
         Effect.gen(function* () {
           const router = yield* HttpRouter.HttpRouter;
           yield* router.add("POST", "/api/observability/v1/traces", HttpServerResponse.empty());
-          yield* router.add("GET", "/api/environment", HttpServerResponse.empty());
+          yield* router.add("GET", "/api/assets/*", HttpServerResponse.empty());
+          yield* router.add("PUT", "/api/attachments/upload/*", HttpServerResponse.empty());
+          yield* router.add(
+            "POST",
+            "/api/hooks/:hookId/:token",
+            HttpServerResponse.empty({ status: 403 }),
+          );
+          yield* router.add(
+            "GET",
+            "/api/environment",
+            HttpServerResponse.empty({
+              headers: { location: "/api/assets/redirect/report.html" },
+            }),
+          );
+          yield* router.add("GET", "/api/assets-status", HttpServerResponse.empty());
         }),
       );
       const services = yield* Layer.build(
-        withUntracedRequests(HttpRouter.serve(layerRoutes, { disableListenLog: true })).pipe(
-          Layer.provideMerge(NodeHttpServer.layerTest),
-        ),
+        withUntracedRequests(
+          HttpRouter.serve(layerRoutes, {
+            disableListenLog: true,
+            middleware: ServerHttp.protectRequestUrls,
+          }),
+        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
       );
       const client = Context.get(services, HttpClient.HttpClient);
 
       yield* client.post("/api/observability/v1/traces");
       yield* client.post("/api/observability/v1/traces?x=1");
-      expect(spanNames).toEqual([]);
+      yield* client.get("/api/assets/fake.signature/report.png?view=1");
+      yield* client.head("/api/assets/fake.signature/metadata.png");
+      yield* client.put("/api/attachments/upload/fake-upload");
+      expect((yield* client.post("/api/hooks/demo/fake-hook?event=1")).status).toBe(403);
+      // Even unhandled methods and failed routes can carry a token in the path.
+      yield* client.options("/api/attachments/upload/fake-preflight");
+      yield* client.get("/API/ASSETS/fake-case/report.png");
+      yield* client.get("/ws?wsTicket=synthetic");
+      yield* client.get("/api/%61ssets/fake/no.png");
+      yield* client.get("/api//hooks/test/mock");
+      // Fetch always sends the origin form. A proxy may send an absolute request target.
+      const address = Context.get(services, HttpServer.HttpServer).address;
+      if (address._tag !== "TcpAddress") throw new Error("Expected a TCP listener.");
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            NodeHttp.get(
+              {
+                hostname: "127.0.0.1",
+                port: address.port,
+                path: "http://localhost/api/assets/fake-proxy/image.png",
+              },
+              (response) => {
+                response.once("end", resolve).once("error", reject);
+                response.resume();
+              },
+            ).once("error", reject);
+          }),
+      );
+      expect(loggedPaths).toEqual([]);
+      expect(serverSpans).toHaveLength(0);
 
-      yield* client.get("/api/environment");
-      expect(spanNames).toContain("http.server GET");
+      yield* client.get("/api/environment?limit=5", {
+        headers: {
+          referer: "http://localhost/api/assets/synthetic/report.html",
+          authorization: "Bearer synthetic",
+        },
+      });
+      yield* client.get("/api/assets-status");
+      expect(loggedPaths).toEqual(["/api/environment", "/api/assets-status"]);
+      expect(serverSpans.map((span) => span.name)).toEqual(["http.server GET", "http.server GET"]);
+      const attributes = serverSpans[0]!.attributes;
+      expect(attributes.get("url.path")).toBe("/api/environment");
+      expect(attributes.get("http.request.header.referer")).toBe("<redacted>");
+      expect(attributes.get("http.request.header.authorization")).toBe("<redacted>");
+      expect(attributes.get("http.response.header.location")).toBe("<redacted>");
     }).pipe(
       Effect.scoped,
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
       Effect.provideService(
         Tracer.Tracer,
         Tracer.make({
           span: (options) => {
-            if (options.kind === "server") spanNames.push(options.name);
-            return new Tracer.NativeSpan(options);
+            const span = new Tracer.NativeSpan(options);
+            if (options.kind === "server") serverSpans.push(span);
+            return span;
           },
         }),
       ),

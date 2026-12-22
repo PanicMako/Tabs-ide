@@ -181,7 +181,10 @@ export const githubMediaResponse = Effect.fn("GitHubMediaFetch.githubMediaRespon
     const value = requestHeaders[name];
     if (value !== undefined) forwarded[name] = value;
   }
-  const response = yield* fetchFollowingRedirects(asset.url, forwarded, token);
+  // Both a redirect's Location header and the next request can carry a signed URL.
+  const response = yield* fetchFollowingRedirects(asset.url, forwarded, token).pipe(
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+  );
   // An upload GitHub hosts never changes under its URL, so the only thing a cached copy must
   // not outlive is the signed URL that granted it — which is the same bound the URL itself has.
   const remainingSeconds = Math.floor((asset.expiresAt - (yield* Clock.currentTimeMillis)) / 1000);

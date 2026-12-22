@@ -51,6 +51,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Attachment previews use the stored image type and isolate XML documents. Tabs keeps literal percent escapes in download names and accepts line-wrapped image uploads.
 - Editing a waiting message keeps earlier attachment bytes intact. Retrying the same upload reuses its ID. Text files, pasted excerpts and screenshots keep their file type and source.
 - HTML reports can load nearby audio and video, including in a hidden report folder. Tabs checks linked previews and project icons again when you open them. PDFs and XHTML previews can only read the selected file.
+- Signed previews, uploads, webhooks and connection tickets stay out of the server’s HTTP request logs and spans. Ordinary requests keep their diagnostics with sensitive headers redacted.
 
 ## [v2.16.0] - 2026-12-19
 
