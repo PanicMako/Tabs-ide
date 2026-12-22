@@ -1,9 +1,6 @@
 import type { Thread } from "../types";
-import {
-  derivePendingApprovals,
-  derivePendingUserInputs,
-  isLatestTurnSettled,
-} from "../session-logic";
+import { isLatestTurnSettled } from "../session-logic";
+import { threadPendingActivity } from "./threadPendingActivity";
 import { hasUnseenCompletion, isThreadWorking } from "../components/Sidebar.logic";
 
 export type TabActivityType = "waiting-input" | "pending-approval" | "completed";
@@ -31,9 +28,10 @@ export function resolveTabActivityIndicator(
 ): TabActivityIndicator | null {
   if (threads.length === 0) return null;
 
-  // Priority 1: User input requested by agent (questions, choices)
+  let hasApproval = false;
   for (const thread of threads) {
-    if (derivePendingUserInputs(thread.activities ?? []).length > 0) {
+    const pending = threadPendingActivity(thread.activities);
+    if (pending.hasInput) {
       return {
         type: "waiting-input",
         label: "Agent waiting for input",
@@ -41,18 +39,17 @@ export function resolveTabActivityIndicator(
         pulse: true,
       };
     }
+    if (pending.hasApproval) hasApproval = true;
   }
 
-  // Priority 2: Approvals pending (e.g. tool/execution approval)
-  for (const thread of threads) {
-    if (derivePendingApprovals(thread.activities ?? []).length > 0) {
-      return {
-        type: "pending-approval",
-        label: "Pending approval",
-        dotClass: "bg-amber-500 shadow-sm shadow-amber-500/50 ring-1 ring-amber-400/40",
-        pulse: true,
-      };
-    }
+  // An input request in a later thread takes priority over any approval.
+  if (hasApproval) {
+    return {
+      type: "pending-approval",
+      label: "Pending approval",
+      dotClass: "bg-amber-500 shadow-sm shadow-amber-500/50 ring-1 ring-amber-400/40",
+      pulse: true,
+    };
   }
 
   // If ANY thread in the project is currently working, suppress completion indicator.

@@ -1,11 +1,12 @@
+import { latestUserMessageTime } from "../lib/latestUserMessageTime";
 import type { ThreadId } from "@tabs/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@tabs/contracts/settings";
 import type { Thread } from "../types";
+import { threadsForProject } from "../lib/projectThreadIndex";
+import { threadPendingActivity } from "../lib/threadPendingActivity";
 import { cn } from "../lib/utils";
 import { isSettled, isSnoozed } from "../state/threadLifecycle";
 import {
-  derivePendingApprovals,
-  derivePendingUserInputs,
   findLatestProposedPlan,
   hasActionableProposedPlan,
   isLatestTurnSettled,
@@ -14,6 +15,7 @@ import {
 export const THREAD_SELECTION_SAFE_SELECTOR = "[data-thread-item], [data-thread-selection-safe]";
 export type SidebarNewThreadEnvMode = "local" | "worktree";
 type SidebarProject = {
+  environmentId?: string | undefined;
   id: string;
   name: string;
   createdAt?: string | undefined;
@@ -67,12 +69,10 @@ export function isThreadWorking(thread: Pick<Thread, "session" | "latestTurn">):
 }
 
 function sidebarThreadNeedsAttention(thread: Thread): boolean {
-  return (
-    thread.sidebarWork?.needsAttention ??
-    (Boolean(thread.error) ||
-      derivePendingApprovals(thread.activities).length > 0 ||
-      derivePendingUserInputs(thread.activities).length > 0)
-  );
+  if (thread.sidebarWork?.needsAttention != null) return thread.sidebarWork.needsAttention;
+  if (thread.error) return true;
+  const pending = threadPendingActivity(thread.activities);
+  return pending.hasApproval || pending.hasInput;
 }
 
 export function sidebarThreadIsWorking(thread: Thread): boolean {
@@ -314,26 +314,6 @@ function toSortableTimestamp(iso: string | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function getLatestUserMessageTimestamp(thread: SidebarThreadSortInput): number {
-  let latestUserMessageTimestamp: number | null = null;
-
-  for (const message of thread.messages) {
-    if (message.role !== "user") continue;
-    const messageTimestamp = toSortableTimestamp(message.createdAt);
-    if (messageTimestamp === null) continue;
-    latestUserMessageTimestamp =
-      latestUserMessageTimestamp === null
-        ? messageTimestamp
-        : Math.max(latestUserMessageTimestamp, messageTimestamp);
-  }
-
-  if (latestUserMessageTimestamp !== null) {
-    return latestUserMessageTimestamp;
-  }
-
-  return toSortableTimestamp(thread.updatedAt ?? thread.createdAt) ?? Number.NEGATIVE_INFINITY;
-}
-
 function getThreadSortTimestamp(
   thread: SidebarThreadSortInput,
   sortOrder: SidebarThreadSortOrder | Exclude<SidebarProjectSortOrder, "manual">,
@@ -341,20 +321,20 @@ function getThreadSortTimestamp(
   if (sortOrder === "created_at") {
     return toSortableTimestamp(thread.createdAt) ?? Number.NEGATIVE_INFINITY;
   }
-  return getLatestUserMessageTimestamp(thread);
+  return (
+    latestUserMessageTime(thread.messages) ??
+    toSortableTimestamp(thread.updatedAt ?? thread.createdAt) ??
+    Number.NEGATIVE_INFINITY
+  );
 }
 
 export function sortThreadsForSidebar<
   T extends Pick<Thread, "id" | "createdAt" | "updatedAt" | "messages">,
 >(threads: readonly T[], sortOrder: SidebarThreadSortOrder): T[] {
-  return threads.toSorted((left, right) => {
-    const rightTimestamp = getThreadSortTimestamp(right, sortOrder);
-    const leftTimestamp = getThreadSortTimestamp(left, sortOrder);
-    const byTimestamp =
-      rightTimestamp === leftTimestamp ? 0 : rightTimestamp > leftTimestamp ? 1 : -1;
-    if (byTimestamp !== 0) return byTimestamp;
-    return right.id.localeCompare(left.id);
-  });
+  return threads
+    .map((thread) => ({ thread, at: getThreadSortTimestamp(thread, sortOrder) }))
+    .sort((a, b) => b.at - a.at || b.thread.id.localeCompare(a.thread.id))
+    .map(({ thread }) => thread);
 }
 
 export function getFallbackThreadIdAfterDelete<
@@ -411,29 +391,22 @@ export function sortProjectsForSidebar<TProject extends SidebarProject, TThread 
     return [...projects];
   }
 
-  const threadsByProjectId = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    const existing = threadsByProjectId.get(thread.projectId) ?? [];
-    existing.push(thread);
-    threadsByProjectId.set(thread.projectId, existing);
-  }
-
-  return [...projects].toSorted((left, right) => {
-    const rightTimestamp = getProjectSortTimestamp(
-      right,
-      threadsByProjectId.get(right.id) ?? [],
-      sortOrder,
-    );
-    const leftTimestamp = getProjectSortTimestamp(
-      left,
-      threadsByProjectId.get(left.id) ?? [],
-      sortOrder,
-    );
-    const byTimestamp =
-      rightTimestamp === leftTimestamp ? 0 : rightTimestamp > leftTimestamp ? 1 : -1;
-    if (byTimestamp !== 0) return byTimestamp;
-    return left.name.localeCompare(right.name) || left.id.localeCompare(right.id);
-  });
+  return projects
+    .map((project) => ({
+      project,
+      at: getProjectSortTimestamp(
+        project,
+        threadsForProject(threads, project.environmentId, project.id),
+        sortOrder,
+      ),
+    }))
+    .sort(
+      (a, b) =>
+        b.at - a.at ||
+        a.project.name.localeCompare(b.project.name) ||
+        a.project.id.localeCompare(b.project.id),
+    )
+    .map(({ project }) => project);
 }
 
 /**

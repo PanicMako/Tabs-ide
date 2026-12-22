@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { resolveTabActivityIndicator } from "./tabActivityIndicator";
-import { ProjectId, ThreadId } from "@tabs/contracts";
+import {
+  EventId,
+  ProjectId,
+  ThreadId,
+  TurnId,
+  type OrchestrationThreadActivity,
+} from "@tabs/contracts";
+import { threadPendingActivity } from "./threadPendingActivity";
 import type { Thread } from "../types";
 
 function createMockThread(overrides?: Partial<Thread>): Thread {
@@ -280,5 +287,115 @@ describe("resolveTabActivityIndicator", () => {
     const indicator = resolveTabActivityIndicator([runningWithQuestion]);
     expect(indicator?.type).toBe("waiting-input");
     expect(indicator?.pulse).toBe(true);
+  });
+});
+
+function activity(
+  kind: string,
+  sequence: number,
+  payload: Record<string, unknown>,
+): OrchestrationThreadActivity {
+  return {
+    id: EventId.makeUnsafe("activity-" + sequence),
+    kind,
+    sequence,
+    payload,
+    tone: "info",
+    turnId: null,
+    createdAt: "2026-03-09T10:00:00.000Z",
+    summary: kind,
+  };
+}
+
+describe("threadPendingActivity", () => {
+  const approval = activity("approval.requested", 1, { requestId: "a", requestKind: "command" });
+  const prompt = activity("user-input.requested", 2, {
+    requestId: "q",
+    questions: [{ id: "q1", header: "Input", question: "Branch?", options: [] }],
+  });
+
+  it("keeps both flags while giving input priority in either thread order", () => {
+    const approvals = createMockThread({ activities: [approval] });
+    const inputs = createMockThread({ activities: [prompt] });
+    expect(threadPendingActivity([approval, prompt])).toEqual({
+      hasApproval: true,
+      hasInput: true,
+    });
+    expect(resolveTabActivityIndicator([approvals])?.type).toBe("pending-approval");
+    expect(resolveTabActivityIndicator([approvals, inputs])?.type).toBe("waiting-input");
+    expect(resolveTabActivityIndicator([inputs, approvals])?.type).toBe("waiting-input");
+  });
+
+  it("recomputes on a new snapshot and resolves out-of-order or stale requests", () => {
+    const original = [approval, prompt];
+    const snapshot = [
+      activity("user-input.resolved", 4, { requestId: "q" }),
+      activity("provider.approval.respond.failed", 3, {
+        requestId: "a",
+        detail: "Stale pending approval request",
+      }),
+      ...original,
+    ];
+    expect(threadPendingActivity(original)).toEqual({ hasApproval: true, hasInput: true });
+    expect(threadPendingActivity(snapshot)).toEqual({ hasApproval: false, hasInput: false });
+    expect(threadPendingActivity(original)).toEqual({ hasApproval: true, hasInput: true });
+  });
+
+  it("ignores malformed requests and preserves pending inputs after transient failures", () => {
+    const malformed = [
+      activity("approval.requested", 3, { requestId: "a" }),
+      activity("user-input.requested", 4, { requestId: "q", questions: [] }),
+    ];
+    expect(resolveTabActivityIndicator([createMockThread({ activities: malformed })])).toBeNull();
+    const retry = activity("provider.user-input.respond.failed", 5, {
+      requestId: "q",
+      detail: "Network timeout",
+    });
+    expect(threadPendingActivity([prompt, retry]).hasInput).toBe(true);
+  });
+
+  it("does not reread a shared history when only session or visit state changes", () => {
+    let reads = 0;
+    const activities = [
+      {
+        ...activity("tool.started", 1, {}),
+        get kind() {
+          reads += 1;
+          return "tool.started";
+        },
+      },
+    ];
+    const thread = createMockThread({
+      activities,
+      latestTurn: {
+        turnId: TurnId.makeUnsafe("turn-1"),
+        state: "completed",
+        assistantMessageId: null,
+        requestedAt: "2026-03-09T10:00:00.000Z",
+        startedAt: "2026-03-09T10:00:00.000Z",
+        completedAt: "2026-03-09T10:05:00.000Z",
+      },
+    });
+    expect(resolveTabActivityIndicator([thread])?.type).toBe("completed");
+    const firstReads = reads;
+    expect(firstReads).toBeGreaterThan(0);
+    expect(
+      resolveTabActivityIndicator([{ ...thread, lastVisitedAt: "2026-03-09T10:06:00.000Z" }]),
+    ).toBeNull();
+    expect(
+      resolveTabActivityIndicator([
+        {
+          ...thread,
+          session: {
+            provider: "codex",
+            status: "running",
+            orchestrationStatus: "running",
+            createdAt: "2026-03-09T10:00:00.000Z",
+            updatedAt: "2026-03-09T10:06:00.000Z",
+          },
+        },
+      ]),
+    ).toBeNull();
+    expect(reads).toBe(firstReads);
   });
 });

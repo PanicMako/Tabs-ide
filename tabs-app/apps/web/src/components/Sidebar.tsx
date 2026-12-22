@@ -90,7 +90,8 @@ import {
 import { appAtomRegistry } from "../state/atomRegistry";
 import { useKeybindings } from "../state/settings";
 import { shortcutLabelForCommand } from "../keybindings";
-import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
+import { threadsForProject } from "../lib/projectThreadIndex";
+import { threadPendingActivity } from "../lib/threadPendingActivity";
 import { gitRemoveWorktreeMutationOptions, gitStatusQueryOptions } from "../lib/gitReactQuery";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { readNativeApi } from "../nativeApi";
@@ -1604,41 +1605,46 @@ export default function Sidebar() {
     project: (typeof sortedProjects)[number],
     dragHandleProps: SortableProjectHandleProps | null,
   ) {
-    const projectThreads = sortThreadsForSidebar(
-      threads.filter(
-        (thread) =>
-          thread.projectId === project.id && thread.environmentId === project.environmentId,
-      ),
+    const sorted = sortThreadsForSidebar(
+      threadsForProject(threads, project.environmentId, project.id),
       appSettings.sidebarThreadSortOrder,
-    ).toSorted((left, right) => {
-      const rank = (thread: (typeof threads)[number]) => {
-        const status = resolveThreadStatusPill({
+    );
+    const statuses = new Map(
+      sorted.map((thread) => {
+        const pending = threadPendingActivity(thread.activities);
+        return [
           thread,
-          hasPendingApprovals: derivePendingApprovals(thread.activities).length > 0,
-          hasPendingUserInput: derivePendingUserInputs(thread.activities).length > 0,
-        });
-        if (status) return 0;
-        const entry = thread;
-        if (entry.pinnedAt) return 1;
-        if (isSnoozed(entry)) return 3;
-        if (isSettled(entry, thread.updatedAt ?? thread.createdAt)) return 4;
-        return 2;
-      };
-      const rankDelta = rank(left) - rank(right);
-      if (rankDelta !== 0) return rankDelta;
-      if (left.pinnedAt && right.pinnedAt) {
-        return sortPinnedThreads([left, right])[0]?.id === left.id ? -1 : 1;
-      }
-      return 0;
-    });
+          resolveThreadStatusPill({
+            thread,
+            hasPendingApprovals: pending.hasApproval,
+            hasPendingUserInput: pending.hasInput,
+          }),
+        ] as const;
+      }),
+    );
+    const projectThreads = sorted
+      .map((thread) => ({
+        thread,
+        rank: statuses.get(thread)
+          ? 0
+          : thread.pinnedAt
+            ? 1
+            : isSnoozed(thread)
+              ? 3
+              : isSettled(thread, thread.updatedAt ?? thread.createdAt)
+                ? 4
+                : 2,
+      }))
+      .sort((left, right) => {
+        if (left.rank !== right.rank) return left.rank - right.rank;
+        if (left.thread.pinnedAt && right.thread.pinnedAt) {
+          return sortPinnedThreads([left.thread, right.thread])[0]?.id === left.thread.id ? -1 : 1;
+        }
+        return 0;
+      })
+      .map(({ thread }) => thread);
     const projectStatus = resolveProjectStatusIndicator(
-      projectThreads.map((thread) =>
-        resolveThreadStatusPill({
-          thread,
-          hasPendingApprovals: derivePendingApprovals(thread.activities).length > 0,
-          hasPendingUserInput: derivePendingUserInputs(thread.activities).length > 0,
-        }),
-      ),
+      projectThreads.map((thread) => statuses.get(thread) ?? null),
     );
     const activeThreadId = routeThreadId ?? undefined;
     const isThreadListExpanded = expandedThreadListsByProject.has(project.id);
@@ -1696,11 +1702,7 @@ export default function Sidebar() {
         : thread.id;
       const isSelected = selectedThreadKeys.has(threadKey);
       const isHighlighted = isActive || isSelected;
-      const threadStatus = resolveThreadStatusPill({
-        thread,
-        hasPendingApprovals: derivePendingApprovals(thread.activities).length > 0,
-        hasPendingUserInput: derivePendingUserInputs(thread.activities).length > 0,
-      });
+      const threadStatus = statuses.get(thread) ?? null;
       const currentPr = resolveThreadCurrentPullRequest(thread.pullRequests ?? []);
       const prStatus = threadPrStatusIndicator(currentPr, prByThreadId.get(threadKey) ?? null);
       const terminalStatus = terminalStatusFromRunningIds(

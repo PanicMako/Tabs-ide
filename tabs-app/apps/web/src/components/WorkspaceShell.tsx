@@ -475,6 +475,7 @@ import { MercuryChromeLoader } from "./MercuryChromeLoader";
 import { Spinner } from "./ui/spinner";
 import { AgentPhysicalInputIndicator } from "./chat/AgentPhysicalInputIndicator";
 import { NotificationHistoryPanel } from "./NotificationHistoryPanel";
+import { threadsForProject } from "../lib/projectThreadIndex";
 import { resolveTabActivityIndicator } from "../lib/tabActivityIndicator";
 import { WorkspaceProjectFavicon } from "./ProjectFavicon";
 import { isSnoozed, isSettled } from "../state/threadLifecycle";
@@ -1522,12 +1523,11 @@ export function ProjectTabs(props: {
             if (entry.kind === "project") {
               const { project } = entry;
               const active = project.id === props.activeProjectId && !props.activePendingTabId;
-              const projectThreads = (props.threads ?? []).filter(
-                (t) => t.projectId === project.id,
-              );
-              const activityIndicator = !active
-                ? resolveTabActivityIndicator(projectThreads)
-                : null;
+              const activityIndicator = active
+                ? null
+                : resolveTabActivityIndicator(
+                    threadsForProject(props.threads, project.environmentId, project.id),
+                  );
               return (
                 <div
                   key={project.id}
@@ -1782,7 +1782,7 @@ export function ProjectToolBar(props: {
             const isAgentsTool = tool.kind === "agents";
             const activeProjectThreads =
               isAgentsTool && !active && props.activeProjectId
-                ? (props.threads ?? []).filter((t) => t.projectId === props.activeProjectId)
+                ? threadsForProject(props.threads, props.environmentId, props.activeProjectId)
                 : [];
             const toolActivityIndicator =
               isAgentsTool && !active ? resolveTabActivityIndicator(activeProjectThreads) : null;
@@ -2555,8 +2555,11 @@ function AgentsThreadList(props: {
         active.push(thread);
       }
     }
-    const eventTime = (thread: Thread): number =>
-      Math.max(
+    const eventTimes = new Map<Thread, number>();
+    const eventTime = (thread: Thread): number => {
+      const cached = eventTimes.get(thread);
+      if (cached !== undefined) return cached;
+      const timestamp = Math.max(
         ...[
           thread.pinnedAt,
           thread.settledAt,
@@ -2568,6 +2571,9 @@ function AgentsThreadList(props: {
           .filter((value): value is string => typeof value === "string")
           .map(Date.parse),
       );
+      eventTimes.set(thread, timestamp);
+      return timestamp;
+    };
     const byAttentionThenEvent = (left: Thread, right: Thread): number => {
       const leftAttention = deriveThreadAttention(left) !== null ? 1 : 0;
       const rightAttention = deriveThreadAttention(right) !== null ? 1 : 0;
@@ -12979,9 +12985,13 @@ export function WorkspaceShell(props: {
   const openProjects = useMemo(
     () =>
       workspaceState.session.openProjectIds
-        .map((projectId) => projects.find((project) => project.id === projectId) ?? null)
+        .map((projectId) =>
+          activeProject?.id === projectId
+            ? activeProject
+            : (projects.find((project) => project.id === projectId) ?? null),
+        )
         .filter((project): project is Project => project !== null),
-    [projects, workspaceState.session.openProjectIds],
+    [activeProject, projects, workspaceState.session.openProjectIds],
   );
   const activeProjectSettings = useProjectWorkspaceSettings(activeProject?.id ?? null);
   const resolvedTools = useMemo(
@@ -13047,20 +13057,24 @@ export function WorkspaceShell(props: {
     );
     return attachment ? projectToolSurfaceAttachmentFile(attachmentLocation, attachment) : null;
   };
-  const availableTools = activeProjectTools.map((tool) => ({
-    id: tool.id,
-    kind: tool.kind,
-    label: tool.label,
-    temporary: isTemporaryWorkspaceTool(tool),
-    closable: canCloseWorkspaceTool(tool),
-    browserActivity: projectBrowser.activity?.get(projectBrowserSessionId(tool) ?? ""),
-    icon:
-      tool.kind === "extension" ? (
-        <InstalledExtensionToolIcon
-          extension={installedExtensions.find((extension) => extension.id === tool.extensionId)}
-        />
-      ) : undefined,
-  }));
+  const availableTools = useMemo(
+    () =>
+      activeProjectTools.map((tool) => ({
+        id: tool.id,
+        kind: tool.kind,
+        label: tool.label,
+        temporary: isTemporaryWorkspaceTool(tool),
+        closable: canCloseWorkspaceTool(tool),
+        browserActivity: projectBrowser.activity?.get(projectBrowserSessionId(tool) ?? ""),
+        icon:
+          tool.kind === "extension" ? (
+            <InstalledExtensionToolIcon
+              extension={installedExtensions.find((extension) => extension.id === tool.extensionId)}
+            />
+          ) : undefined,
+      })),
+    [activeProjectTools, installedExtensions, projectBrowser.activity],
+  );
   useCodeHostPrewarm(
     isT3Project ? null : activeProject,
     activeProjectTools.some((tool) => tool.kind === "code"),

@@ -55,6 +55,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Switching projects keeps neighboring tabs visible when they fit. The selected tab, its close button and the new-tab button stay in reach as the window narrows.
 - The Workspace Tour pauses in Settings and resumes on return. It keeps its position through zoom, resizing and minimization. The current step scrolls into view and Alt+Home returns the tour to its corner.
 - Narrow Agents windows keep the conversation wide. Open the thread list over the chat, then choose a thread or press Escape. Widening the window restores the previous sidebar setting.
+- Large workspaces reuse unchanged thread histories when refreshing activity indicators, the sidebar and command palette. A project on another machine with the same ID no longer affects those indicators or sidebar ordering.
 
 ## [v2.16.0] - 2026-12-19
 

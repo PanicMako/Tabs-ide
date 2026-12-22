@@ -20,7 +20,7 @@ import {
   sortProjectsForSidebar,
   sortThreadsForSidebar,
 } from "./Sidebar.logic";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@tabs/contracts";
+import { EnvironmentId, MessageId, ProjectId, ProviderInstanceId, ThreadId } from "@tabs/contracts";
 import {
   DEFAULT_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -418,6 +418,65 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
   };
 }
 
+describe("sidebar recency", () => {
+  it.each(["threads", "projects"] as const)(
+    "reads each message timestamp once when sorting %s",
+    (kind) => {
+      let reads = 0;
+      const threads = [2, 4, 3, 1].map((minute) =>
+        makeThread({
+          id: ThreadId.makeUnsafe(`thread-${minute}`),
+          projectId: ProjectId.makeUnsafe(`project-${minute}`),
+          messages: [
+            {
+              id: MessageId.makeUnsafe(`message-${minute}`),
+              role: "user",
+              text: "Draft",
+              streaming: false,
+              get createdAt() {
+                reads++;
+                return `2026-03-09T10:0${minute}:00.000Z`;
+              },
+            },
+          ],
+        }),
+      );
+      const projects = threads.map((thread) => makeProject({ id: thread.projectId }));
+      const sorted =
+        kind === "threads"
+          ? sortThreadsForSidebar(threads, "updated_at").map((thread) => thread.projectId)
+          : sortProjectsForSidebar(projects, threads, "updated_at").map((project) => project.id);
+      expect(sorted).toEqual(["project-4", "project-3", "project-2", "project-1"]);
+      expect(reads).toBe(threads.length);
+    },
+  );
+
+  it("uses fresh history after a replacement and preserves descending thread IDs for ties", () => {
+    const first = makeThread();
+    const second = makeThread({ id: ThreadId.makeUnsafe("thread-2") });
+    const order = (thread: Thread) =>
+      sortThreadsForSidebar([thread, second], "updated_at").map((item) => item.id);
+    expect(order(first)).toEqual([second.id, first.id]);
+    const touched = { ...first, updatedAt: "2026-03-09T10:01:00.000Z" };
+    expect(order(touched)).toEqual([first.id, second.id]);
+    const updated = {
+      ...first,
+      messages: [
+        ...first.messages,
+        {
+          id: MessageId.makeUnsafe("new-message"),
+          role: "user" as const,
+          text: "Resume",
+          streaming: false,
+          createdAt: "2026-03-09T10:02:00.000Z",
+        },
+      ],
+    };
+    expect(order(updated)).toEqual([first.id, second.id]);
+    expect(order(first)).toEqual([second.id, first.id]);
+  });
+});
+
 describe("sortThreadsForSidebar", () => {
   it("sorts threads by the latest user message in recency mode", () => {
     const sorted = sortThreadsForSidebar(
@@ -616,6 +675,32 @@ describe("getFallbackThreadIdAfterDelete", () => {
 });
 
 describe("sortProjectsForSidebar", () => {
+  it.each(["created_at", "updated_at"] as const)(
+    "keeps identical project and thread IDs separate by machine for %s",
+    (order) => {
+      const local = makeProject({ environmentId: EnvironmentId.make("local"), name: "Alpha" });
+      const remote = makeProject({ environmentId: EnvironmentId.make("remote"), name: "Zulu" });
+      const legacy = makeProject({
+        name: "Legacy",
+        createdAt: "2026-03-09T10:03:00.000Z",
+        updatedAt: "2026-03-09T10:03:00.000Z",
+      });
+      const threads = [
+        makeThread({ environmentId: local.environmentId }),
+        makeThread({
+          environmentId: remote.environmentId,
+          createdAt: "2026-03-09T10:06:00.000Z",
+          updatedAt: "2026-03-09T10:06:00.000Z",
+        }),
+      ];
+      expect(sortProjectsForSidebar([local, remote, legacy], threads, order)).toEqual([
+        remote,
+        legacy,
+        local,
+      ]);
+    },
+  );
+
   it("sorts projects by the most recent user message across their threads", () => {
     const projects = [
       makeProject({ id: ProjectId.makeUnsafe("project-1"), name: "Older project" }),

@@ -34,6 +34,7 @@ import type { Project, Thread } from "../types";
 import type { ProjectId } from "@tabs/contracts";
 import type { ProjectToolKind } from "@tabs/contracts/settings";
 import { gitStatusQueryOptions } from "../lib/gitReactQuery";
+import { threadsForProject } from "../lib/projectThreadIndex";
 import { isThreadWorking } from "./Sidebar.logic";
 import { cn, isMacPlatform } from "../lib/utils";
 import { useWindowControlsInset } from "../hooks/useWindowControlsInset";
@@ -153,7 +154,11 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
   // Running threads in active project
   const activeProjectThreads = useMemo(() => {
     if (!props.activeProject) return [];
-    return (props.threads ?? []).filter((t) => t.projectId === props.activeProject!.id);
+    return threadsForProject(
+      props.threads,
+      props.activeProject.environmentId,
+      props.activeProject.id,
+    );
   }, [props.threads, props.activeProject]);
 
   const hasActiveAgents = activeProjectThreads.some(isThreadWorking);
@@ -261,7 +266,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
     }> = [];
 
     for (const project of props.openProjects) {
-      const pThreads = (props.threads ?? []).filter((t) => t.projectId === project.id);
+      const pThreads = threadsForProject(props.threads, project.environmentId, project.id);
       const isWorking = pThreads.some(isThreadWorking);
       const isCurrent = project.id === props.activeProject?.id && !props.activePendingTabId;
       items.push({

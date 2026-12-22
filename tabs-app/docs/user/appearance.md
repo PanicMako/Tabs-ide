@@ -35,6 +35,10 @@ Choose a thread or press **Escape** to return to chat. If you have a search
 in progress, the first **Escape** clears it. Widening the window restores
 the sidebar layout you chose.
 
+Activity indicators and recent activity ordering use threads on the
+project’s own machine. A project with the same identifier on a linked
+machine has its own activity.
+
 ## Motion
 
 **Settings → General → Panel animations** sets how long panels take to move, with a live preview.
