@@ -1,5 +1,6 @@
 import {
   AuthAdministrativeScopes,
+  AuthPhoneSharedThreadsScope,
   AuthSessionId,
   AuthStandardClientScopes,
   AuthEnvironmentScopes,
@@ -33,6 +34,7 @@ import {
 import {
   base64UrlDecodeUtf8,
   base64UrlEncode,
+  resolvePhoneCookieName,
   resolveSessionCookieName,
   signPayload,
   timingSafeEqualBase64Url,
@@ -367,6 +369,7 @@ export class SessionStore extends Context.Service<
   SessionStore,
   {
     readonly cookieName: string;
+    readonly phoneCookieName: string;
     readonly issue: (input?: {
       readonly ttl?: Duration.Duration;
       readonly subject?: string;
@@ -681,6 +684,15 @@ export const make = Effect.gen(function* () {
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
+      if (
+        claims.scopes.includes(AuthPhoneSharedThreadsScope) &&
+        (claims.scopes.length !== 1 || claims.method !== "browser-session-cookie" || claims.jkt)
+      ) {
+        return yield* new SessionCredentialIssueError({
+          sessionId,
+          cause: new Error("Shared thread access requires a dedicated browser session."),
+        });
+      }
 
       const encodedPayload = yield* encodeClaims(claims).pipe(
         Effect.map(base64UrlEncode),
@@ -1027,6 +1039,7 @@ export const make = Effect.gen(function* () {
 
   return SessionStore.of({
     cookieName,
+    phoneCookieName: resolvePhoneCookieName(serverConfig.stateDir),
     issue,
     verify,
     issueWebSocketToken,

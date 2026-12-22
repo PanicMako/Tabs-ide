@@ -166,6 +166,25 @@ function sharedHost() {
   };
 }
 
+it.each([
+  ["missing", null],
+  ["behind", { version: offer.currentVersion }],
+  ["unable to start", { status: "error" as const }],
+])("does not report success when a second shared account is %s", async (_name, change) => {
+  const f = fixture(sharedHost());
+  const others = f.item.instanceIds.filter((id) => id !== f.item.instanceId);
+  expect(others).toHaveLength(1);
+  const second = others.map((instanceId) => ({ ...f.active, instanceId }));
+
+  f.update.mockResolvedValue({ providers: [f.active, ...second] });
+  await f.run();
+
+  f.update.mockResolvedValue({
+    providers: [f.active, ...(change ? second.map((p) => ({ ...p, ...change })) : [])],
+  });
+  await expect(f.run()).rejects.toThrow("every account");
+});
+
 it("sends only the reviewed installation’s revisions even when provider order changes", async () => {
   const config = sharedHost();
   const f = fixture({
@@ -176,6 +195,7 @@ it("sends only the reviewed installation’s revisions even when provider order 
     },
   });
   f.read.mockResolvedValue({ ...config, providers: [...config.providers].reverse() });
+  f.update.mockResolvedValue({ providers: [f.active, { ...f.active, instanceId: account }] });
   await f.run();
   expect(f.update).toHaveBeenCalledExactlyOnceWith({
     provider: codex,

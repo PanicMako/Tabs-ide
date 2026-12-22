@@ -6,6 +6,8 @@ import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { restoreThemeSnapshot, snapshotThemeState } from "../../hooks/useTheme";
+import { ProviderUsageRing } from "./ProviderUsageRing";
+import { applyTestColorScheme, resetTestColorScheme } from "../../test/colorScheme";
 import { FusedModelPicker } from "./FusedModelPicker";
 import { makeTestServerProvider } from "../../test/serverProviderFixture";
 
@@ -445,8 +447,106 @@ test("shows all ten providers, permits a live retry after a status error, and la
   await expect.element(textOnly).toBeDisabled();
   await expect
     .element(textOnly)
-    .toHaveAttribute("title", expect.stringContaining("Text generation only"));
+    .toHaveAttribute("aria-description", expect.stringContaining("Text generation only"));
+  await expect.element(textOnly).not.toHaveAttribute("title");
   await screen.unmount();
+});
+
+function UsagePicker({ resetAt }: { resetAt?: number }) {
+  const checkedAt = new Date().toISOString();
+  const models = [{ slug: "gpt", name: "Usage model", isCustom: false, capabilities: {} }];
+  return (
+    <FusedModelPicker
+      provider="codex"
+      lockedProvider={null}
+      model="gpt"
+      availableProviders={["codex", "claudeAgent"]}
+      providers={[
+        makeTestServerProvider({
+          models,
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "primary",
+                kind: "session",
+                label: "Session",
+                windowDurationMins: 300,
+                usedPercent: 30,
+                resetsAt: new Date(resetAt ?? Date.now() + 8_070_000).toISOString(),
+              },
+              { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 88 },
+            ],
+          },
+        }),
+        makeTestServerProvider({ instanceId: "claudeAgent", models }),
+        makeTestServerProvider({
+          instanceId: "work",
+          driver: "codex",
+          displayName: "Work",
+          models,
+          usageLimits: {
+            checkedAt,
+            windows: [{ id: "primary", kind: "monthly", label: "Monthly", usedPercent: 46 }],
+          },
+        }),
+      ]}
+      prompt=""
+      onPromptChange={vi.fn()}
+      onProviderModelChange={vi.fn()}
+      onModelOptionsChange={vi.fn()}
+    />
+  );
+}
+
+test("reveals current account limits together without moving the provider buttons", async () => {
+  const view = await render(<UsagePicker />);
+  try {
+    await page.getByRole("button", { name: "Usage model" }).click();
+    const codex = page.getByRole("button", { name: "Codex 1", exact: true });
+    const work = page.getByRole("button", { name: "Work 2", exact: true });
+    const claude = page.getByRole("button", { name: "Claude", exact: true });
+    await expect.element(codex).toBeVisible();
+    await expect.element(codex).not.toHaveAttribute("title");
+    await expect
+      .element(codex)
+      .toHaveAttribute("aria-description", "Weekly 12% left. 5 hours 70% left, resets in 2h 14m.");
+    await expect.element(work).toHaveAttribute("aria-description", "Monthly 54% left.");
+    expect(claude.element().querySelector("[data-provider-meter]")).toBeNull();
+    const meter = codex.element().querySelector('[data-provider-meter="ring"]')!;
+    const other = work.element().querySelector('[data-provider-meter="ring"]')!;
+    const buttonSize = () => [codex.element().clientWidth, codex.element().clientHeight];
+    const before = buttonSize();
+    expect(meter.querySelectorAll("circle")).toHaveLength(2);
+    expect(meter.querySelector("[stroke-dasharray]")?.getAttribute("stroke-dasharray")).toBe(
+      "12 100",
+    );
+    expect(other.querySelector("[stroke-dasharray]")?.getAttribute("stroke-dasharray")).toBe(
+      "54 100",
+    );
+    expect(getComputedStyle(meter).opacity).toBe("0");
+    await codex.hover();
+    await expect.poll(() => getComputedStyle(meter).opacity).toBe("1");
+    await expect.poll(() => getComputedStyle(other).opacity).toBe("1");
+    expect(buttonSize()).toEqual(before);
+    const details = page.getByRole("tooltip");
+    await expect
+      .element(details)
+      .toHaveTextContent(/Codex 1.*Remaining.*Weekly.*12%.*5 hours.*70%.*resets in 2h 14m/i);
+    const popup = details.element();
+    const values = popup.querySelector("[data-usage-tone]")!.getBoundingClientRect();
+    const frame = popup.getBoundingClientRect();
+    expect(values.right).toBeLessThan(frame.right);
+    expect(values.left).toBeGreaterThan(frame.left);
+    expect(frame.right).toBeLessThanOrEqual(window.innerWidth);
+    await work.hover();
+    await expect.element(details).toHaveTextContent(/Work 2.*Monthly.*54%/);
+    await expect.element(details).not.toHaveTextContent("Weekly");
+    await page.getByRole("button", { name: "Usage model" }).hover();
+    await expect.poll(() => getComputedStyle(meter).opacity).toBe("0");
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("previews a newly added account with its accent and closes before setup", async () => {
@@ -1006,4 +1106,60 @@ test("a role-less thought_level from an older snapshot still gets the inline dot
   expect(document.body.textContent).not.toContain("Thinking Level");
   expect(document.body.textContent).not.toContain("Built-in thinking");
   await screen.unmount();
+});
+
+test("shows limits with keyboard focus, including a monthly-only account", async () => {
+  applyTestColorScheme("dark");
+  const view = await render(<UsagePicker />);
+  try {
+    await page.getByRole("button", { name: "Usage model" }).click();
+    const work = page.getByRole("button", { name: "Work 2", exact: true });
+    await expect.element(work).toBeVisible();
+    // The menu opens on Pinned models, followed by Codex, Claude and Work.
+    await userEvent.keyboard("{Tab}{Tab}{Tab}");
+    await expect.element(work).toHaveFocus();
+    const meter = work.element().querySelector("[data-provider-meter]")!;
+    await expect.poll(() => getComputedStyle(meter).opacity).toBe("1");
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent(/Work 2.*Monthly.*54%/);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => document.querySelector(".provider-usage-details")).toBeNull();
+  } finally {
+    await view.unmount();
+    resetTestColorScheme();
+  }
+});
+
+test("paints exactly one ring for the limiting window and no arc at zero", async () => {
+  const view = await render(<ProviderUsageRing usage={{ remaining: 0, tone: "danger" }} />);
+  try {
+    const circles = () => document.querySelectorAll('[data-provider-meter="ring"] circle');
+    expect(circles()).toHaveLength(1);
+    await view.rerender(<ProviderUsageRing usage={{ remaining: 1, tone: "danger" }} />);
+    expect(circles()).toHaveLength(2);
+    expect(circles()[1]?.getAttribute("stroke-dasharray")).toBe("1 100");
+    await view.rerender(<ProviderUsageRing usage={{ remaining: 100, tone: "healthy" }} />);
+    expect(circles()[1]?.getAttribute("stroke-dasharray")).toBe("100 100");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("drops an expired window while the provider menu remains open", async () => {
+  const view = await render(<UsagePicker />);
+  try {
+    await page.getByRole("button", { name: "Usage model" }).click();
+    const codex = page.getByRole("button", { name: "Codex 1", exact: true });
+    await expect.element(codex).toBeVisible();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      await view.rerender(<UsagePicker resetAt={Date.now() + 20_000} />);
+      expect(codex.element().getAttribute("aria-description")).toContain("5 hours");
+      await vi.advanceTimersByTimeAsync(20_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await expect.element(codex).toHaveAttribute("aria-description", "Weekly 12% left.");
+  } finally {
+    await view.unmount();
+  }
 });

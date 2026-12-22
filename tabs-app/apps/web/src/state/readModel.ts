@@ -14,6 +14,7 @@ import {
   applyThreadProjection,
   markThreadUnread,
   markThreadVisited,
+  removeEnvironmentReadModel,
   reorderProjects,
   setError,
   setThreadBranch,
@@ -87,19 +88,11 @@ export function syncServerReadModelToAtoms(
   });
 }
 
-export function removeEnvironmentReadModelFromAtoms(environmentId: EnvironmentId) {
-  appAtomRegistry.update(readModelStateAtom, (state) => {
-    const nextSnapshots = { ...state.environmentSnapshots };
-    delete nextSnapshots[environmentId as string];
-    const next = {
-      ...state,
-      projects: state.projects.filter((project) => project.environmentId !== environmentId),
-      threads: state.threads.filter((thread) => thread.environmentId !== environmentId),
-      environmentSnapshots: nextSnapshots,
-    };
-    persistAppState(next);
-    return next;
-  });
+export function removeEnvironmentReadModelFromAtoms(
+  environmentId: EnvironmentId,
+  layout?: "retain" | "forget",
+) {
+  updateProjectLayout((state) => removeEnvironmentReadModel(state, environmentId, layout));
 }
 
 export function markThreadUnreadInAtoms(threadId: ThreadId, environmentId?: EnvironmentId) {
@@ -139,20 +132,24 @@ export function setThreadBranchInAtoms(
   );
 }
 
+function updateProjectLayout(update: (state: AppState) => AppState) {
+  appAtomRegistry.update(readModelStateAtom, (state) => {
+    const next = update(state);
+    if (next.projects !== state.projects) persistAppState(next);
+    return next;
+  });
+}
+
 export function setProjectExpandedInAtoms(
   projectId: Project["id"],
   expanded: boolean,
   environmentId?: EnvironmentId,
 ) {
-  appAtomRegistry.update(readModelStateAtom, (state) =>
-    setProjectExpanded(state, projectId, expanded, environmentId),
-  );
+  updateProjectLayout((state) => setProjectExpanded(state, projectId, expanded, environmentId));
 }
 
 export function toggleProjectInAtoms(projectId: Project["id"], environmentId?: EnvironmentId) {
-  appAtomRegistry.update(readModelStateAtom, (state) =>
-    toggleProject(state, projectId, environmentId),
-  );
+  updateProjectLayout((state) => toggleProject(state, projectId, environmentId));
 }
 
 export function reorderProjectsInAtoms(
@@ -161,7 +158,7 @@ export function reorderProjectsInAtoms(
   draggedEnvironmentId?: EnvironmentId,
   targetEnvironmentId?: EnvironmentId,
 ) {
-  appAtomRegistry.update(readModelStateAtom, (state) =>
+  updateProjectLayout((state) =>
     reorderProjects(
       state,
       draggedProjectId,

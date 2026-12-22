@@ -60,4 +60,8 @@ export default defineConfig([
     ...shared,
     entry: ["src/extensionLogicWorker.js"],
   },
+  {
+    ...shared,
+    entry: ["src/tailscaleServeWorker.ts"],
+  },
 ]);

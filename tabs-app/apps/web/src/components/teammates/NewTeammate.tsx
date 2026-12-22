@@ -2,7 +2,7 @@ import type { ModelSelection, ProjectId } from "@tabs/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { ShuffleIcon } from "lucide-react";
 import { useState } from "react";
-import { readModelStateAtom } from "~/state/readModel";
+import { projectsAtom } from "~/state/threads";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -32,7 +32,7 @@ const SCRATCH = "__scratch__";
 export function NewTeammate({ firstOne, onDone }: { firstOne: boolean; onDone: () => void }) {
   const { teammates } = useTeammatesData();
   const { create, update } = useTeammateManagement();
-  const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
+  const projects = useAtomValue(projectsAtom);
   const [templateId, setTemplateId] = useState(GENERALIST_TEMPLATE_ID);
   const template = templateById(templateId);
   const [name, setName] = useState(() => uniqueTeammateName(template.name, teammates));

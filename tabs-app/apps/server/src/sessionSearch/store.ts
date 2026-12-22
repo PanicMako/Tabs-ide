@@ -274,6 +274,8 @@ export class SessionSearchStore {
 
   query(input: SessionSearchQueryInput, now: number): StoreHit[] {
     const limit = input.limit ?? 30;
+    if (input.projectRoots?.length === 0) return [];
+    const match = buildMatchExpression(input.query);
     const filters: string[] = [];
     const params: unknown[] = [];
     if (input.agents && input.agents.length > 0) {
@@ -285,16 +287,21 @@ export class SessionSearchStore {
       filters.push("s.cwd LIKE ? ESCAPE '\\'");
       params.push(`%${cwd.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     }
+    if (input.projectRoots) {
+      // One bound value keeps the statement stable as projects are selected.
+      filters.push("s.cwd IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(input.projectRoots));
+    }
+    const timestamp = match === null ? "s.updated_at" : "COALESCE(m.ts, s.updated_at)";
     if (input.since !== undefined) {
-      filters.push("COALESCE(m.ts, s.updated_at) >= ?");
+      filters.push(`${timestamp} >= ?`);
       params.push(input.since);
     }
     if (input.until !== undefined) {
-      filters.push("COALESCE(m.ts, s.updated_at) <= ?");
+      filters.push(`${timestamp} <= ?`);
       params.push(input.until);
     }
-    const match = buildMatchExpression(input.query);
-    if (match === null) return this.recentSessions(input, limit);
+    if (match === null) return this.recentSessions(filters, params, limit);
     const where = filters.length > 0 ? ` AND ${filters.join(" AND ")}` : "";
     const rows = this.ftsAvailable
       ? (this.db
@@ -345,31 +352,12 @@ export class SessionSearchStore {
     }));
   }
 
-  private recentSessions(input: SessionSearchQueryInput, limit: number): StoreHit[] {
-    const filters: string[] = [];
-    const params: unknown[] = [];
-    if (input.agents && input.agents.length > 0) {
-      filters.push(`agent IN (${input.agents.map(() => "?").join(",")})`);
-      params.push(...input.agents);
-    }
-    const cwd = input.cwd?.trim();
-    if (cwd) {
-      filters.push("cwd LIKE ? ESCAPE '\\'");
-      params.push(`%${cwd.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-    }
-    if (input.since !== undefined) {
-      filters.push("updated_at >= ?");
-      params.push(input.since);
-    }
-    if (input.until !== undefined) {
-      filters.push("updated_at <= ?");
-      params.push(input.until);
-    }
+  private recentSessions(filters: string[], params: unknown[], limit: number): StoreHit[] {
     const where = filters.length > 0 ? `WHERE ${filters.join(" AND ")}` : "";
     const rows = this.db
       .prepare(
         `SELECT agent, session_id AS sessionId, cwd, title, path, updated_at AS updatedAt,
-                message_count AS messageCount FROM sessions ${where}
+                message_count AS messageCount FROM sessions s ${where}
          ORDER BY updated_at DESC LIMIT ?`,
       )
       .all(...params, limit) as ReadonlyArray<{

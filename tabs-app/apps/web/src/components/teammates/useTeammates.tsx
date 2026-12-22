@@ -9,7 +9,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useMemo } from "react";
 import { useConfirm } from "~/hooks/useConfirm";
 import { useSettings } from "~/hooks/useSettings";
-import { readModelStateAtom } from "~/state/readModel";
+import { threadsAtom } from "~/state/threads";
 import { attempt, teammatesApi } from "./teammatesActions";
 import {
   activityFor,
@@ -84,7 +84,7 @@ const NO_WORKERS: ReadonlyMap<string, WorkerState> = new Map();
 
 /** The live state of worker threads by id, read from the shared read model. */
 export function useWorkerStates(ids: ReadonlyArray<ThreadId>): ReadonlyMap<string, WorkerState> {
-  const threads = useAtomValue(readModelStateAtom, (state) => state.threads);
+  const threads = useAtomValue(threadsAtom);
   return useMemo(() => {
     if (ids.length === 0) return NO_WORKERS;
     const wanted = new Set<string>(ids);

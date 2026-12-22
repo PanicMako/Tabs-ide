@@ -30,9 +30,17 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { remoteEnvironmentConfigsAtom } from "../../connection/environmentApiRegistry";
+import {
+  createCustomerProfile,
+  deleteCustomerProfile,
+  switchCustomerProfile,
+} from "../../connection/customerProfiles";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../state/atomRegistry";
 import { VoiceTranscriptionSettings } from "./VoiceTranscriptionSettings";
-import { readRemoteVoiceDestination } from "../../speech/remoteVoiceDestination";
+import {
+  chooseRemoteVoiceDestination,
+  readRemoteVoiceDestination,
+} from "../../speech/remoteVoiceDestination";
 
 const { openExternal, disconnected } = vi.hoisted(() => ({
   openExternal: vi.fn(async (_url: string) => {}),
@@ -421,15 +429,27 @@ it("uses SSH HTTP access and abandons a save if its owner disconnects during pre
   const waitingForCatalog = deferred<void>();
   const delayedCatalog = deferred<string | null>();
   const getConnectionCatalog = vi.fn(async () => catalog);
-  const ensureSshEnvironment = vi.fn(async () => ({
-    httpBaseUrl: origin("ssh"),
-    wsBaseUrl: "wss://ssh.example.test",
-    pairingToken: "synthetic-bootstrap",
+  const ensureSshEnvironment = vi.fn(
+    async (target: typeof sshTarget, options: { issuePairingToken: boolean }) => ({
+      target,
+      httpBaseUrl: origin("ssh"),
+      wsBaseUrl: "wss://ssh.example.test",
+      pairingToken: options.issuePairingToken ? "synthetic-bootstrap" : null,
+    }),
+  );
+  const fetchSshEnvironmentDescriptor = vi.fn(async () => ({
+    environmentId: "ssh",
+    label: "ssh environment",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "2.16.0",
+    orchestrationProtocolVersion: 2,
+    capabilities: { tabsOrchestration: true },
   }));
   const bootstrapSshBearerSession = vi.fn(async () => ({ access_token: token("ssh") }));
   vi.stubGlobal("desktopBridge", {
     getConnectionCatalog,
     ensureSshEnvironment,
+    fetchSshEnvironmentDescriptor,
     bootstrapSshBearerSession,
   });
 
@@ -437,9 +457,11 @@ it("uses SSH HTTP access and abandons a save if its owner disconnects during pre
     await selectOwner("ssh environment");
     await expect.element(page.getByText("API key required").first()).toBeVisible();
     await page.getByRole("button", { name: "Add OpenAI API key" }).click();
-    expect(ensureSshEnvironment).toHaveBeenCalledExactlyOnceWith(sshTarget, {
-      issuePairingToken: true,
-    });
+    expect(ensureSshEnvironment.mock.calls).toEqual([
+      [sshTarget, { issuePairingToken: false }],
+      [sshTarget, { issuePairingToken: true }],
+    ]);
+    expect(fetchSshEnvironmentDescriptor).toHaveBeenCalledExactlyOnceWith(origin("ssh"));
     expect(bootstrapSshBearerSession).toHaveBeenCalledExactlyOnceWith(
       origin("ssh"),
       "synthetic-bootstrap",
@@ -467,6 +489,45 @@ it("uses SSH HTTP access and abandons a save if its owner disconnects during pre
   } finally {
     delayedCatalog.resolve(catalog);
     await view.unmount();
+  }
+});
+
+it("hides an excluded voice owner and waits for an explicit replacement destination", async () => {
+  configureRemotes("build", "review");
+  const profile = createCustomerProfile({
+    name: "Client",
+    machineIds: ["review"],
+    localProjectIds: [],
+  });
+  chooseRemoteVoiceDestination({
+    environmentId: EnvironmentId.make("build"),
+    label: "build environment",
+    model: { provider: "openrouter", model: "author/model" },
+  });
+  switchCustomerProfile(profile.id);
+  const requests = mockHttp(() => Response.json({ openai: false, xai: false, openrouter: false }));
+  const view = await openSettings();
+  try {
+    await expect.element(page.getByText(/Dictation is paused/)).toBeVisible();
+    const destination = page.getByRole("combobox", { name: "Audio destination" });
+    await expect.element(destination).toHaveTextContent("Choose a destination");
+    await destination.click();
+    await expect.element(page.getByRole("option", { name: "review environment" })).toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: "build environment" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("option", { name: "This window’s environment", exact: true }).click();
+    await expect.element(page.getByText(/Dictation is paused/)).not.toBeInTheDocument();
+    await page.getByRole("combobox", { name: "Cloud credential environment" }).click();
+    await expect
+      .element(page.getByRole("option", { name: "build environment" }))
+      .not.toBeInTheDocument();
+    expect(requests.every((request) => new URL(request.url).origin === origin("primary"))).toBe(
+      true,
+    );
+  } finally {
+    await view.unmount();
+    deleteCustomerProfile(profile.id);
   }
 });
 

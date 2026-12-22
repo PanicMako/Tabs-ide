@@ -2,6 +2,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthAdministrativeScopes,
+  AuthPhoneSharedThreadsScope,
   AuthStandardClientScopes,
   type AuthAccessTokenResult,
   type AuthBrowserSessionResult,
@@ -571,9 +572,18 @@ function parseDpopToken(request: HttpServerRequest.HttpServerRequest): string | 
 
 export function selectRequestCredential(
   request: HttpServerRequest.HttpServerRequest,
-  cookieName: string,
+  {
+    cookieName,
+    phoneCookieName,
+  }: Pick<SessionStore.SessionStore["Service"], "cookieName" | "phoneCookieName">,
   legacyCookieName: string | undefined,
 ) {
+  // A stale or revoked phone credential must never fall back to a wider grant.
+  const phoneToken = request.cookies[phoneCookieName];
+  if (phoneToken !== undefined) {
+    return { token: phoneToken, source: "phone-cookie" } as const;
+  }
+
   const cookieToken = request.cookies[cookieName];
   if (cookieToken !== undefined) {
     return { token: cookieToken, source: "cookie" } as const;
@@ -638,7 +648,7 @@ export const make = Effect.gen(function* () {
   const authenticateRequest = (
     request: HttpServerRequest.HttpServerRequest,
   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
-    const selectedCredential = selectRequestCredential(request, sessions.cookieName, undefined);
+    const selectedCredential = selectRequestCredential(request, sessions, undefined);
     const dpopToken = parseDpopToken(request);
     const hasAuthorization = request.headers.authorization !== undefined;
     const devCookieToken = devAuth ? request.cookies[devAuth.cookieName] : undefined;
@@ -652,6 +662,16 @@ export const make = Effect.gen(function* () {
     }
     return authenticateToken(credential.token).pipe(
       Effect.flatMap((session) => {
+        const phone = session.scopes.includes(AuthPhoneSharedThreadsScope);
+        if (
+          phone !== (credential.source === "phone-cookie") ||
+          (phone &&
+            (hasAuthorization ||
+              session.method !== "browser-session-cookie" ||
+              session.scopes.length !== 1))
+        ) {
+          return Effect.fail(new ServerAuthInvalidCredentialError({}));
+        }
         if (session.proofKeyThumbprint) {
           if (!dpopToken || dpopToken !== credential.token) {
             return Effect.fail(
@@ -690,7 +710,9 @@ export const make = Effect.gen(function* () {
         (session) =>
           ({
             authenticated: true,
-            auth: descriptor,
+            auth: session.scopes.includes(AuthPhoneSharedThreadsScope)
+              ? { ...descriptor, sessionCookieName: sessions.phoneCookieName }
+              : descriptor,
             scopes: session.scopes,
             sessionMethod: session.method,
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
@@ -760,6 +782,9 @@ export const make = Effect.gen(function* () {
               expiresAt: DateTime.toUtc(session.expiresAt),
             } satisfies AuthBrowserSessionResult,
             sessionToken: session.token,
+            ...(session.scopes.includes(AuthPhoneSharedThreadsScope)
+              ? { cookieName: sessions.phoneCookieName, expireNormalCookie: true }
+              : {}),
           }) satisfies BootstrapExchangeResult,
       ),
       Effect.withSpan("EnvironmentAuth.createBrowserSession"),
@@ -780,9 +805,15 @@ export const make = Effect.gen(function* () {
     ServerAuthInvalidCredentialError | ServerAuthInternalError
   > => {
     if (!devAuth?.matches(credential)) {
-      return bootstrapCredentials
-        .consume(credential, input)
-        .pipe(Effect.mapError(toBootstrapExchangeError));
+      return bootstrapCredentials.consume(credential, input).pipe(
+        Effect.mapError(toBootstrapExchangeError),
+        // Both OAuth and the legacy socket query exchange use this path.
+        Effect.flatMap((grant) =>
+          grant.scopes.includes(AuthPhoneSharedThreadsScope)
+            ? Effect.fail(new ServerAuthInvalidCredentialError({}))
+            : Effect.succeed(grant),
+        ),
+      );
     }
     return sessions.verify(credential).pipe(
       mapSessionVerificationErrors,
@@ -1067,7 +1098,7 @@ export const make = Effect.gen(function* () {
   ) =>
     authenticateRequest(request).pipe(Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"));
 
-  const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
+  const resolveWebSocketSession: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request) {
       const requestUrl = HttpServerRequest.toURL(request);
       if (Option.isSome(requestUrl)) {
@@ -1131,6 +1162,17 @@ export const make = Effect.gen(function* () {
 
       return yield* authenticateRequest(request);
     });
+
+  const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] = (
+    request,
+  ) =>
+    resolveWebSocketSession(request).pipe(
+      Effect.flatMap((session) =>
+        session.scopes.includes(AuthPhoneSharedThreadsScope)
+          ? Effect.fail(new ServerAuthInvalidCredentialError({}))
+          : Effect.succeed(session),
+      ),
+    );
 
   return EnvironmentAuth.of({
     getDescriptor: () =>

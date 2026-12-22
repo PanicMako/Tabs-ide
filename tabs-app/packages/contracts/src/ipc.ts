@@ -1810,6 +1810,13 @@ export type DesktopBrowserLink =
   | { readonly kind: "web"; readonly url: string }
   | { readonly kind: "html"; readonly filePath: string };
 
+/** Private HTTPS forwarding for this desktop session only. */
+export interface DesktopTailscaleServeState {
+  readonly enabled: boolean;
+  readonly endpointUrl: string | null;
+  readonly error: string | null;
+}
+
 export interface DesktopBridge {
   getWindowFullscreen?: () => boolean | undefined;
   onWindowFullscreenChange?: (listener: () => void) => () => void;
@@ -2185,7 +2192,9 @@ export interface DesktopBridge {
     running: boolean;
     magicDnsName: string | null;
     ipv4: string | null;
+    serve?: DesktopTailscaleServeState;
   }>;
+  setTailscaleServeEnabled?: (enabled: boolean) => Promise<DesktopTailscaleServeState>;
   /**
    * Desktop-only preview surface. Present iff the renderer is hosted by the
    * Electron desktop build; web builds have `preview === undefined`.

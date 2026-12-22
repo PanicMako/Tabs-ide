@@ -8,11 +8,18 @@ import { CloudIcon, LoaderCircleIcon, LogInIcon, RefreshCwIcon, Trash2Icon } fro
 import { useCallback, useEffect, useState } from "react";
 
 import { deregisterManagedRelayEnvironment, listManagedRelayEnvironments } from "~/cloud/runtime";
+import {
+  activeCustomerProfile,
+  machineAllowed,
+  ProfileMachineError,
+  withMachineAccess,
+} from "~/connection/customerProfiles";
 import { registerRelayConnection, removeManualConnection } from "~/connection/manualConnections";
 import { connectEnvironmentApi } from "~/connection/environmentApiRegistry";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { useT } from "~/i18n/I18nProvider";
+import { useCustomerProfiles } from "~/state/customerProfiles";
 import { ServerVersionStatus } from "./ServerVersionStatus";
 import { ConnectedEnvironmentManagedPolicy } from "./EnvironmentManagedPolicy";
 
@@ -22,6 +29,11 @@ interface CloudRow {
 }
 
 export function ManagedCloudConnections() {
+  const profile = activeCustomerProfile(useCustomerProfiles());
+  return <CloudConnections key={JSON.stringify([profile.id, profile.machineIds])} />;
+}
+
+function CloudConnections() {
   const t = useT();
   const { isLoaded, isSignedIn } = useAuth();
   const clerk = useClerk();
@@ -35,7 +47,8 @@ export function ManagedCloudConnections() {
     setLoading(true);
     setError(null);
     try {
-      setRows(await listManagedRelayEnvironments());
+      const environments = await listManagedRelayEnvironments();
+      setRows(environments.filter(({ environment }) => machineAllowed(environment.environmentId)));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -131,12 +144,18 @@ export function ManagedCloudConnections() {
               disabled={busyId !== null || status?.status !== "online"}
               onClick={async () => {
                 setBusyId(environment.environmentId);
+                let registered = false;
                 try {
-                  await registerRelayConnection({
-                    environmentId: environment.environmentId,
-                    label: environment.label,
+                  await withMachineAccess(environment.environmentId, async (signal) => {
+                    await registerRelayConnection({
+                      environmentId: environment.environmentId,
+                      label: environment.label,
+                    });
+                    registered = true;
+                    signal.throwIfAborted();
+                    await connectEnvironmentApi(environment.environmentId);
                   });
-                  await connectEnvironmentApi(environment.environmentId);
+                  if (!machineAllowed(environment.environmentId)) return;
                   toastManager.add({
                     type: "success",
                     title: t("Environment connected"),
@@ -145,7 +164,13 @@ export function ManagedCloudConnections() {
                     }),
                   });
                 } catch (cause) {
-                  await removeManualConnection(environment.environmentId).catch(() => undefined);
+                  if (
+                    cause instanceof ProfileMachineError ||
+                    !machineAllowed(environment.environmentId)
+                  )
+                    return;
+                  if (registered)
+                    await removeManualConnection(environment.environmentId).catch(() => undefined);
                   toastManager.add({
                     type: "error",
                     title: t("Could not connect environment"),
@@ -166,10 +191,18 @@ export function ManagedCloudConnections() {
               onClick={async () => {
                 setBusyId(environment.environmentId);
                 try {
-                  await deregisterManagedRelayEnvironment(environment.environmentId);
-                  await removeManualConnection(environment.environmentId);
+                  await withMachineAccess(environment.environmentId, async (signal) => {
+                    await deregisterManagedRelayEnvironment(environment.environmentId);
+                    signal.throwIfAborted();
+                    await removeManualConnection(environment.environmentId);
+                  });
                   await refresh();
                 } catch (cause) {
+                  if (
+                    cause instanceof ProfileMachineError ||
+                    !machineAllowed(environment.environmentId)
+                  )
+                    return;
                   toastManager.add({
                     type: "error",
                     title: t("Could not deregister environment"),

@@ -93,6 +93,8 @@ export const AuthRelayWriteScope = "relay:write" as const;
 export const AuthPeerReadScope = "peer:read" as const;
 export const AuthPeerOperateScope = "peer:operate" as const;
 export const AuthPeerPairClientScope = "peer:pair-client" as const;
+// A browser-only session limited to threads explicitly shared with this phone.
+export const AuthPhoneSharedThreadsScope = "phone:shared-threads" as const;
 export const AuthEnvironmentScope = Schema.Literals([
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
@@ -108,6 +110,7 @@ export const AuthEnvironmentScope = Schema.Literals([
   AuthPeerReadScope,
   AuthPeerOperateScope,
   AuthPeerPairClientScope,
+  AuthPhoneSharedThreadsScope,
 ]);
 export type AuthEnvironmentScope = typeof AuthEnvironmentScope.Type;
 export const AuthEnvironmentScopes = Schema.Array(AuthEnvironmentScope);

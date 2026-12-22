@@ -12,6 +12,7 @@ import {
 } from "../connection/environmentApiRegistry";
 import { hiddenThreadTags } from "../lib/threadVisibility";
 import { serverConfigAtom } from "../state/settings";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { threadTagVisibilityAtom } from "../state/threadVisibility";
 
 export function useThreadHistorySearch(
@@ -27,9 +28,23 @@ export function useThreadHistorySearch(
     return () => clearTimeout(timeout);
   }, [query]);
   const ready = query.length >= 2 && query === debounced;
+  const scope = useAtomValue(projectScopeAtom);
+  const targets = environmentIds.flatMap((environmentId) => {
+    if (!scope.allowsEnvironment(environmentId)) return [];
+    if (projectId && !scope.allows(environmentId, projectId)) return [];
+    // A global search would return snippets from other local projects and let
+    // those matches crowd this customer's results out of the server's page.
+    if (!projectId && scope.isLocal(environmentId) && scope.profile.localProjectIds) {
+      return scope.profile.localProjectIds.map((id) => ({
+        environmentId,
+        projectId: id as ProjectId,
+      }));
+    }
+    return [{ environmentId, projectId }];
+  });
   const results = useQueries({
     queries: ready
-      ? environmentIds.map((environmentId) => ({
+      ? targets.map(({ environmentId, projectId }) => ({
           queryKey: ["thread-history-search", environmentId, projectId, archived ?? false, query],
           queryFn: async ({ signal }: { signal: AbortSignal }) => {
             const api = await environmentApi(environmentId);
@@ -63,7 +78,7 @@ export function useThreadHistorySearch(
   return {
     query,
     matches: results.flatMap((result, index) => {
-      const environmentId = environmentIds[index]!;
+      const { environmentId, projectId } = targets[index]!;
       // Older servers only search active threads and do not return titleMatches.
       if (archived && !result.data?.titleMatches) return [];
       return (result.data?.matches ?? [])
@@ -74,7 +89,7 @@ export function useThreadHistorySearch(
         .map((match) => ({ environmentId, match }));
     }),
     titles: results.flatMap((result, index) => {
-      const environmentId = environmentIds[index]!;
+      const { environmentId, projectId } = targets[index]!;
       return (result.data?.titleMatches ?? [])
         .filter(
           (match) =>
@@ -84,7 +99,7 @@ export function useThreadHistorySearch(
     }),
     pending:
       query.length >= 2 &&
-      environmentIds.length > 0 &&
+      targets.length > 0 &&
       (!ready || results.some((result) => result.isPending)),
     failed: results.length > 0 && results.every((result) => result.isError),
   };

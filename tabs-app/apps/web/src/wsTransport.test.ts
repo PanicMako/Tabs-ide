@@ -14,6 +14,22 @@ import {
 import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  createCustomerProfile,
+  deleteCustomerProfile,
+  ProfileMachineError,
+  switchCustomerProfile,
+  updateCustomerProfile,
+} from "./connection/customerProfiles";
+import {
+  isLegacySocketBlocked,
+  legacySocketOrigin,
+  setLegacySocketBlocked,
+  subscribeLegacySocketBlocked,
+} from "./connection/legacySocket";
+import * as manualConnections from "./connection/manualConnections";
+import { createMemoryStorage } from "./lib/storage";
+
 vi.mock("./desktopWebSocketAuth", () => ({ authorizeDesktopWebSocket: vi.fn() }));
 import { authorizeDesktopWebSocket } from "./desktopWebSocketAuth";
 import { UnsupportedOnT3Error, WsTransport } from "./wsTransport";
@@ -92,7 +108,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
-      location: { hostname: "localhost", port: "3020" },
+      location: new URL("http://localhost:3020"),
       desktopBridge: undefined,
     },
   });
@@ -502,6 +518,165 @@ describe("stock T3 worker transport", () => {
   });
 });
 
+describe("legacy machine links", () => {
+  const target = "wss://link.example/ws?wsTicket=unverified";
+  let customer: string;
+
+  function setLink(environmentId?: string) {
+    const location = new URL("https://app.example/");
+    location.searchParams.set("tabsWsUrl", target);
+    if (environmentId) location.searchParams.set("tabsEnvironmentId", environmentId);
+    Object.assign(window, { location });
+  }
+
+  beforeEach(() => {
+    Object.assign(window, { localStorage: createMemoryStorage() });
+    customer = createCustomerProfile({
+      name: "Customer",
+      machineIds: ["allowed"],
+      localProjectIds: [],
+    }).id;
+  });
+
+  afterEach(() => {
+    switchCustomerProfile("personal");
+    deleteCustomerProfile(customer);
+    setLegacySocketBlocked(false);
+  });
+
+  it("can block startup before constructing the primary socket", () => {
+    setLink("excluded");
+    const change = vi.fn();
+    const unsubscribe = subscribeLegacySocketBlocked(change);
+    expect(isLegacySocketBlocked()).toBe(false);
+    switchCustomerProfile(customer);
+    expect(isLegacySocketBlocked()).toBe(true);
+    expect(sockets).toHaveLength(0);
+    expect(change).toHaveBeenCalledOnce();
+    unsubscribe();
+    switchCustomerProfile("personal");
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, "excluded"])(
+    "never opens an unidentified or excluded target (%s)",
+    async (id) => {
+      setLink(id);
+      switchCustomerProfile(customer);
+      const refresh = vi.spyOn(manualConnections, "resolveManualConnectionSocketUrl");
+      const transport = new WsTransport();
+      try {
+        expect(sockets).toHaveLength(0);
+        expect(isLegacySocketBlocked()).toBe(true);
+        expect(transport.getState()).toBe("disposed");
+        await expect(transport.request("probe")).rejects.toBeInstanceOf(ProfileMachineError);
+        await expect(
+          transport.authorizeDeviceMedia("https://link.example/api/device-hub/device"),
+        ).rejects.toBeInstanceOf(ProfileMachineError);
+        expect(() => transport.resolveHttpUrl("/attachments/one")).toThrow(ProfileMachineError);
+        transport.reconnectAfterSystemResume();
+        expect(sockets).toHaveLength(0);
+        expect(refresh).not.toHaveBeenCalled();
+      } finally {
+        transport.dispose();
+      }
+    },
+  );
+
+  it("uses only the saved machine on first open and drops its connection on access removal", async () => {
+    setLink("allowed");
+    switchCustomerProfile(customer);
+    const refresh = vi
+      .spyOn(manualConnections, "resolveManualConnectionSocketUrl")
+      .mockResolvedValue("wss://saved.example/ws?wsTicket=fresh");
+    const transport = new WsTransport();
+    const onChange = vi.fn();
+    const unsubscribe = subscribeLegacySocketBlocked(onChange);
+    try {
+      await vi.dynamicImportSettled();
+      expect(isLegacySocketBlocked()).toBe(false);
+      expect(refresh).toHaveBeenCalledExactlyOnceWith("allowed");
+      const socket = getSocket();
+      expect(socket.url).toBe("wss://saved.example/ws?wsTicket=fresh&orchestrationProtocol=2");
+      expect(legacySocketOrigin()).toBeNull();
+      socket.open();
+      expect(legacySocketOrigin()).toBe("https://saved.example");
+      const request = transport.request("probe");
+      Object.assign(window, { location: new URL("https://app.example/") });
+      updateCustomerProfile(customer, { name: "Customer", machineIds: [], localProjectIds: [] });
+      await expect(request).rejects.toBeInstanceOf(ProfileMachineError);
+      expect(socket.readyState).toBe(MockWebSocket.CLOSED);
+      expect(legacySocketOrigin()).toBeNull();
+      expect(isLegacySocketBlocked()).toBe(true);
+      expect(onChange).toHaveBeenCalledOnce();
+      switchCustomerProfile("personal");
+      expect(isLegacySocketBlocked()).toBe(true);
+      transport.reconnectAfterSystemResume();
+      expect(sockets).toHaveLength(1);
+    } finally {
+      unsubscribe();
+      transport.dispose();
+    }
+  });
+
+  it("discards late tickets after a switch away and back", async () => {
+    setLink("allowed");
+    switchCustomerProfile(customer);
+    let finish!: (url: string) => void;
+    const refresh = vi.spyOn(manualConnections, "resolveManualConnectionSocketUrl").mockReturnValue(
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const transport = new WsTransport();
+    try {
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      updateCustomerProfile(customer, { name: "Customer", machineIds: [], localProjectIds: [] });
+      switchCustomerProfile("personal");
+      finish("wss://saved.example/ws?wsTicket=late");
+      await vi.dynamicImportSettled();
+      expect(sockets).toHaveLength(0);
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("keeps Personal links working but stops an unverified address on entry to a customer profile", () => {
+    setLink("allowed");
+    const transport = new WsTransport();
+    try {
+      const socket = getSocket();
+      expect(socket.url).toBe(`${target}&orchestrationProtocol=2`);
+      socket.open();
+      switchCustomerProfile(customer);
+      expect(socket.readyState).toBe(MockWebSocket.CLOSED);
+      expect(transport.getState()).toBe("disposed");
+    } finally {
+      transport.dispose();
+    }
+  });
+
+  it("does not apply a page override to an explicit registry socket or a normal phone session", () => {
+    vi.stubEnv("VITE_WS_URL", "");
+    switchCustomerProfile(customer);
+    setLink("excluded");
+    const registered = new WsTransport({ url: "wss://saved.example/ws", environmentId: "allowed" });
+    expect(getSocket().url).toBe("wss://saved.example/ws?orchestrationProtocol=2");
+    Object.assign(window, { location: new URL("https://machine.example/phone") });
+    const phone = new WsTransport();
+    try {
+      expect(getSocket().url).toBe("wss://machine.example/ws?orchestrationProtocol=2");
+      switchCustomerProfile("personal");
+      expect(registered.getState()).toBe("connecting");
+      expect(phone.getState()).toBe("connecting");
+    } finally {
+      registered.dispose();
+      phone.dispose();
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe("WsTransport", () => {
   it("interrupts a dismissed desktop review and never replays an offline approval", async () => {
     const transport = new WsTransport({ url: "ws://localhost:3020", protocol: "rpc" });
@@ -727,6 +902,43 @@ describe("WsTransport", () => {
     }
   });
 
+  it.each([
+    ["https://machine.example/pair#token=private", "wss://machine.example"],
+    ["http://192.168.0.9:3773/", "ws://192.168.0.9:3773"],
+  ])("uses the cookie-authenticated RPC endpoint on %s", (page, origin) => {
+    vi.stubEnv("VITE_WS_URL", "");
+    Object.assign(window, { location: new URL(page) });
+    const transport = new WsTransport();
+    try {
+      expect(getSocket().url).toBe(`${origin}/ws?orchestrationProtocol=2`);
+    } finally {
+      transport.dispose();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("negotiates the Tabs protocol with the original and renewed remote tickets", async () => {
+    vi.useFakeTimers();
+    const transport = new WsTransport({
+      url: "wss://machine.example/ws?wsTicket=first",
+      environmentId: "machine",
+      refreshUrl: async () => "wss://machine.example/ws?wsTicket=second",
+    });
+    try {
+      const first = getSocket();
+      expect(first.url).toBe("wss://machine.example/ws?wsTicket=first&orchestrationProtocol=2");
+      first.open();
+      first.close();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(getSocket().url).toBe(
+        "wss://machine.example/ws?wsTicket=second&orchestrationProtocol=2",
+      );
+    } finally {
+      transport.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("re-resolves the desktop backend after it becomes available during startup", () => {
     vi.useFakeTimers();
     const transport = new WsTransport();
@@ -869,7 +1081,7 @@ describe("WsTransport", () => {
     vi.advanceTimersByTime(500);
 
     expect(sockets).toHaveLength(2);
-    expect(getSocket().url).toBe("ws://remote.example.test/ws");
+    expect(getSocket().url).toBe("ws://remote.example.test/ws?orchestrationProtocol=2");
     transport.dispose();
     vi.useRealTimers();
   });

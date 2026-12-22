@@ -31,5 +31,13 @@ it.effect("shares reads without granting another peer ownership", () =>
     yield* ownership.share(reader, threadId, false);
     expect(yield* ownership.canRead(reader, threadId)).toBe(false);
     expect(yield* ownership.canRead(owner, threadId)).toBe(true);
+    expect(yield* ownership.canRead(owner, threadId, true)).toBe(false);
+    expect(yield* ownership.list(owner, true)).toEqual([]);
+    yield* ownership.share(owner, threadId, true);
+    expect(yield* ownership.canRead(owner, threadId, true)).toBe(true);
+    expect(yield* ownership.list(owner, true)).toEqual([threadId]);
+    yield* ownership.share(owner, threadId, false);
+    expect(yield* ownership.canRead(owner, threadId, true)).toBe(false);
+    expect(yield* ownership.canRead(owner, threadId)).toBe(true);
   }).pipe(Effect.provide(layer.pipe(Layer.provide(layerMemory)))),
 );

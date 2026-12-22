@@ -1,3 +1,4 @@
+import { projectsAtom } from "../state/threads";
 import { useOlderSettledThreads } from "../hooks/useOlderSettledThreads";
 import { overmindDisplayTitle } from "@tabs/shared/overmind";
 import { goToSettings } from "~/lib/settingsLayerStore";
@@ -444,7 +445,7 @@ function SortableProjectItem({
 
 export default function Sidebar() {
   const t = useT();
-  const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
+  const projects = useAtomValue(projectsAtom);
   const allThreads = useAtomValue(tagVisibleThreadsAtom);
   // Side chats live in their parent's right panel, never in the sidebar.
   // Teammate home and look-around threads are reached through the Teammates panel instead.

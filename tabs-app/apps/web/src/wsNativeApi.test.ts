@@ -1280,6 +1280,48 @@ describe("wsNativeApi", () => {
     );
   });
 
+  it("adds a successful local project to the profile that started the request", async () => {
+    const { createMemoryStorage } = await import("./lib/storage");
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    try {
+      const { createWsNativeApi } = await import("./wsNativeApi");
+      const { WsTransport } = await import("./wsTransport");
+      const profiles = await import("./connection/customerProfiles");
+      const empty = { machineIds: ["studio"], localProjectIds: [] };
+      const first = profiles.createCustomerProfile({ ...empty, name: "First" }, { activate: true });
+      const second = profiles.createCustomerProfile({ ...empty, name: "Second" });
+      const command = {
+        type: "project.create",
+        commandId: CommandId.makeUnsafe("create-project"),
+        projectId: ProjectId.makeUnsafe("new-project"),
+        title: "Project",
+        workspaceRoot: "/tmp/project",
+        defaultModelSelection: makeAppModelSelection("codex", "gpt-5-codex"),
+        createdAt: "2026-02-24T00:00:00.000Z",
+      } as const;
+      const local = createWsNativeApi();
+      requestMock.mockResolvedValue(undefined);
+      const pending = local.orchestration.dispatchCommand(command);
+      profiles.switchCustomerProfile(second.id);
+      await pending;
+      expect(profiles.activeCustomerProfile().localProjectIds).toEqual([]);
+      const remote = createWsNativeApi({
+        singleton: false,
+        transport: Object.assign(new WsTransport(), { environmentId: "studio" }),
+      });
+      await remote.orchestration.dispatchCommand(command);
+      requestMock.mockRejectedValueOnce(new Error("Folder cannot be created"));
+      await expect(local.orchestration.dispatchCommand(command)).rejects.toThrow(
+        "Folder cannot be created",
+      );
+      expect(profiles.activeCustomerProfile().localProjectIds).toEqual([]);
+      profiles.switchCustomerProfile(first.id);
+      expect(profiles.activeCustomerProfile().localProjectIds).toEqual([command.projectId]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("forwards workspace file writes to the websocket project method", async () => {
     requestMock.mockResolvedValue({ relativePath: "plan.md" });
     const { createWsNativeApi } = await import("./wsNativeApi");

@@ -3,6 +3,12 @@ import {
   OrchestrationV2GetTurnItemResult,
   PeerThreadSnapshot,
   OrchestrationV2ThreadHistoryPage,
+  PEER_RECEIVE_THREAD_ACTION_PATH,
+  PEER_RECEIVE_THREAD_HISTORY_PATH,
+  PEER_RECEIVE_THREAD_ITEM_PATH,
+  PEER_RECEIVE_THREAD_PATH,
+  PEER_RECEIVE_THREAD_STREAM_PATH,
+  PEER_RECEIVE_THREADS_PATH,
   PEER_THREAD_ACTION_PATH,
   PEER_THREAD_HISTORY_PATH,
   PEER_THREAD_ITEM_PATH,
@@ -41,6 +47,12 @@ import * as Schema from "effect/Schema";
 
 import { primaryVoiceConnection } from "../speech/primaryVoiceConnection";
 import {
+  isPersonalProfile,
+  machineAllowed,
+  ProfileMachineError,
+  subscribeCustomerProfiles,
+} from "./customerProfiles";
+import {
   connectEnvironmentApi,
   connectedEnvironmentIds,
   isPrimaryEnvironment,
@@ -60,6 +72,23 @@ export interface LinkedThreadOpenTarget {
 
 export type PeerThreadTarget = PeerThreadRef & Pick<LinkedThreadOpenTarget, "viaEnvironmentId">;
 
+export type SharedPhoneThreadTarget = {
+  readonly threadId: ThreadId;
+  readonly sharedPhone: true;
+  readonly environmentId?: never;
+  readonly viaEnvironmentId?: never;
+};
+
+export type ReadableThreadTarget = PeerThreadTarget | SharedPhoneThreadTarget;
+
+const sharedPhone = { sharedPhone: true } as const;
+type PeerRoute = {
+  readonly environmentId?: EnvironmentId;
+  readonly viaEnvironmentId?: EnvironmentId | undefined;
+  readonly manageLinks?: boolean;
+};
+type RequestSource = typeof sharedPhone | PeerRoute;
+
 async function peerSource(viaEnvironmentId?: EnvironmentId) {
   if (isPrimaryEnvironment(viaEnvironmentId)) {
     const primary = await primaryVoiceConnection();
@@ -73,10 +102,69 @@ async function peerSource(viaEnvironmentId?: EnvironmentId) {
   return resolveManualConnectionHttpAccess(viaEnvironmentId);
 }
 
+async function requestSource(source: RequestSource) {
+  if ("sharedPhone" in source) {
+    return {
+      httpBaseUrl: window.location.origin,
+      bearerToken: null,
+      fetchOptions: { credentials: "same-origin", mode: "same-origin" } as const,
+      viaEnvironmentId: undefined,
+    };
+  }
+  return {
+    ...(await peerSource(source.viaEnvironmentId)),
+    fetchOptions: { credentials: "include" } as const,
+    viaEnvironmentId: source.viaEnvironmentId,
+  };
+}
+
 class PeerClientPairingUnavailable extends Error {}
 
 /** The peer no longer authorizes this content or cannot verify its identity. */
 export class PeerThreadAccessError extends Error {}
+
+function peerRouteAllowed({ environmentId, viaEnvironmentId }: PeerRoute) {
+  return (
+    (environmentId === undefined || machineAllowed(environmentId)) &&
+    (viaEnvironmentId === undefined ||
+      isPrimaryEnvironment(viaEnvironmentId) ||
+      machineAllowed(viaEnvironmentId))
+  );
+}
+
+function blockedPeer() {
+  return new PeerThreadAccessError("This machine is unavailable in the current profile.");
+}
+
+/** Revocation is final for this request, even if the user switches back before it resolves. */
+async function withPeerAccess<A>(
+  source: RequestSource,
+  signal: AbortSignal | undefined,
+  run: (signal: AbortSignal) => Promise<A>,
+): Promise<A> {
+  if ("sharedPhone" in source) return run(signal ?? new AbortController().signal);
+  const access = new AbortController();
+  const check = () => {
+    if (!peerRouteAllowed(source)) {
+      access.abort(blockedPeer());
+    } else if (source.manageLinks && !isPersonalProfile()) {
+      access.abort(new ProfileMachineError("Switch to Personal to manage linked machines."));
+    }
+  };
+  check();
+  access.signal.throwIfAborted();
+  const unsubscribe = subscribeCustomerProfiles(check);
+  try {
+    const result = await run(signal ? AbortSignal.any([signal, access.signal]) : access.signal);
+    access.signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    access.signal.throwIfAborted();
+    throw error;
+  } finally {
+    unsubscribe();
+  }
+}
 
 const deniedPeerReasons = new Set([
   "denied",
@@ -106,57 +194,80 @@ function peerResponseError(status: number, body: unknown) {
     : new Error(message);
 }
 
-export async function requestPeerLinkApi<A>(
+export function requestPeerLinkApi<A>(
+  path: typeof PEER_LINKS_PATH | typeof PEER_LINK_INVITE_PATH | typeof PEER_LINK_UNLINK_PATH,
+  schema: Schema.Decoder<A>,
+  body: unknown,
+  signal?: AbortSignal,
+) {
+  return requestJson({ manageLinks: true }, path, schema, body, signal);
+}
+
+function requestJson<A>(
+  source: RequestSource,
   path: string,
   schema: Schema.Decoder<A>,
   body?: unknown,
   signal?: AbortSignal,
-  viaEnvironmentId?: EnvironmentId,
 ) {
-  const connection = await peerSource(viaEnvironmentId);
-  const response = await fetch(new URL(path, connection.httpBaseUrl), {
-    method: body === undefined ? "GET" : "POST",
-    credentials: "include",
-    cache: "no-store",
-    redirect: "error",
-    headers: {
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(connection.bearerToken ? { Authorization: `Bearer ${connection.bearerToken}` } : {}),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.any([AbortSignal.timeout(45_000), ...(signal ? [signal] : [])]),
-  }).catch((error: unknown) => {
-    if (viaEnvironmentId && !signal?.aborted)
-      invalidateManualConnectionHttpAccess(viaEnvironmentId);
-    throw error;
-  });
-  const result: unknown = await response.json().catch(() => null);
-  if (path === PEER_LINK_PAIR_CLIENT_PATH && [404, 405].includes(response.status)) {
-    throw new PeerClientPairingUnavailable();
-  }
-  if (!response.ok) {
-    if (response.status === 401 && viaEnvironmentId) {
-      invalidateManualConnectionHttpAccess(viaEnvironmentId);
+  return withPeerAccess(source, signal, async (signal) => {
+    const connection = await requestSource(source);
+    signal.throwIfAborted();
+    const { viaEnvironmentId } = connection;
+    const response = await fetch(new URL(path, connection.httpBaseUrl), {
+      method: body === undefined ? "GET" : "POST",
+      ...connection.fetchOptions,
+      cache: "no-store",
+      redirect: "error",
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(connection.bearerToken ? { Authorization: `Bearer ${connection.bearerToken}` } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.any([AbortSignal.timeout(45_000), signal]),
+    }).catch((error: unknown) => {
+      if (viaEnvironmentId && !signal.aborted)
+        invalidateManualConnectionHttpAccess(viaEnvironmentId);
+      throw error;
+    });
+    const result: unknown = await response.json().catch(() => null);
+    signal.throwIfAborted();
+    if (path === PEER_LINK_PAIR_CLIENT_PATH && [404, 405].includes(response.status)) {
+      throw new PeerClientPairingUnavailable();
     }
-    throw peerResponseError(response.status, result);
-  }
-  try {
-    return Schema.decodeUnknownSync(Schema.toCodecJson(schema))(result);
-  } catch (error) {
-    if (path === PEER_LINK_PAIR_CLIENT_PATH) throw new PeerClientPairingUnavailable();
-    throw error;
-  }
+    if (!response.ok) {
+      if (response.status === 401 && viaEnvironmentId) {
+        invalidateManualConnectionHttpAccess(viaEnvironmentId);
+      }
+      throw peerResponseError(response.status, result);
+    }
+    try {
+      return Schema.decodeUnknownSync(Schema.toCodecJson(schema))(result);
+    } catch (error) {
+      if (path === PEER_LINK_PAIR_CLIENT_PATH) throw new PeerClientPairingUnavailable();
+      throw error;
+    }
+  });
 }
 
-export const listPeerLinks = () => requestPeerLinkApi(PEER_LINKS_PATH, PeerLinkList);
-export const listPeerLinkNames = (viaEnvironmentId?: EnvironmentId) =>
-  requestPeerLinkApi(
+/** Only the profile editor needs the full inventory, including currently hidden machines. */
+export const listAllPeerLinks = () => requestJson({}, PEER_LINKS_PATH, PeerLinkList);
+
+export async function listPeerLinks(): Promise<typeof PeerLinkList.Type> {
+  const { links, canManage } = await listAllPeerLinks();
+  return { links: links.filter(peerRouteAllowed), canManage: canManage && isPersonalProfile() };
+}
+
+export async function listPeerLinkNames(
+  viaEnvironmentId?: EnvironmentId,
+): Promise<readonly (typeof PeerLinkName.Type)[]> {
+  const names = await requestJson(
+    { viaEnvironmentId },
     PEER_LINK_NAMES_PATH,
     Schema.Array(PeerLinkName),
-    undefined,
-    undefined,
-    viaEnvironmentId,
   );
+  return names.filter(peerRouteAllowed);
+}
 
 export const createPeerLinkInvite = (input: typeof PeerLinkInviteInput.Encoded) =>
   requestPeerLinkApi(PEER_LINK_INVITE_PATH, PeerLinkInvite, input);
@@ -191,85 +302,112 @@ type LinkedPeerConnection =
   | { readonly type: "connected" }
   | { readonly type: "manual"; readonly urls: readonly string[]; readonly message: string };
 
-const pendingPeerConnections = new Map<EnvironmentId, Promise<LinkedPeerConnection>>();
+const pendingPeerConnections = new Map<string, Promise<LinkedPeerConnection>>();
+
+type ManualPairing = { readonly host: string; readonly pairingCode: string };
+
+async function pairLinkedPeer(
+  target: LinkedThreadOpenTarget,
+  signal: AbortSignal,
+  manual?: ManualPairing,
+) {
+  const { environmentId } = target;
+  if (manual) {
+    await registerLinkedPeerRemote({
+      urls: [manual.host],
+      pairingCode: manual.pairingCode,
+      expectedEnvironmentId: environmentId,
+      signal,
+    });
+    return;
+  }
+  const pairing = await requestJson(
+    target,
+    PEER_LINK_PAIR_CLIENT_PATH,
+    PeerLinkClientPairingResult,
+    { environmentId },
+    signal,
+  ).catch((error: unknown) => ({
+    type: "manual" as const,
+    urls: [],
+    message:
+      error instanceof PeerClientPairingUnavailable
+        ? "This server does not support automatic desktop pairing."
+        : error instanceof Error
+          ? error.message
+          : "Automatic desktop pairing failed.",
+  }));
+  signal.throwIfAborted();
+  if ("message" in pairing) return pairing;
+  if (pairing.environmentId !== environmentId) {
+    throw new Error("The pairing response named a different environment.");
+  }
+  if (pairing.type === "manual") {
+    return {
+      type: "manual" as const,
+      urls: pairing.urls,
+      message: "This link does not support automatic desktop pairing.",
+    };
+  }
+  if (pairing.expiresAt.epochMilliseconds <= Date.now()) {
+    throw new Error("The pairing code expired. Try opening the environment again.");
+  }
+  try {
+    await registerLinkedPeerRemote({
+      urls: pairing.urls,
+      pairingCode: Redacted.value(pairing.credential),
+      expectedEnvironmentId: environmentId,
+      signal,
+    });
+  } catch (error) {
+    return {
+      type: "manual" as const,
+      urls: pairing.urls,
+      message: error instanceof Error ? error.message : "Could not pair with this environment.",
+    };
+  }
+}
 
 export function connectLinkedPeer(
   target: LinkedThreadOpenTarget,
-  manual?: { readonly host: string; readonly pairingCode: string },
+  manual?: ManualPairing,
 ): Promise<LinkedPeerConnection> {
   const { environmentId, viaEnvironmentId } = target;
+  if (!peerRouteAllowed(target)) return Promise.reject(blockedPeer());
   if (!window.desktopBridge) {
     return Promise.reject(new Error("Open the linked environment from the Tabs desktop app."));
   }
-  const existing = pendingPeerConnections.get(environmentId);
+  const key = JSON.stringify([
+    isPrimaryEnvironment(viaEnvironmentId) ? null : viaEnvironmentId,
+    environmentId,
+  ]);
+  const existing = pendingPeerConnections.get(key);
   if (existing) return existing;
-  const pending = (async (): Promise<LinkedPeerConnection> => {
+  const pending = withPeerAccess<LinkedPeerConnection>(target, undefined, async (signal) => {
     if (!connectedEnvironmentIds().includes(environmentId)) {
       const saved = (await listManualConnections()).find(
         (connection) => connection.environmentId === environmentId,
       );
+      signal.throwIfAborted();
       if (saved && saved.kind !== "remote") {
         throw new Error("Connect to the saved environment from Connections first.");
       }
       if (!saved) {
-        if (manual) {
-          await registerLinkedPeerRemote({
-            urls: [manual.host],
-            pairingCode: manual.pairingCode,
-            expectedEnvironmentId: environmentId,
-          });
-        } else {
-          const pairing = await requestPeerLinkApi(
-            PEER_LINK_PAIR_CLIENT_PATH,
-            PeerLinkClientPairingResult,
-            { environmentId },
-            undefined,
-            viaEnvironmentId,
-          ).catch((error: unknown) => ({
-            type: "manual" as const,
-            urls: [],
-            message:
-              error instanceof PeerClientPairingUnavailable
-                ? "This server does not support automatic desktop pairing."
-                : error instanceof Error
-                  ? error.message
-                  : "Automatic desktop pairing failed.",
-          }));
-          if ("message" in pairing) return pairing;
-          if (pairing.environmentId !== environmentId) {
-            throw new Error("The pairing response named a different environment.");
-          }
-          if (pairing.type === "manual") {
-            return {
-              type: "manual",
-              urls: pairing.urls,
-              message: "This link does not support automatic desktop pairing.",
-            };
-          }
-          if (pairing.expiresAt.epochMilliseconds <= Date.now()) {
-            throw new Error("The pairing code expired. Try opening the environment again.");
-          }
-          try {
-            await registerLinkedPeerRemote({
-              urls: pairing.urls,
-              pairingCode: Redacted.value(pairing.credential),
-              expectedEnvironmentId: environmentId,
-            });
-          } catch (error) {
-            return {
-              type: "manual",
-              urls: pairing.urls,
-              message:
-                error instanceof Error ? error.message : "Could not pair with this environment.",
-            };
-          }
-        }
+        const fallback = await withPeerAccess(
+          { ...target, manageLinks: true },
+          signal,
+          (pairingSignal) => pairLinkedPeer(target, pairingSignal, manual),
+        );
+        if (fallback) return fallback;
       }
+      signal.throwIfAborted();
       await connectEnvironmentApi(environmentId);
     }
     return { type: "connected" };
-  })().finally(() => pendingPeerConnections.delete(environmentId));
-  pendingPeerConnections.set(environmentId, pending);
+  }).finally(() => {
+    if (pendingPeerConnections.get(key) === pending) pendingPeerConnections.delete(key);
+  });
+  pendingPeerConnections.set(key, pending);
   return pending;
 }
 
@@ -282,50 +420,68 @@ export const listPeerThreads = (
   signal?: AbortSignal,
   viaEnvironmentId?: EnvironmentId,
 ) =>
-  requestPeerLinkApi(
+  requestJson(
+    { environmentId, viaEnvironmentId },
     withQuery(PEER_THREADS_PATH, { environmentId }),
     PeerThreadManifest,
     undefined,
     signal,
-    viaEnvironmentId,
   );
 
-export const getPeerThreadSnapshot = (
-  { viaEnvironmentId, ...target }: PeerThreadTarget,
-  signal?: AbortSignal,
-) =>
-  requestPeerLinkApi(
-    withQuery(PEER_THREAD_PATH, { ...target }),
+export const listSharedPhoneThreads = (signal?: AbortSignal) =>
+  requestJson(sharedPhone, PEER_RECEIVE_THREADS_PATH, PeerThreadManifest, undefined, signal);
+
+export const actOnSharedPhoneThread = (action: Exclude<PeerThreadAction, { type: "launch" }>) =>
+  requestJson(sharedPhone, PEER_RECEIVE_THREAD_ACTION_PATH, PeerThreadIds, action);
+
+function threadPath(
+  target: ReadableThreadTarget,
+  peerPath: string,
+  phonePath: string,
+  query: Readonly<Record<string, string>> = {},
+) {
+  return "sharedPhone" in target
+    ? withQuery(phonePath, { threadId: target.threadId, ...query })
+    : withQuery(peerPath, {
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+        ...query,
+      });
+}
+
+export const getPeerThreadSnapshot = (target: ReadableThreadTarget, signal?: AbortSignal) =>
+  requestJson(
+    target,
+    threadPath(target, PEER_THREAD_PATH, PEER_RECEIVE_THREAD_PATH),
     PeerThreadSnapshot,
     undefined,
     signal,
-    viaEnvironmentId,
   );
 
 export const getPeerThreadHistory = (
-  { viaEnvironmentId, ...target }: PeerThreadTarget,
+  target: ReadableThreadTarget,
   cursor: string,
   signal?: AbortSignal,
 ) =>
-  requestPeerLinkApi(
-    withQuery(PEER_THREAD_HISTORY_PATH, { ...target, cursor }),
+  requestJson(
+    target,
+    threadPath(target, PEER_THREAD_HISTORY_PATH, PEER_RECEIVE_THREAD_HISTORY_PATH, { cursor }),
     OrchestrationV2ThreadHistoryPage,
     undefined,
     signal,
-    viaEnvironmentId,
   );
 
 export const getPeerThreadItem = (
-  { viaEnvironmentId, ...target }: PeerThreadTarget,
+  target: ReadableThreadTarget,
   itemId: TurnItemId,
   signal?: AbortSignal,
 ) =>
-  requestPeerLinkApi(
-    withQuery(PEER_THREAD_ITEM_PATH, { ...target, itemId }),
+  requestJson(
+    target,
+    threadPath(target, PEER_THREAD_ITEM_PATH, PEER_RECEIVE_THREAD_ITEM_PATH, { itemId }),
     OrchestrationV2GetTurnItemResult,
     undefined,
     signal,
-    viaEnvironmentId,
   );
 
 export const actOnPeerThread = (
@@ -333,21 +489,24 @@ export const actOnPeerThread = (
   action: PeerThreadAction,
   viaEnvironmentId?: EnvironmentId,
 ) =>
-  requestPeerLinkApi(
-    PEER_THREAD_ACTION_PATH,
-    PeerThreadIds,
-    { environmentId, action },
-    undefined,
-    viaEnvironmentId,
-  );
+  requestJson({ environmentId, viaEnvironmentId }, PEER_THREAD_ACTION_PATH, PeerThreadIds, {
+    environmentId,
+    action,
+  });
 
 let linkedThreadTarget: LinkedThreadOpenTarget | null = null;
 const linkedThreadListeners = new Set<() => void>();
 
 export function openLinkedThread(target: LinkedThreadOpenTarget | null) {
+  if (target && !peerRouteAllowed(target)) return;
   linkedThreadTarget = target;
   for (const listener of linkedThreadListeners) listener();
 }
+
+subscribeCustomerProfiles(() => {
+  pendingPeerConnections.clear();
+  if (linkedThreadTarget && !peerRouteAllowed(linkedThreadTarget)) openLinkedThread(null);
+});
 
 export const readLinkedThreadTarget = () => linkedThreadTarget;
 
@@ -361,72 +520,82 @@ export function subscribeToLinkedThreadOpens(listener: () => void) {
 const ShareUpdate = Schema.Struct({ updated: Schema.Boolean });
 
 export const listPeerThreadShares = (threadId: ThreadId) =>
-  requestPeerLinkApi(withQuery(PEER_THREAD_SHARES_PATH, { threadId }), PeerThreadShares);
+  requestJson({}, withQuery(PEER_THREAD_SHARES_PATH, { threadId }), PeerThreadShares);
 
 export const changePeerThreadShare = (input: typeof PeerThreadShareChange.Type) =>
-  requestPeerLinkApi(PEER_THREAD_SHARES_PATH, ShareUpdate, input);
+  requestJson({}, PEER_THREAD_SHARES_PATH, ShareUpdate, input);
 
 const decodeLiveUpdate = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.toCodecJson(PeerThreadLiveUpdate)),
 );
 
-export async function streamPeerThread(
-  { viaEnvironmentId, ...target }: PeerThreadTarget,
+export function streamPeerThread(
+  target: ReadableThreadTarget,
   signal: AbortSignal,
   onUpdate: (update: PeerThreadLiveUpdate) => void,
 ) {
-  const source = await peerSource(viaEnvironmentId);
-  const local = new AbortController();
-  const streamSignal = AbortSignal.any([signal, local.signal]);
-  let timeout = setTimeout(() => local.abort(), 35_000);
-  const resetTimeout = () => {
-    clearTimeout(timeout);
-    timeout = setTimeout(() => local.abort(), 25_000);
-  };
-  try {
-    const response = await fetch(
-      new URL(withQuery(PEER_THREAD_STREAM_PATH, target), source.httpBaseUrl),
-      {
-        credentials: "include",
-        cache: "no-store",
-        redirect: "error",
-        headers: {
-          accept: "application/x-ndjson",
-          ...(source.bearerToken ? { authorization: `Bearer ${source.bearerToken}` } : {}),
-        },
-        signal: streamSignal,
-      },
-    );
-    if (!response.ok) {
-      if (response.status === 401 && viaEnvironmentId)
-        invalidateManualConnectionHttpAccess(viaEnvironmentId);
-      throw peerResponseError(response.status, await response.json().catch(() => null));
-    }
-    if (!response.body) throw new Error("Could not open the linked thread stream.");
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  return withPeerAccess(target, signal, async (signal) => {
+    const source = await requestSource(target);
+    signal.throwIfAborted();
+    const { viaEnvironmentId } = source;
+    const local = new AbortController();
+    const streamSignal = AbortSignal.any([signal, local.signal]);
+    let timeout = setTimeout(() => local.abort(), 35_000);
+    const resetTimeout = () => {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => local.abort(), 25_000);
+    };
     try {
-      let buffer = "";
-      while (!streamSignal.aborted) {
-        const next = await reader.read();
-        if (next.done) break;
-        resetTimeout();
-        buffer += next.value;
-        let end = buffer.indexOf("\n");
-        while (end !== -1) {
-          const update = decodeLiveUpdate(buffer.slice(0, end));
-          if (Option.isSome(update) && !streamSignal.aborted) onUpdate(update.value);
-          buffer = buffer.slice(end + 1);
-          end = buffer.indexOf("\n");
+      const response = await fetch(
+        new URL(
+          threadPath(target, PEER_THREAD_STREAM_PATH, PEER_RECEIVE_THREAD_STREAM_PATH),
+          source.httpBaseUrl,
+        ),
+        {
+          ...source.fetchOptions,
+          cache: "no-store",
+          redirect: "error",
+          headers: {
+            accept: "application/x-ndjson",
+            ...(source.bearerToken ? { authorization: `Bearer ${source.bearerToken}` } : {}),
+          },
+          signal: streamSignal,
+        },
+      );
+      streamSignal.throwIfAborted();
+      if (!response.ok) {
+        if (response.status === 401 && viaEnvironmentId)
+          invalidateManualConnectionHttpAccess(viaEnvironmentId);
+        throw peerResponseError(response.status, await response.json().catch(() => null));
+      }
+      if (!response.body) throw new Error("Could not open the linked thread stream.");
+      const reader = response.body
+        .pipeThrough(new TextDecoderStream(), { signal: streamSignal })
+        .getReader();
+      try {
+        let buffer = "";
+        while (!streamSignal.aborted) {
+          const next = await reader.read();
+          if (next.done) break;
+          resetTimeout();
+          buffer += next.value;
+          let end = buffer.indexOf("\n");
+          while (end !== -1) {
+            const update = decodeLiveUpdate(buffer.slice(0, end));
+            if (Option.isSome(update) && !streamSignal.aborted) onUpdate(update.value);
+            buffer = buffer.slice(end + 1);
+            end = buffer.indexOf("\n");
+          }
+          if (buffer.length > 16 * 1024 * 1024) {
+            throw new Error("The linked thread stream returned an oversized update.");
+          }
         }
-        if (buffer.length > 16 * 1024 * 1024) {
-          throw new Error("The linked thread stream returned an oversized update.");
-        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
       }
     } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
+      clearTimeout(timeout);
     }
-  } finally {
-    clearTimeout(timeout);
-  }
+  });
 }

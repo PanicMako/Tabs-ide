@@ -1,6 +1,8 @@
 import { ArrowLeftIcon, LoaderCircleIcon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { PERSONAL_PROFILE_ID } from "~/connection/customerProfiles";
+import { useCustomerProfiles } from "~/state/customerProfiles";
 import { Button } from "~/components/ui/button";
 import { MotionEnter } from "~/components/ui/motion-enter";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -70,6 +72,7 @@ function MachineActions({
   readonly work: MachineWork;
   readonly ctrl: MachinesController;
 }) {
+  const personal = useCustomerProfiles().activeId === PERSONAL_PROFILE_ID;
   const busy = ctrl.busy[machine.id];
   const check = ctrl.checks[machine.id];
   const canCheck = machine.connected;
@@ -106,7 +109,7 @@ function MachineActions({
           Check versions
         </Button>
       ) : null}
-      {machine.saved ? (
+      {personal && machine.saved ? (
         <Button
           size="sm"
           variant="ghost"
@@ -142,6 +145,7 @@ function VersionResult({
 }
 
 function AreaLinks({ onNavigate }: { readonly onNavigate: (section: MachinesSection) => void }) {
+  const personal = useCustomerProfiles().activeId === PERSONAL_PROFILE_ID;
   const links = [
     {
       label: "This Mac's access",
@@ -158,27 +162,29 @@ function AreaLinks({ onNavigate }: { readonly onNavigate: (section: MachinesSect
   ];
   return (
     <ul className="divide-y divide-border border-y border-border">
-      {links.map((link) => (
-        <li key={link.label}>
-          <button
-            type="button"
-            onClick={() => onNavigate(link.area)}
-            className="flex w-full items-baseline justify-between gap-4 py-3 text-left"
-          >
-            <span>
-              <span className="block text-sm text-foreground" style={rowFont}>
-                {link.text}
+      {links
+        .filter((link) => personal || link.area !== "host")
+        .map((link) => (
+          <li key={link.label}>
+            <button
+              type="button"
+              onClick={() => onNavigate(link.area)}
+              className="flex w-full items-baseline justify-between gap-4 py-3 text-left"
+            >
+              <span>
+                <span className="block text-sm text-foreground" style={rowFont}>
+                  {link.text}
+                </span>
+                <span className="block text-xs text-muted-foreground" style={supportingFont}>
+                  {link.note}
+                </span>
               </span>
-              <span className="block text-xs text-muted-foreground" style={supportingFont}>
-                {link.note}
+              <span className="text-xs text-muted-foreground" style={metaFont}>
+                {link.label}
               </span>
-            </span>
-            <span className="text-xs text-muted-foreground" style={metaFont}>
-              {link.label}
-            </span>
-          </button>
-        </li>
-      ))}
+            </button>
+          </li>
+        ))}
     </ul>
   );
 }
@@ -300,11 +306,13 @@ function PassportCard({
             <Fact label="Conversations">
               {m.kind === "linked"
                 ? "Not shown"
-                : work.threads.length === 0
-                  ? "None"
-                  : running > 0
-                    ? `${work.threads.length} · ${running} running`
-                    : String(work.threads.length)}
+                : !m.connected
+                  ? "Unavailable"
+                  : work.threads.length === 0
+                    ? "None"
+                    : running > 0
+                      ? `${work.threads.length} · ${running} running`
+                      : String(work.threads.length)}
             </Fact>
           </dl>
           {m.error ? (
@@ -468,10 +476,11 @@ export function MachinesOverview({
   readonly onNavigate: (section: MachinesSection) => void;
 }) {
   const work = useMachineWork();
+  const personal = useCustomerProfiles().activeId === PERSONAL_PROFILE_ID;
   if (ctrl.loading) return <PassportSkeleton />;
   return (
     <div className="space-y-10" data-slot="remote-overview">
-      {!ctrl.isDesktop && ctrl.remotes.length === 0 ? (
+      {personal && !ctrl.isDesktop && ctrl.remotes.length === 0 ? (
         <p className="text-xs text-muted-foreground" style={supportingFont}>
           Saved machines and SSH are managed in the Tabs desktop app. Remote links can be added
           here.
@@ -479,9 +488,14 @@ export function MachinesOverview({
       ) : null}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
         {ctrl.machines.map((m) => (
-          <PassportCard key={m.id} m={m} work={work.get(m.id) ?? NO_WORK} ctrl={ctrl} />
+          <PassportCard
+            key={m.id}
+            m={m}
+            work={m.connected && m.kind !== "linked" ? (work.get(m.id) ?? NO_WORK) : NO_WORK}
+            ctrl={ctrl}
+          />
         ))}
-        <AddCard ctrl={ctrl} onAdd={() => onNavigate("add")} />
+        {personal ? <AddCard ctrl={ctrl} onAdd={() => onNavigate("add")} /> : null}
       </div>
       <AreaLinks onNavigate={onNavigate} />
     </div>

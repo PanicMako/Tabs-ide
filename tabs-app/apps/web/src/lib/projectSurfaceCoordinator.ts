@@ -371,15 +371,22 @@ export async function activateProjectSurface(
  * trip to the project's machine: waiting for it delayed every switch, and a slow reply to an
  * earlier click could override a later one.
  *
- * `verify` closes a project whose folder is gone and resolves to false.
+ * `verify` closes a project whose folder is gone and resolves to false. Its reply can arrive after
+ * the user has moved on, so the workspace only navigates if they are still where this switch left
+ * them.
  */
 export function activateProjectThenVerify(
   options: ActivateProjectSurfaceOptions,
   verify: (projectId: ProjectId) => Promise<boolean>,
+  getPathname: () => string,
 ): Promise<ResolvedProjectTargetSurface> {
   const activation = activateProjectSurface(options);
-  void verify(options.projectId).then(async (exists) => {
-    if (exists) return;
+  const activationId = nextSurfaceActivationId;
+  const settled = activation.catch(() => null);
+  void Promise.all([settled, verify(options.projectId)]).then(async ([surface, exists]) => {
+    if (exists || !surface || activationId !== nextSurfaceActivationId) return;
+    const left = { ...surface, id: activationId, timestamp: 0 };
+    if (!isPathAlignedWithSurfaceActivation(getPathname(), left)) return;
     // Closing the project moved the workspace to a neighbor or an empty tab; show that.
     const fallback = useWorkspaceShellStore.getState().session.activeProjectId;
     if (fallback) await activateProjectSurface({ ...options, projectId: fallback });

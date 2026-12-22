@@ -3,16 +3,29 @@ import type { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { Atom } from "@tabs/client-runtime/state";
 
 import { appAtomRegistry } from "./atomRegistry";
+import { projectScopeAtom } from "./customerProfiles";
 import { readModelStateAtom } from "./readModel";
 
-/** Atom selectors used by chat surfaces while the read-model transport is migrated. */
-export const threadsAtom = Atom.make(
-  (get): readonly Thread[] => get(readModelStateAtom).threads,
-).pipe(Atom.withLabel("tabs-threads"));
+// Keep the full transport snapshot intact. Split these inputs so incoming thread
+// messages never rebuild a customer’s project list or trigger a tab sync.
+const allProjectsAtom = Atom.map(readModelStateAtom, (state) => state.projects);
+const allThreadsAtom = Atom.map(readModelStateAtom, (state) => state.threads);
 
-export const projectsAtom = Atom.make(
-  (get): readonly Project[] => get(readModelStateAtom).projects,
-).pipe(Atom.withLabel("tabs-projects"));
+export const threadsAtom = Atom.make((get): readonly Thread[] => {
+  const threads = get(allThreadsAtom);
+  const scope = get(projectScopeAtom);
+  return scope.profile.machineIds === null
+    ? threads
+    : threads.filter((thread) => scope.allows(thread.environmentId, thread.projectId));
+}).pipe(Atom.withLabel("tabs-threads"));
+
+export const projectsAtom = Atom.make((get): readonly Project[] => {
+  const projects = get(allProjectsAtom);
+  const scope = get(projectScopeAtom);
+  return scope.profile.machineIds === null
+    ? projects
+    : projects.filter((project) => scope.allows(project.environmentId, project.id));
+}).pipe(Atom.withLabel("tabs-projects"));
 
 export const threadsHydratedAtom = Atom.make(
   (get): boolean => get(readModelStateAtom).threadsHydrated,

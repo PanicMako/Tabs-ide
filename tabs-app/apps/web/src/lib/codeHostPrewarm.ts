@@ -1,3 +1,5 @@
+import { activeCustomerProfile } from "../connection/customerProfiles";
+
 /**
  * Start the Code workbench in the background so the Code tool opens onto an editor
  * that is already running. The editor is its own process and does not depend on the
@@ -34,9 +36,12 @@ export function readRememberedCodePrewarmProject(): PrewarmProject | null {
       id?: unknown;
       cwd?: unknown;
     } | null;
-    return typeof parsed?.id === "string" && typeof parsed.cwd === "string" && parsed.cwd
-      ? { id: parsed.id, cwd: parsed.cwd }
-      : null;
+    if (typeof parsed?.id !== "string" || typeof parsed.cwd !== "string" || !parsed.cwd)
+      return null;
+    // Before the shell arrives we can verify only explicit local selections.
+    const localIds = activeCustomerProfile().localProjectIds;
+    if (localIds && !localIds.includes(parsed.id)) return null;
+    return { id: parsed.id, cwd: parsed.cwd };
   } catch {
     return null;
   }

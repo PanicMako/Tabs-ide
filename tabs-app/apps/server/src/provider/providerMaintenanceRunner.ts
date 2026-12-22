@@ -316,6 +316,13 @@ function isStillInstalled(provider: ServerProvider): boolean {
   return provider.installed;
 }
 
+/** Signed out with a readable version still counts as able to start. */
+function failsToStart(provider: ServerProvider): boolean {
+  return (
+    provider.status === "error" && !(provider.auth.status === "unauthenticated" && provider.version)
+  );
+}
+
 function makeUpdateState(input: {
   readonly status: ServerProviderUpdateState["status"];
   readonly startedAt: string | null;
@@ -997,8 +1004,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         const couldNotVerify =
           !checked ||
           !isStillInstalled(checked) ||
-          (checked.status === "error" &&
-            !(checked.auth.status === "unauthenticated" && checked.version)) ||
+          failsToStart(checked) ||
           (pin && installedVersion(checked) !== pin) ||
           ((expected || automatic) &&
             affected.some((sibling) => {
@@ -1006,7 +1012,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               const active = refreshed.find(
                 (p) => p.instanceId === sibling.instanceId && p.driver === provider,
               );
-              return !active?.enabled || !active.installed || installedVersion(active) !== pin;
+              return (
+                !active?.enabled ||
+                !active.installed ||
+                failsToStart(active) ||
+                installedVersion(active) !== pin
+              );
             })) ||
           (verifiedRelease && !sameActivatedInstallation(fresh, verified)) ||
           !(yield* reviewIsCurrent) ||

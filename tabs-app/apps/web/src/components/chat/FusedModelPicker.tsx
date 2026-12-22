@@ -1,6 +1,12 @@
 import "./composer-menu.css";
 import type { MultipleModelPickerProps } from "./multipleModelDraft";
 import { accountTitle, providerAccounts } from "./providerAccounts";
+import { providerRailUsage } from "./providerRailUsage";
+import {
+  ProviderUsageDetails,
+  ProviderUsageRing,
+  useProviderUsageClock,
+} from "./ProviderUsageRing";
 import {
   type ModelSlug,
   ProviderInstanceId,
@@ -188,6 +194,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
         : THEME_COLORS;
   const [internalOpen, setInternalOpen] = useState(false);
   const isOpen = props.open ?? internalOpen;
+  const usageNow = useProviderUsageClock(isOpen, props.providers);
   const onOpenChange = props.onOpenChange ?? setInternalOpen;
   const triggerId = useId();
   const [selectedTab, setSelectedTab] = useState<ProviderPickerKind | "pinned" | null>(null);
@@ -940,7 +947,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
           {(providerOptions.length > 1 ||
             pinnedModels.length > 0 ||
             AVAILABLE_PROVIDER_OPTIONS.length > 1) && (
-            <div className="flex min-h-0 shrink-0 flex-col gap-2.5 overflow-y-auto border-r border-border pr-6">
+            <div className="provider-usage-rail flex min-h-0 shrink-0 flex-col gap-2.5 overflow-y-auto border-r border-border pr-6">
               {/* 📌 Pinned Models Tab */}
               <Tooltip key="pinned">
                 <TooltipTrigger className="inline-flex shrink-0" render={<span />}>
@@ -981,6 +988,7 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                 const account = accounts.get(option.value);
                 const optionTitle = accountTitle(option.label, account);
                 const snapshot = getProviderSnapshot(props.providers, option.value);
+                const usage = isOpen ? providerRailUsage(snapshot, usageNow) : null;
                 const disabledReason = modelAccountBlock(snapshot);
                 const notice = modelAccountNotice(snapshot);
                 const disabled = disabledReason !== null;
@@ -988,12 +996,15 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
 
                 return (
                   <Tooltip key={option.value}>
-                    <TooltipTrigger className="inline-flex shrink-0" render={<span />}>
+                    <TooltipTrigger
+                      delay={usage ? 180 : undefined}
+                      className="inline-flex shrink-0"
+                      render={<span />}
+                    >
                       <button
                         type="button"
-                        title={notice ? `${optionTitle}: ${notice}` : optionTitle}
                         aria-label={optionTitle}
-                        aria-description={notice ?? undefined}
+                        aria-description={notice ?? usage?.description}
                         data-picker-account={option.value}
                         aria-pressed={isActive}
                         disabled={disabled}
@@ -1013,22 +1024,30 @@ export const FusedModelPicker = memo(function FusedModelPicker(props: FusedModel
                             style={{ backgroundColor: account.accent }}
                           />
                         )}
+                        {usage && <ProviderUsageRing usage={usage} />}
                         {account && account.total > 1 ? (
                           <span
                             aria-hidden="true"
-                            className="absolute bottom-1 right-1 min-w-3.5 rounded-sm bg-background/80 px-0.5 text-center text-[9px] font-semibold leading-3.5 text-foreground"
+                            className="absolute bottom-0.5 -right-2.5 min-w-3.5 rounded-sm bg-background/80 px-0.5 text-center text-[9px] font-semibold leading-3.5 text-foreground"
                           >
                             {account.ordinal}
                           </span>
                         ) : null}
                       </button>
                     </TooltipTrigger>
-                    <TooltipPopup role="tooltip" side="right" className="max-w-xs text-xs">
-                      {notice ? (
+                    <TooltipPopup
+                      role="tooltip"
+                      side="right"
+                      sideOffset={usage ? 10 : 4}
+                      className={cn("max-w-xs text-xs", usage && "provider-usage-popup")}
+                    >
+                      {notice && (disabled || !usage) ? (
                         <div className="flex flex-col gap-0.5">
                           <span className="font-semibold text-foreground">{optionTitle}</span>
                           <span className="text-muted-foreground">{notice}</span>
                         </div>
+                      ) : usage ? (
+                        <ProviderUsageDetails title={optionTitle} usage={usage} />
                       ) : (
                         <span>{optionTitle}</span>
                       )}

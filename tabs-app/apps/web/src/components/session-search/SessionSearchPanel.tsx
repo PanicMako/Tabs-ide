@@ -16,7 +16,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { environmentApi } from "../../connection/environmentApiRegistry";
 import { writeClipboardTextWithNativeFallback } from "../../hooks/useCopyToClipboard";
@@ -92,9 +92,15 @@ function Chip(props: { active: boolean; label: string; onClick: () => void }) {
 }
 
 export function SessionSearchPanel(props: {
+  /** External CLI transcripts are local. A customer must opt into their owning folder. */
+  readonly projectRoots?: readonly string[] | undefined;
   /** Runs a shell command in a new terminal tab; absent when no project is open. */
   readonly runInTerminal?: ((command: string) => Promise<void>) | undefined;
 }) {
+  const roots = useMemo(
+    () => (props.projectRoots ? new Set(props.projectRoots) : null),
+    [props.projectRoots],
+  );
   const open = useSessionSearchStore((state) => state.open);
   const initialQuery = useSessionSearchStore((state) => state.initialQuery);
   const closePanel = useSessionSearchStore((state) => state.closePanel);
@@ -119,18 +125,24 @@ export function SessionSearchPanel(props: {
     setQuery(initialQuery);
     setSelected(0);
     setError(null);
-    // The first call lazily starts the worker and the background index pass.
-    void environmentApi()
-      .then((api) => api.sessionSearch.status())
-      .then(setStatus)
-      .catch(() => undefined);
+    // The index status counts every project on this Mac.
+    if (!roots)
+      void environmentApi()
+        .then((api) => api.sessionSearch.status())
+        .then(setStatus)
+        .catch(() => undefined);
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [open, initialQuery]);
+  }, [open, initialQuery, roots]);
 
   useEffect(() => {
     if (!open) return;
     const request = ++requestRef.current;
+    if (roots?.size === 0) {
+      setResult({ hits: [], indexing: false, elapsedMs: 0 });
+      setError(null);
+      return;
+    }
     const timer = window.setTimeout(() => {
       const days = DATE_RANGES.find((entry) => entry.id === range)?.days ?? null;
       void environmentApi()
@@ -138,6 +150,7 @@ export function SessionSearchPanel(props: {
           api.sessionSearch.query({
             query,
             limit: RESULT_LIMIT,
+            ...(roots ? { projectRoots: [...roots] } : {}),
             ...(agents.length > 0 ? { agents } : {}),
             ...(days !== null ? { since: Date.now() - days * DAY_MS } : {}),
           }),
@@ -154,8 +167,11 @@ export function SessionSearchPanel(props: {
           setError(cause instanceof Error ? cause.message : "Search failed.");
         });
     }, QUERY_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [open, query, agents, range, tick]);
+    return () => {
+      requestRef.current++;
+      window.clearTimeout(timer);
+    };
+  }, [open, query, agents, range, tick, roots]);
 
   // While the index is still being built, refresh results (and the counts) as it fills in.
   const indexing = result?.indexing === true;
@@ -163,15 +179,21 @@ export function SessionSearchPanel(props: {
     if (!open || !indexing) return;
     const timer = window.setTimeout(() => {
       setTick((value) => value + 1);
-      void environmentApi()
-        .then((api) => api.sessionSearch.status())
-        .then(setStatus)
-        .catch(() => undefined);
+      if (!roots)
+        void environmentApi()
+          .then((api) => api.sessionSearch.status())
+          .then(setStatus)
+          .catch(() => undefined);
     }, INDEXING_POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [open, indexing, tick]);
+  }, [open, indexing, tick, roots]);
 
-  const hits = result?.hits ?? [];
+  // Older hosts may ignore projectRoots. Check each result again before
+  // requesting a preview or offering a resume command.
+  const hits = useMemo(() => {
+    const rows = result?.hits ?? [];
+    return roots ? rows.filter((hit) => hit.cwd !== null && roots.has(hit.cwd)) : rows;
+  }, [result, roots]);
 
   useEffect(() => {
     listRef.current
@@ -205,7 +227,10 @@ export function SessionSearchPanel(props: {
           });
         });
     }, PREVIEW_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      previewRequest.current++;
+      window.clearTimeout(timer);
+    };
     // The key identifies the hit; the hit object itself changes on every poll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selectedKey, resultQuery]);
@@ -325,6 +350,12 @@ export function SessionSearchPanel(props: {
           </Button>
         </div>
       );
+    if (roots?.size === 0)
+      return (
+        <p className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
+          Add a local project to this profile to search its past sessions.
+        </p>
+      );
     if (result === null)
       return (
         <div className="space-y-3 px-4 py-3" aria-busy="true" aria-label="Searching">
@@ -435,7 +466,7 @@ export function SessionSearchPanel(props: {
                 key={agent}
                 active={agents.includes(agent)}
                 label={
-                  status && countFor(agent) > 0
+                  !roots && status && countFor(agent) > 0
                     ? `${SESSION_SEARCH_AGENT_LABELS[agent]} ${countFor(agent).toLocaleString()}`
                     : SESSION_SEARCH_AGENT_LABELS[agent]
                 }
@@ -562,7 +593,9 @@ export function SessionSearchPanel(props: {
             className="flex items-center gap-3 border-t border-border/60 px-4 py-2 text-[11px] text-muted-foreground"
             style={{ fontFamily: "var(--font-ui-meta, var(--font-sans))" }}
           >
-            {indexing && status ? (
+            {roots ? (
+              <span role="status">Selected local projects</span>
+            ) : indexing && status ? (
               <span className="flex items-center gap-2" role="status">
                 <span className="relative h-1 w-20 overflow-hidden rounded-full bg-foreground/10">
                   <span

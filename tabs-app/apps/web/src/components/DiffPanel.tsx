@@ -49,7 +49,7 @@ import { useComposerReviewComments } from "../hooks/useComposerReviewComments";
 import { ConversationFileDiff } from "./diffs/ConversationFileDiff";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
-import { readModelStateAtom } from "../state/readModel";
+import { projectsAtom, threadsAtom } from "../state/threads";
 import { useVcs } from "../state/vcs";
 import { useSettings } from "../hooks/useSettings";
 import { formatShortTimestamp } from "../timestampFormat";
@@ -126,17 +126,17 @@ export default function DiffPanel({ mode = "inline" }: DiffPanelProps) {
     addComment,
     removeComment,
   } = useComposerReviewComments(activeThreadId, routeEnvironmentId);
-  const activeThread = useAtomValue(readModelStateAtom, (state) =>
+  const activeThread = useAtomValue(threadsAtom, (threads) =>
     activeThreadId
-      ? state.threads.find(
+      ? threads.find(
           (thread) => thread.id === activeThreadId && thread.environmentId === routeEnvironmentId,
         )
       : undefined,
   );
   const activeProjectId = activeThread?.projectId ?? null;
-  const activeProject = useAtomValue(readModelStateAtom, (state) =>
+  const activeProject = useAtomValue(projectsAtom, (projects) =>
     activeProjectId
-      ? state.projects.find(
+      ? projects.find(
           (project) =>
             project.id === activeProjectId && project.environmentId === activeThread?.environmentId,
         )

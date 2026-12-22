@@ -13,6 +13,12 @@ import { composerThreadReference } from "@tabs/shared/threadReference";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import {
+  createCustomerProfile,
+  deleteCustomerProfile,
+  switchCustomerProfile,
+  updateCustomerProfile,
+} from "../connection/customerProfiles";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../state/atomRegistry";
 import { readModelStateAtom } from "../state/readModel";
 import type { Project, Thread } from "../types";
@@ -207,6 +213,43 @@ it("opens an explicitly linked environment via the source and refuses ambiguous 
     });
   } finally {
     await view.unmount();
+  }
+});
+
+it("withdraws cached links when a customer excludes their owner or source", async () => {
+  setShells([[owner, "direct", "Private title"]]);
+  listPeerLinkNames.mockResolvedValue([{ environmentId: "peer", label: "Peer" }]);
+  const profile = createCustomerProfile({
+    name: "Client",
+    machineIds: [source],
+    localProjectIds: [],
+  });
+  const view = await renderMarkdown(
+    "[Linked conversation](t3-thread://v2/peer/one)\n\n[Direct conversation](t3-thread://v2/owner/direct)",
+  );
+  try {
+    const linked = page.getByRole("button", { name: "Linked conversation" });
+    const direct = page.getByRole("link", { name: "Private title" });
+    await expect.element(linked).toBeVisible();
+    await expect.element(direct).toBeVisible();
+    switchCustomerProfile(profile.id);
+    await expect.element(linked).not.toBeInTheDocument();
+    await expect.element(direct).not.toBeInTheDocument();
+    updateCustomerProfile(profile.id, {
+      name: "Client",
+      machineIds: [owner, "peer"],
+      localProjectIds: [],
+    });
+    await expect
+      .element(page.getByText("Direct conversation"))
+      .toHaveAttribute("title", "Conversation unavailable");
+    await expect
+      .element(page.getByText("Linked conversation"))
+      .toHaveAttribute("title", "Conversation unavailable");
+    expect(listPeerLinkNames).toHaveBeenCalledOnce();
+  } finally {
+    await view.unmount();
+    deleteCustomerProfile(profile.id);
   }
 });
 

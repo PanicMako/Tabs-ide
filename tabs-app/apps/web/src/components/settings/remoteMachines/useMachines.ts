@@ -1,3 +1,4 @@
+import { useMachineQueryKey } from "~/state/customerProfiles";
 import { useAtomValue } from "@effect/atom-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PeerLinkSummary } from "@tabs/contracts";
@@ -106,7 +107,7 @@ function useConnectedIds(): ReadonlySet<string> {
 function useSavedConnections() {
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: SAVED_KEY,
+    queryKey: useMachineQueryKey(SAVED_KEY),
     queryFn: () => listManualConnections(),
     staleTime: 30_000,
     retry: false,
@@ -136,7 +137,7 @@ export function useMachines() {
   const connectedIds = useConnectedIds();
   const { saved, loading, reload } = useSavedConnections();
   const peersQuery = useQuery({
-    queryKey: HOST_QUERY_KEYS.peerLinks,
+    queryKey: useMachineQueryKey(HOST_QUERY_KEYS.peerLinks),
     queryFn: () => listPeerLinks(),
     select: (result): readonly PeerLinkSummary[] => result.links,
     enabled: isDesktop,
@@ -284,7 +285,6 @@ export function useMachines() {
       pending.current.add(id);
       setBusy((current) => ({ ...current, [id]: "removing" }));
       try {
-        disconnectEnvironmentApi(id);
         await removeManualConnection(id);
         await reload();
         toastManager.add({ type: "success", title: `Removed ${machine.label}` });

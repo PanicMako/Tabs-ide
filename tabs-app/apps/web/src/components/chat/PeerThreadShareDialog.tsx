@@ -1,4 +1,4 @@
-import type { AuthSessionId, ThreadId } from "@tabs/contracts";
+import type { AuthSessionId, RuntimeMode, ThreadId } from "@tabs/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { changePeerThreadShare, listPeerThreadShares } from "~/connection/peerLinks";
@@ -20,15 +20,19 @@ function errorText(error: Error) {
 export function PeerThreadShareDialog({
   threadId,
   title,
+  runtimeMode,
   onClose,
 }: {
   readonly threadId: ThreadId;
   readonly title: string;
+  readonly runtimeMode: RuntimeMode;
   readonly onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const queryKey = ["peer-thread-shares", threadId] as const;
   const access = useQuery({ queryKey, queryFn: () => listPeerThreadShares(threadId), retry: 0 });
+  const hasPhone = access.data?.some((peer) => peer.phone);
+  const hasReader = access.data?.some((peer) => !peer.phone && !peer.owned);
   const update = useMutation({
     mutationFn: ({ sessionId, enabled }: { sessionId: AuthSessionId; enabled: boolean }) =>
       changePeerThreadShare({ threadId, sessionId, enabled }),
@@ -43,14 +47,15 @@ export function PeerThreadShareDialog({
     >
       <DialogContent showCloseButton={!update.isPending}>
         <DialogHeader>
-          <DialogTitle>Share with linked environments</DialogTitle>
-          <DialogDescription>Choose which environments can read “{title}”.</DialogDescription>
+          <DialogTitle>Share with device</DialogTitle>
+          <DialogDescription>
+            Choose who can access “{title}”. This shares only this conversation.
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-0" aria-busy={update.isPending}>
           {access.isPending && (
             <div role="status" className="dlg-state">
-              <p className="dlg-state-title">Loading paired environments</p>
-              <p className="dlg-state-line">Checking who is paired to this server.</p>
+              <p className="dlg-state-title">Loading paired devices…</p>
             </div>
           )}
           {access.error && (
@@ -69,12 +74,24 @@ export function PeerThreadShareDialog({
           )}
           {access.data?.length === 0 && (
             <div className="dlg-state">
-              <p className="dlg-state-title">No linked environments</p>
+              <p className="dlg-state-title">No paired devices for sharing</p>
               <p className="dlg-state-line">
-                Create a pairing code in Settings → Connections, then come back to share this
-                thread.
+                Go to Settings → Remote Machines → Pair a phone, or link another Tabs machine. Then
+                return here to share this thread.
               </p>
             </div>
+          )}
+          {hasPhone && (
+            <p className="dlg-state-line pb-2">
+              {runtimeMode === "approval-required"
+                ? "A shared phone can read and stop work, send messages, answer questions and approve requests."
+                : "A shared phone can read and stop work. Switch this thread to Supervised to send messages, answer questions and approve requests from the phone."}
+            </p>
+          )}
+          {hasReader && (
+            <p className="dlg-state-line pb-2">
+              Linked machines can only read threads shared with them.
+            </p>
           )}
           {access.data && access.data.length > 0 && (
             <ul className="dlg-list">
@@ -83,7 +100,16 @@ export function PeerThreadShareDialog({
                   <div className="dlg-row-text">
                     <p className="dlg-row-title">{peer.label}</p>
                     <p className="dlg-row-meta">
-                      {peer.owned ? "Started this thread" : peer.canRead ? "Can read" : "No access"}
+                      {peer.phone ? "Phone" : "Linked machine"} ·{" "}
+                      {peer.owned
+                        ? "Started this thread"
+                        : !peer.canRead
+                          ? "No access"
+                          : peer.phone
+                            ? runtimeMode === "approval-required"
+                              ? "Can read and respond"
+                              : "Can read and stop"
+                            : "Read only"}
                     </p>
                   </div>
                   {!peer.owned && (

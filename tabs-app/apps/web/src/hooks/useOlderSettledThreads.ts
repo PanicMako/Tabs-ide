@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { EnvironmentId, ProjectId } from "@tabs/contracts";
 import { environmentApi } from "../connection/environmentApiRegistry";
 import { appAtomRegistry } from "../state/atomRegistry";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { readModelStateAtom } from "../state/readModel";
 import {
   applyOlderSettledCounts,
@@ -16,6 +17,7 @@ import {
 const PAGE_SIZE = 25;
 
 export async function loadOlderSettledThreads(environmentId: EnvironmentId, projectId: ProjectId) {
+  if (!appAtomRegistry.get(projectScopeAtom).allows(environmentId, projectId)) return;
   const state = appAtomRegistry.get(readModelStateAtom);
   const history = state.environmentSnapshots?.[environmentId]?.olderSettled;
   const pageState = olderSettledPageState(state, environmentId, projectId);
@@ -61,9 +63,11 @@ export function useOlderSettledThreads(
   search = "",
 ) {
   const state = useAtomValue(readModelStateAtom);
-  const history = environmentId
-    ? state.environmentSnapshots?.[environmentId]?.olderSettled
-    : undefined;
+  const allowed = useAtomValue(projectScopeAtom).allows(environmentId, projectId);
+  const history =
+    environmentId && allowed
+      ? state.environmentSnapshots?.[environmentId]?.olderSettled
+      : undefined;
   const generation = history?.generation;
   const revision = history?.countRevision;
   const countsPending = history !== undefined && history.countsRevision !== history.countRevision;
@@ -100,7 +104,8 @@ export function useOlderSettledThreads(
       applyOlderSettledCounts(current, environmentId, generation, revision, refreshed),
     );
   }, [counts.data, countsPending, countsSnapshotTooOld, environmentId, generation, revision]);
-  const page = environmentId ? olderSettledPageState(state, environmentId, projectId) : null;
+  const page =
+    environmentId && allowed ? olderSettledPageState(state, environmentId, projectId) : null;
   const loaded = history
     ? state.threads.filter(
         (thread) =>

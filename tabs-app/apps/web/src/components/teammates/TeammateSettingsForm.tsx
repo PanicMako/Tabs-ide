@@ -1,7 +1,7 @@
 import type { ProjectId, Teammate, TeammateLookAroundPreset } from "@tabs/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
-import { readModelStateAtom } from "~/state/readModel";
+import { projectsAtom } from "~/state/threads";
 import { Button } from "../ui/button";
 import { FinishPicker } from "./FinishPicker";
 import { NotchPlate } from "./NotchPlate";
@@ -113,7 +113,7 @@ export function TeammateSettingsForm({
   onDelete?: () => void;
 }) {
   const { update } = useTeammateManagement();
-  const projects = useAtomValue(readModelStateAtom, (state) => state.projects);
+  const projects = useAtomValue(projectsAtom);
   const [focus, setFocus] = useState(teammate.lookAround.focus);
   useEffect(() => setFocus(teammate.lookAround.focus), [teammate.id, teammate.lookAround.focus]);
   const [looking, setLooking] = useState(false);

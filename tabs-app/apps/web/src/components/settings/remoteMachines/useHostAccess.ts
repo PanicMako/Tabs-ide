@@ -1,7 +1,18 @@
-import type { PeerLinkAccess, PeerLinkSummary, ServerDirectEndpoint } from "@tabs/contracts";
+import { useMachineQueryKey } from "~/state/customerProfiles";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthPhoneSharedThreadsScope,
+  AuthReviewWriteScope,
+  type AuthEnvironmentScope,
+  type DesktopTailscaleServeState,
+  type PeerLinkAccess,
+  type PeerLinkSummary,
+  type ServerDirectEndpoint,
+} from "@tabs/contracts";
 import { directPeerOrigin } from "@tabs/shared/hostClassification";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   DIRECT_PEER_MANAGEMENT_PAIRING_SCOPES,
@@ -21,6 +32,7 @@ import {
 
 export interface PairingLink {
   readonly id: string;
+  readonly scopes?: readonly AuthEnvironmentScope[];
   readonly label?: string;
   readonly createdAt: string;
   readonly expiresAt: string;
@@ -28,6 +40,7 @@ export interface PairingLink {
 
 export interface ClientSession {
   readonly sessionId: string;
+  readonly scopes?: readonly AuthEnvironmentScope[];
   readonly client: {
     readonly label?: string;
     readonly deviceType?: string;
@@ -40,15 +53,36 @@ export interface ClientSession {
   readonly current: boolean;
 }
 
-/** What a new device may do. "settings" is the desktop code that also lets it edit settings. */
-export type HostAccessLevel = "standard" | "settings" | "peer-management";
+export type PhoneAccessLevel = "phone-shared" | "phone-all";
+export type HostAccessLevel = "standard" | "settings" | "peer-management" | PhoneAccessLevel;
+
+const PHONE_GRANTS = {
+  "phone-shared": [AuthPhoneSharedThreadsScope],
+  "phone-all": [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthReviewWriteScope],
+} as const;
+
+export function isPhoneLevel(level: HostAccessLevel): level is PhoneAccessLevel {
+  return level === "phone-shared" || level === "phone-all";
+}
+
+function matchesPhoneGrant(level: PhoneAccessLevel, scopes?: readonly AuthEnvironmentScope[]) {
+  const expected = PHONE_GRANTS[level];
+  return scopes?.length === expected.length && expected.every((scope) => scopes.includes(scope));
+}
+
+export function phoneAccessLabel(scopes?: readonly AuthEnvironmentScope[]) {
+  if (matchesPhoneGrant("phone-shared", scopes)) return ACCESS_LEVEL_COPY["phone-shared"].label;
+  if (matchesPhoneGrant("phone-all", scopes)) return ACCESS_LEVEL_COPY["phone-all"].label;
+  return null;
+}
 
 export type FreshPairing = {
+  readonly id: string;
   readonly level: HostAccessLevel;
   readonly address: string;
   /** The one-time pairing code (the credential). */
   readonly credential: string;
-  /** Only for standard access: the link and QR the other device opens. */
+  /** Desktop grants with elevated permissions require manual entry. */
   readonly url: string | null;
   readonly expiresAt: string;
   /** When this page made it, so a draining ring knows the full span. */
@@ -60,6 +94,7 @@ export interface TailscaleStatus {
   readonly running: boolean;
   readonly magicDnsName: string | null;
   readonly ipv4: string | null;
+  readonly serve?: DesktopTailscaleServeState;
 }
 
 export type ReachTone = "ok" | "warn" | "idle" | "checking";
@@ -99,19 +134,31 @@ export const ACCESS_LEVEL_COPY: Record<
     label: "Run and answer threads",
     short: "Run threads",
     description:
-      "Can start threads, answer agent questions and review changes. Cannot open Settings.",
+      "Can see all projects and threads, run agents, edit files, review changes and use terminals on this machine.",
   },
   settings: {
     label: "Full access, including settings",
     short: "Full access",
     description:
-      "Everything on the left, plus Settings: it can edit settings, Linear accounts and project bindings. Needs this desktop app.",
+      "Includes all threads, files and terminals, plus settings, Linear accounts and project bindings.",
   },
   "peer-management": {
     label: "Manage linked environments",
     short: "Linked environments",
     description:
-      "Can invite, link, and unlink environments. Use an HTTPS or loopback address and pair from the desktop app.",
+      "Includes all threads, files and terminals, plus inviting, linking and unlinking environments. Requires HTTPS or loopback.",
+  },
+  "phone-shared": {
+    label: "Shared threads only",
+    short: "Shared only",
+    description:
+      "Opens in your phone’s browser. Use Share with device to choose threads the phone can read and stop. Supervised threads also allow replies and approvals.",
+  },
+  "phone-all": {
+    label: "All threads",
+    short: "All threads",
+    description:
+      "Scan in T3 Code Mobile to see every project and thread, run agents, edit files and review changes on this machine. Direct terminal access and pairing administration are off.",
   },
 };
 
@@ -120,7 +167,7 @@ class PairingSettingsRequestError extends Error {}
 /** Calls this window's own server, on the same connection voice input uses. */
 async function accessRequest<T>(
   path: string,
-  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean; peerPairing?: boolean },
+  init?: { method: "POST"; body?: unknown; settingsPairing?: boolean },
 ) {
   const connection = await primaryVoiceConnection();
   const response = await fetch(new URL(path, connection.httpBaseUrl), {
@@ -133,7 +180,8 @@ async function accessRequest<T>(
     },
     ...(init ? { body: JSON.stringify(init.body ?? {}) } : {}),
     credentials: "include",
-    ...(init?.settingsPairing || init?.peerPairing ? { redirect: "error", cache: "no-store" } : {}),
+    redirect: "error",
+    cache: "no-store",
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
@@ -185,7 +233,7 @@ export function endpointHost(httpBaseUrl: string) {
 export function useHostAccess() {
   const isDesktop = typeof window !== "undefined" && !!window.desktopBridge;
   const config = useServerConfig();
-  const endpoints: ReadonlyArray<ServerDirectEndpoint> = config?.directEndpoints ?? EMPTY_ENDPOINTS;
+  const advertised = config?.directEndpoints ?? EMPTY_ENDPOINTS;
   const { confirm, confirmDialog } = useConfirm();
   const queryClient = useQueryClient();
   const polling = {
@@ -204,6 +252,33 @@ export function useHostAccess() {
   });
   const tailscale: TailscaleStatus | null = tailscaleQuery.data ?? null;
   const tailscaleLoading = isDesktop && tailscaleQuery.isPending;
+  const serve = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      const change = window.desktopBridge?.setTailscaleServeEnabled;
+      if (!change) throw new Error("This version of Tabs cannot manage Tailscale.");
+      await queryClient.cancelQueries({ queryKey: HOST_QUERY_KEYS.tailscale });
+      return change(enabled);
+    },
+    onSuccess(result) {
+      queryClient.setQueryData<TailscaleStatus>(
+        HOST_QUERY_KEYS.tailscale,
+        (current) => current && { ...current, serve: result },
+      );
+      if (result.enabled && result.endpointUrl) chooseAddress(result.endpointUrl);
+    },
+    onError() {
+      void refetchTailscale();
+    },
+  });
+  const serveUrl =
+    !tailscaleQuery.isError && tailscale?.serve?.enabled ? tailscale.serve.endpointUrl : null;
+  const endpoints = useMemo<readonly ServerDirectEndpoint[]>(
+    () =>
+      serveUrl && !advertised.some((entry) => entry.httpBaseUrl === serveUrl)
+        ? [{ kind: "tailnet", httpBaseUrl: serveUrl }, ...advertised]
+        : advertised,
+    [advertised, serveUrl],
+  );
 
   const openTailscaleDownload = useCallback(() => {
     window.desktopBridge?.openExternal(TAILSCALE_DOWNLOAD_URL);
@@ -215,6 +290,7 @@ export function useHostAccess() {
   const [endpointUrl, setEndpointUrl] = useState<string | null>(null);
   const chosen =
     endpoints.find((entry) => entry.httpBaseUrl === endpointUrl)?.httpBaseUrl ??
+    endpoints.find((entry) => entry.kind === "tailnet")?.httpBaseUrl ??
     endpoints[0]?.httpBaseUrl ??
     null;
 
@@ -245,7 +321,7 @@ export function useHostAccess() {
           ? "Install Tailscale to make a private network between your own devices, then start Tabs on it."
           : off
             ? "Tailscale is turned off. Turn it on, then Tabs can share this Mac over it."
-            : "This server only listens on this machine. Start it on your network or Tailscale to share it.",
+            : "Use a private Tailscale address so your other devices can reach Tabs.",
         action,
       };
     }
@@ -286,7 +362,17 @@ export function useHostAccess() {
   }, []);
   const linksQuery = useQuery({
     queryKey: HOST_QUERY_KEYS.pairingLinks,
-    queryFn: () => accessRequest<PairingLink[]>("/api/auth/pairing-links"),
+    queryFn: async () => {
+      const rows = await accessRequest<PairingLink[]>("/api/auth/pairing-links");
+      // Avoid retaining the one-time secrets returned by the access API in the query cache.
+      return rows.map(({ id, scopes, label, createdAt, expiresAt }) => ({
+        id,
+        ...(scopes ? { scopes } : {}),
+        ...(label ? { label } : {}),
+        createdAt,
+        expiresAt,
+      }));
+    },
     retry: false,
     ...polling,
   });
@@ -297,6 +383,27 @@ export function useHostAccess() {
     ...polling,
   });
   const links = linksQuery.data ?? EMPTY_LINKS;
+  const validFresh =
+    fresh &&
+    fresh.address === chosen &&
+    !linksQuery.isError &&
+    links.some(
+      (link) =>
+        link.id === fresh.id &&
+        (!isPhoneLevel(fresh.level) || matchesPhoneGrant(fresh.level, link.scopes)),
+    )
+      ? fresh
+      : null;
+  // Discard the secret when the grant disappears or its address goes away.
+  if (fresh && !validFresh) setFresh(null);
+  useEffect(() => {
+    if (!validFresh) return;
+    const timer = window.setTimeout(
+      () => setFresh((code) => (code === validFresh ? null : code)),
+      Math.max(0, Date.parse(validFresh.expiresAt) - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [validFresh]);
   const clients = clientsQuery.data ?? EMPTY_CLIENTS;
   const loaded = !linksQuery.isPending && !clientsQuery.isPending;
   const loadErrorRaw = clientsQuery.error ?? linksQuery.error;
@@ -329,16 +436,21 @@ export function useHostAccess() {
     async (level: HostAccessLevel, label?: string) => {
       if (!chosen || creatingRef.current || (level !== "standard" && !isDesktop)) return;
       if (level === "peer-management" && directPeerOrigin(chosen) === null) return;
+      if (isPhoneLevel(level) && !chosen.startsWith("https://")) return;
       creatingRef.current = true;
       setCreating(level);
       try {
         const trimmed = label?.trim();
-        const result = await accessRequest<{ credential: string; expiresAt: string }>(
+        const result = await accessRequest<{ id: string; credential: string; expiresAt: string }>(
           "/api/auth/pairing-token",
           {
             method: "POST",
-            body:
-              level === "settings"
+            body: isPhoneLevel(level)
+              ? {
+                  scopes: PHONE_GRANTS[level],
+                  label: trimmed || (level === "phone-all" ? "T3 Code Mobile" : "Phone"),
+                }
+              : level === "settings"
                 ? { scopes: DIRECT_SETTINGS_PAIRING_SCOPES, label: "Desktop settings access" }
                 : level === "peer-management"
                   ? {
@@ -349,24 +461,44 @@ export function useHostAccess() {
                     ? { label: trimmed }
                     : {},
             settingsPairing: level === "settings",
-            peerPairing: level === "peer-management",
           },
         );
+        await refresh();
+        if (isPhoneLevel(level)) {
+          const query = queryClient.getQueryState<readonly PairingLink[]>(
+            HOST_QUERY_KEYS.pairingLinks,
+          );
+          const issued = query?.data?.find((link) => link.id === result.id);
+          if (query?.status !== "success" || !matchesPhoneGrant(level, issued?.scopes)) {
+            // Never display a credential that a different server issued with broader access.
+            await accessRequest("/api/auth/pairing-links/revoke", {
+              method: "POST",
+              body: { id: result.id },
+            });
+            await refresh();
+            throw new Error(
+              "Could not verify phone access. Check the server version and try again.",
+            );
+          }
+        }
         setFresh({
+          id: result.id,
           level,
           address: chosen,
           credential: result.credential,
-          url: level === "standard" ? buildPairingLinkUrl(chosen, result.credential) : null,
+          url:
+            level === "standard" || isPhoneLevel(level)
+              ? buildPairingLinkUrl(chosen, result.credential)
+              : null,
           expiresAt: result.expiresAt,
           madeAt: Date.now(),
         });
-        void refresh();
       } catch (error) {
         if (level === "settings" && !(error instanceof PairingSettingsRequestError)) {
           fail("Could not make a desktop code", new Error("Try again on the owning desktop."));
         } else {
           fail(
-            level === "standard"
+            level === "standard" || isPhoneLevel(level)
               ? "Could not make a pairing link"
               : "Could not make a desktop code",
             error,
@@ -377,7 +509,7 @@ export function useHostAccess() {
         setCreating(null);
       }
     },
-    [chosen, isDesktop, refresh],
+    [chosen, isDesktop, queryClient, refresh],
   );
 
   const revokeLink = useCallback(
@@ -386,6 +518,7 @@ export function useHostAccess() {
       markRevoking(id, true);
       try {
         await accessRequest("/api/auth/pairing-links/revoke", { method: "POST", body: { id } });
+        setFresh((previous) => (previous?.id === id ? null : previous));
         await refresh();
         toastManager.add({ type: "success", title: "Pairing link revoked" });
       } catch (error) {
@@ -444,7 +577,7 @@ export function useHostAccess() {
   const { updateSettings } = useUpdateSettings();
   const linkedSupported = config?.environment.capabilities.peerLinks === true;
   const linkedQuery = useQuery({
-    queryKey: HOST_QUERY_KEYS.peerLinks,
+    queryKey: useMachineQueryKey(HOST_QUERY_KEYS.peerLinks),
     queryFn: () => listPeerLinks(),
     enabled: linkedSupported,
     retry: false,
@@ -519,10 +652,18 @@ export function useHostAccess() {
     chooseAddress,
     reach,
     tailscale,
+    canManageServe: Boolean(
+      isDesktop && window.desktopBridge?.setTailscaleServeEnabled && tailscale?.running,
+    ),
+    serveBusy: serve.isPending,
+    serveError: serve.isError
+      ? "Could not change private access. Check Tailscale and try again."
+      : tailscale?.serve?.error,
+    setServeEnabled: serve.mutate,
     tailscaleChecking: tailscaleQuery.isFetching,
     recheckTailscale,
     revoking,
-    fresh,
+    fresh: validFresh,
     creating,
     createPairing,
     links,

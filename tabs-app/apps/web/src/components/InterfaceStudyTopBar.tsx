@@ -1,3 +1,4 @@
+import { CustomerProfileSwitcher } from "./CustomerProfileSwitcher";
 import { WorkspaceToolActions } from "./WorkspaceToolActions";
 import { TeammateDock } from "./teammates/TeammateDock";
 import { TabsBrandMark } from "./TabsBrandMark";
@@ -591,6 +592,7 @@ export const InterfaceStudyTopBar = memo(function InterfaceStudyTopBar(
           className="flex min-w-0 max-w-full items-center empty:hidden"
         />
         {props.issuesControl}
+        <CustomerProfileSwitcher />
 
         {/* Quick Search */}
         <button

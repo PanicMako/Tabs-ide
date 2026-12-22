@@ -21,6 +21,7 @@ import {
 import {
   endpointHost,
   endpointLabel,
+  isPhoneLevel,
   useHostAccess,
   type HostAccess,
   type HostAccessLevel,
@@ -85,7 +86,7 @@ function ringInfo(host: HostAccess, id: RingId): RingInfo {
       ? "Tailscale is not installed on this Mac. It adds a private address that works anywhere."
       : !t.running
         ? "Tailscale is installed but turned off. Turn it on, then check again."
-        : "Tailscale is on, but Tabs has no Tailscale address yet. Restart Tabs on your Tailscale network, then check again.",
+        : "Tailscale is running. Enable private access to give Tabs a secure address for this session.",
   };
 }
 
@@ -97,12 +98,15 @@ function ringSummary(host: HostAccess) {
 }
 
 /** Settings, Remote Machines, This Mac: how far this Mac reaches, who may pair, who is paired. */
-export function ThisMacAccess() {
+export function ThisMacAccess({ initialPhone = false }: { initialPhone?: boolean }) {
   const [selected, setSelected] = useState<RingId | null>(null);
-  const [requestedLevel, setLevel] = useState<HostAccessLevel>("standard");
+  const [requestedLevel, setLevel] = useState<HostAccessLevel>(
+    initialPhone ? "phone-shared" : "standard",
+  );
   const scope = useId();
   const host = useHostAccess();
   const level = host.isDesktop ? requestedLevel : "standard";
+  const phone = isPhoneLevel(level);
   const chosenEndpoint = host.endpoints.find((e) => e.httpBaseUrl === host.chosen);
   const chosenKind = chosenEndpoint?.kind;
   const focus: RingId =
@@ -345,26 +349,72 @@ export function ThisMacAccess() {
           </div>
 
           <div className="space-y-10">
-            <section className="space-y-4" aria-labelledby={`${scope}-pair`}>
+            <section className="@container/pair space-y-4" aria-labelledby={`${scope}-pair`}>
               <div className="space-y-1">
                 <h2 id={`${scope}-pair`} className="text-[17px]" style={sectionFont}>
-                  Pair a device
+                  {phone ? "Pair a phone" : "Pair a device"}
                 </h2>
-                <Hint>Make a one-time pairing code, then enter it on the other device.</Hint>
+                <Hint>
+                  Pairing grants access to this machine only. Other computers stay separate.
+                </Hint>
               </div>
+              {host.isDesktop ? (
+                <SegmentedControl
+                  aria-label="Device to pair"
+                  value={phone ? "phone" : "computer"}
+                  onValueChange={(device) => {
+                    if ((device === "phone") !== phone) {
+                      setLevel(device === "phone" ? "phone-shared" : "standard");
+                    }
+                  }}
+                  options={[
+                    { value: "computer", label: "Computer", disabled: host.creating !== null },
+                    { value: "phone", label: "Phone", disabled: host.creating !== null },
+                  ]}
+                />
+              ) : null}
+              {phone || host.chosen ? (
+                <AccessLevelPicker
+                  value={level}
+                  onChange={setLevel}
+                  isDesktop={host.isDesktop}
+                  disabled={host.creating !== null}
+                />
+              ) : null}
+              {host.canManageServe || host.tailscale?.serve?.enabled ? (
+                <div className="space-y-2 border-t pt-3">
+                  <Hint>
+                    Private access uses Tailscale HTTPS on port 13773 until you quit Tabs. Devices
+                    allowed by your tailnet can see the sign-in page and basic machine information.
+                    Each device still needs its own pairing code.
+                  </Hint>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={host.serveBusy || host.creating !== null}
+                    aria-busy={host.serveBusy}
+                    onClick={() => host.setServeEnabled(!host.tailscale?.serve?.enabled)}
+                  >
+                    {host.serveBusy ? (
+                      <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
+                    ) : null}
+                    {host.tailscale?.serve?.enabled
+                      ? "Turn off private access"
+                      : "Enable private access"}
+                  </Button>
+                  {host.serveError ? (
+                    <Hint role="alert" tone="error">
+                      {host.serveError}
+                    </Hint>
+                  ) : null}
+                </div>
+              ) : null}
               {host.chosen ? (
                 <>
                   <PairAddress host={host} />
-                  <AccessLevelPicker
-                    value={level}
-                    onChange={setLevel}
-                    isDesktop={host.isDesktop}
-                    disabled={host.creating !== null}
-                  />
-                  <PairingPanel host={host} level={level} />
-                  <WaitingLinks host={host} />
+                  <PairingPanel key={level} host={host} level={level} />
                 </>
-              ) : (
+              ) : !host.canManageServe ? (
                 <div className="space-y-2 border-t pt-3">
                   <div className="text-[14px] text-foreground" style={rowFont}>
                     {host.reach.title}
@@ -376,7 +426,8 @@ export function ThisMacAccess() {
                     </Button>
                   ) : null}
                 </div>
-              )}
+              ) : null}
+              <WaitingLinks host={host} />
             </section>
 
             <section className="space-y-1" aria-labelledby={`${scope}-devices`}>

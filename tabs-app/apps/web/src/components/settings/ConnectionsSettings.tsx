@@ -1,3 +1,6 @@
+import { PERSONAL_PROFILE_ID } from "~/connection/customerProfiles";
+import { useCustomerProfiles } from "~/state/customerProfiles";
+import { CustomerProfileSwitcher } from "../CustomerProfileSwitcher";
 import { OrbitGroup } from "../ui/orbit-group";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopSshPasswordPromptRequest } from "@tabs/contracts";
@@ -71,6 +74,18 @@ interface TailscaleStatus {
 }
 
 export function ConnectionsSettings() {
+  if (useCustomerProfiles().activeId !== PERSONAL_PROFILE_ID) {
+    return (
+      <div className="space-y-3 text-sm">
+        <p>Switch to Personal to manage connections and phone access.</p>
+        <CustomerProfileSwitcher />
+      </div>
+    );
+  }
+  return <PersonalConnectionsSettings />;
+}
+
+function PersonalConnectionsSettings() {
   const isDesktop = typeof window !== "undefined" && !!window.desktopBridge;
   const { confirm, confirmDialog } = useConfirm();
   const [tailscaleStatus, setTailscaleStatus] = useState<TailscaleStatus>({
@@ -609,7 +624,6 @@ export function ConnectionsSettings() {
                         onClick={async () => {
                           setRemovingEnvironmentId(connection.environmentId);
                           try {
-                            disconnectEnvironmentApi(connection.environmentId);
                             await removeManualConnection(connection.environmentId);
                             setSavedConnections(await listManualConnections());
                             setConnectedIds(new Set(connectedEnvironmentIds()));

@@ -843,7 +843,12 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                           }
                         />
                       ) : null}
-                      {activeSettingsSection === "connections" ? <RemoteMachinesSettings /> : null}
+                      {activeSettingsSection === "connections" ? (
+                        <RemoteMachinesSettings
+                          key={reveal?.key ?? "connections"}
+                          showProfiles={reveal?.id === "customer-profiles"}
+                        />
+                      ) : null}
                       {activeSettingsSection === "documentation" ? (
                         <DocumentationSettings onOpenSettingsSection={openSettingsSection} />
                       ) : null}

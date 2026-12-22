@@ -15,6 +15,14 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/unstable/http";
 import { useMemo, useSyncExternalStore } from "react";
 
+import {
+  getCustomerProfiles,
+  machineAllowed,
+  ProfileMachineError,
+  requireMachineAllowed,
+  subscribeCustomerProfiles,
+  withMachineAccess,
+} from "../connection/customerProfiles";
 import { bindConnectedRemoteEnvironment } from "../connection/environmentApiRegistry";
 import {
   invalidateManualConnectionHttpAccess,
@@ -52,11 +60,14 @@ const decodeChoice = Schema.decodeUnknownSync(Choice);
 const encodeChoice = Schema.encodeSync(Choice);
 
 const STORAGE_KEY = "tabs:remote-voice-destination:v1";
+const excludedRevision = "excluded";
 const listeners = new Set<() => void>();
 const readChoice = () => window.localStorage.getItem(STORAGE_KEY);
 export function readVoiceDestinationRevision() {
   try {
-    return readChoice();
+    const raw = readChoice();
+    const destination = destinationFromChoice(raw);
+    return destination && !machineAllowed(destination.environmentId) ? excludedRevision : raw;
   } catch {
     return null;
   }
@@ -64,25 +75,30 @@ export function readVoiceDestinationRevision() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+  const unsubscribeProfile = subscribeCustomerProfiles(listener);
   const onStorage = (event: StorageEvent) => {
     if (event.key === STORAGE_KEY || event.key === null) listener();
   };
   window.addEventListener("storage", onStorage);
   return () => {
+    unsubscribeProfile();
     listeners.delete(listener);
     window.removeEventListener("storage", onStorage);
   };
 }
 
 export function chooseRemoteVoiceDestination(destination: RemoteVoiceDestination | null) {
+  if (destination) requireMachineAllowed(destination.environmentId);
   window.localStorage.setItem(STORAGE_KEY, encodeChoice({ id: crypto.randomUUID(), destination }));
   for (const listener of listeners) listener();
 }
 
 export function prepareRemoteVoiceApproval(destination: RemoteVoiceDestination) {
+  requireMachineAllowed(destination.environmentId);
+  const profile = getCustomerProfiles();
   const previous = readChoice();
   return () => {
-    if (readChoice() !== previous) return false;
+    if (getCustomerProfiles() !== profile || readChoice() !== previous) return false;
     chooseRemoteVoiceDestination(destination);
     return true;
   };
@@ -94,19 +110,25 @@ function destinationFromChoice(raw: string | null) {
 
 export function readRemoteVoiceDestination() {
   try {
-    return destinationFromChoice(readChoice());
+    const destination = destinationFromChoice(readChoice());
+    return destination && machineAllowed(destination.environmentId) ? destination : null;
   } catch {
     return null;
   }
 }
 
 export function useRemoteVoiceDestination() {
+  return useRemoteVoiceDestinationState().destination;
+}
+
+export function useRemoteVoiceDestinationState() {
   const raw = useVoiceDestinationRevision();
   return useMemo(() => {
+    if (raw === excludedRevision) return { destination: null, excluded: true };
     try {
-      return destinationFromChoice(raw);
+      return { destination: destinationFromChoice(raw), excluded: false };
     } catch {
-      return null;
+      return { destination: null, excluded: false };
     }
   }, [raw]);
 }
@@ -120,7 +142,13 @@ type RemoteConnection = NonNullable<ReturnType<typeof bindConnectedRemoteEnviron
 const unavailable = (message: string) =>
   new VoiceTranscriptionError({ code: "unavailable", message });
 
+const excludedDestination = () =>
+  unavailable(
+    "This profile excludes the transcription machine. Choose another audio destination in Voice settings.",
+  );
+
 export function requireRemoteVoiceConnection(environmentId: EnvironmentId): RemoteConnection {
+  if (!machineAllowed(environmentId)) throw excludedDestination();
   const connection = bindConnectedRemoteEnvironment(environmentId);
   if (!connection) throw unavailable("Connect to the transcription environment in Workspaces.");
   return connection;
@@ -128,6 +156,25 @@ export function requireRemoteVoiceConnection(environmentId: EnvironmentId): Remo
 
 /** Preparing or inspecting a destination sends only metadata. */
 export async function prepareRemoteVoiceConnection(
+  environmentId: EnvironmentId,
+  connection: RemoteConnection,
+  signal: AbortSignal,
+) {
+  try {
+    return await withMachineAccess(environmentId, (profileSignal) =>
+      verifyRemoteVoiceConnection(
+        environmentId,
+        connection,
+        AbortSignal.any([profileSignal, signal]),
+      ),
+    );
+  } catch (error) {
+    if (error instanceof ProfileMachineError) throw excludedDestination();
+    throw error;
+  }
+}
+
+async function verifyRemoteVoiceConnection(
   environmentId: EnvironmentId,
   connection: RemoteConnection,
   signal: AbortSignal,
@@ -179,9 +226,15 @@ export function bindVoiceRecordingDestination() {
     throw unavailable("Review the transcription destination in Settings → Labs → Voice input.");
   }
   const connection = destination ? requireRemoteVoiceConnection(destination.environmentId) : null;
+  let invalidated = false;
   const isCurrent = () => {
     try {
-      return readChoice() === raw && (!connection || connection.isCurrent());
+      return (
+        !invalidated &&
+        readChoice() === raw &&
+        (!destination || machineAllowed(destination.environmentId)) &&
+        (!connection || connection.isCurrent())
+      );
     } catch {
       return false;
     }
@@ -190,6 +243,7 @@ export function bindVoiceRecordingDestination() {
     const controller = new AbortController();
     const check = () => {
       if (isCurrent()) return;
+      invalidated = true;
       release();
       controller.abort(new DOMException("The transcription destination changed.", "AbortError"));
       onInvalidated?.();

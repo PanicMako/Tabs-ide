@@ -1,3 +1,4 @@
+import { projectScopeAtom, useMachineQueryKey } from "~/state/customerProfiles";
 import { useAtomValue } from "@effect/atom-react";
 import { repositoryGroupingKeyOf } from "@tabs/contracts";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +14,7 @@ import {
 import { environmentKind } from "~/connection/environmentKind";
 import { listManualConnections } from "~/connection/manualConnections";
 import { projectsAtom, threadsAtom } from "~/state/threads";
+import { tagVisibleThreadsAtom } from "~/state/threadVisibility";
 import type { Project, Thread } from "~/types";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { toastManager } from "~/components/ui/toast";
@@ -52,7 +54,8 @@ function listedThreads(threads: readonly Thread[]): Thread[] {
   );
 }
 
-function threadTime(thread: Thread): number {
+function threadTime(thread: Thread | undefined): number {
+  if (!thread) return 0;
   return new Date(thread.updatedAt ?? thread.createdAt).getTime() || 0;
 }
 
@@ -64,12 +67,14 @@ export function useFleet(): {
   readonly loaded: boolean;
 } {
   const projects = useAtomValue(projectsAtom);
+  const scope = useAtomValue(projectScopeAtom);
   const allThreads = useAtomValue(threadsAtom);
+  const visibleThreads = useAtomValue(tagVisibleThreadsAtom);
   const errors = useAtomValue(remoteEnvironmentConnectionErrorsAtom);
   const [revision, setRevision] = useState(0);
   useEffect(() => onEnvironmentApiRegistryEvent(() => setRevision((value) => value + 1)), []);
   const saved = useQuery({
-    queryKey: ["manualConnections"],
+    queryKey: useMachineQueryKey(["manualConnections"]),
     queryFn: () => listManualConnections(),
   });
 
@@ -77,7 +82,9 @@ export function useFleet(): {
     void revision;
     const connected = new Set(connectedEnvironmentIds());
     const primaryId = getPrimaryEnvironmentId();
-    const threads = listedThreads(allThreads);
+    const threads = listedThreads(visibleThreads);
+    // Keep load estimates accurate without listing the titles of hidden conversations.
+    const working = listedThreads(allThreads).filter(threadIsWorking);
     const build = (
       environmentId: string,
       label: string,
@@ -101,7 +108,7 @@ export function useFleet(): {
         platform: config?.environment.platform?.os ?? null,
         projects: projects.filter((project) => project.environmentId === environmentId),
         threads: own,
-        working: own.filter(threadIsWorking),
+        working: working.filter((thread) => thread.environmentId === environmentId),
         attention: own.filter(threadNeedsAttention),
       };
     };
@@ -113,11 +120,12 @@ export function useFleet(): {
     }
     // A connected machine that is not in the saved list (for example a linked peer) still counts.
     for (const id of connected) {
+      if (!scope.allowsEnvironment(id)) continue;
       if (machines.some((machine) => machine.environmentId === id)) continue;
       machines.push(build(id, "Machine", null, false));
     }
     return { machines, threads, projects, loaded: true };
-  }, [allThreads, projects, errors, revision, saved.data]);
+  }, [allThreads, visibleThreads, projects, errors, revision, saved.data, scope]);
 }
 
 export interface ProjectAcrossMachines {
@@ -162,7 +170,7 @@ export function groupProjects(machines: readonly FleetMachine[]): ProjectAcrossM
         threads,
       };
     })
-    .toSorted((a, b) => (threadTime(b.threads[0]!) || 0) - (threadTime(a.threads[0]!) || 0));
+    .toSorted((a, b) => threadTime(b.threads[0]) - threadTime(a.threads[0]));
 }
 
 export function useOpenThread() {

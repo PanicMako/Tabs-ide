@@ -8,6 +8,7 @@ import {
   AuthPeerManageScope,
   AuthPeerOperateScope,
   AuthPeerPairClientScope,
+  AuthPhoneSharedThreadsScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthReviewWriteScope,
@@ -26,6 +27,12 @@ import {
   EnvironmentScopeRequiredError,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
+  PEER_RECEIVE_THREADS_PATH,
+  PEER_RECEIVE_THREAD_ACTION_PATH,
+  PEER_RECEIVE_THREAD_HISTORY_PATH,
+  PEER_RECEIVE_THREAD_ITEM_PATH,
+  PEER_RECEIVE_THREAD_PATH,
+  PEER_RECEIVE_THREAD_STREAM_PATH,
 } from "@tabs/contracts";
 import type { AuthEnvironmentScope, DpopFailureReason } from "@tabs/contracts";
 import { parseAllowedOAuthScope } from "@tabs/shared/oauthScope";
@@ -34,6 +41,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Cookies from "effect/unstable/http/Cookies";
 import * as HttpEffect from "effect/unstable/http/HttpEffect";
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
@@ -203,11 +211,43 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
   return session;
 });
 
+// Keep the phone grant closed to future authenticated endpoints by default,
+// including endpoints (such as WebSocket tickets) without a scope of their own.
+const phoneReadEndpoints = new Set<string>([
+  PEER_RECEIVE_THREADS_PATH,
+  PEER_RECEIVE_THREAD_PATH,
+  PEER_RECEIVE_THREAD_STREAM_PATH,
+  PEER_RECEIVE_THREAD_HISTORY_PATH,
+  PEER_RECEIVE_THREAD_ITEM_PATH,
+]);
+
+function browserRequestUrl(request: HttpServerRequest.HttpServerRequest) {
+  // Tailscale Serve preserves the public Host (including a custom HTTPS port)
+  // and supplies X-Forwarded-Proto to the HTTP listener on loopback.
+  if (request.source instanceof Request && request.headers["x-forwarded-proto"] === undefined) {
+    return new URL(request.source.url);
+  }
+  return Option.getOrUndefined(HttpServerRequest.toURL(request));
+}
+
+function isAllowedPhoneRequest(request: HttpServerRequest.HttpServerRequest, path: string) {
+  if (request.method === "GET") {
+    if (!phoneReadEndpoints.has(path)) return false;
+  } else if (request.method !== "POST" || path !== PEER_RECEIVE_THREAD_ACTION_PATH) {
+    return false;
+  }
+  const site = request.headers["sec-fetch-site"];
+  if (site !== undefined && site !== "same-origin") return false;
+  const origin = request.headers.origin;
+  if (origin === undefined) return request.method === "GET";
+  return origin === browserRequestUrl(request)?.origin;
+}
+
 export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    return (httpEffect) =>
+    return (httpEffect, options) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const startTime = yield* Clock.currentTimeNanos;
@@ -222,6 +262,14 @@ export const layerAuthenticatedAuth = Layer.effect(
             failEnvironmentInternal("internal_error", error),
           ),
         );
+        if (
+          session.scopes.includes(AuthPhoneSharedThreadsScope) &&
+          (session.method !== "browser-session-cookie" ||
+            session.scopes.length !== 1 ||
+            !isAllowedPhoneRequest(request, options.endpoint.path))
+        ) {
+          return yield* failEnvironmentAuthInvalid("invalid_credential");
+        }
         const endTime = yield* Clock.currentTimeNanos;
         const handler = httpEffect.pipe(
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {
@@ -253,7 +301,7 @@ export const layer = HttpApiBuilder.group(
             const result = yield* serverAuth.getSessionState(request);
             const credential = EnvironmentAuth.selectRequestCredential(
               request,
-              sessions.cookieName,
+              sessions,
               undefined,
             );
             if (
@@ -283,23 +331,32 @@ export const layer = HttpApiBuilder.group(
               deriveAuthClientMetadata({ request }),
             );
             const cookieName = result.cookieName ?? sessions.cookieName;
-            const selectedCookie = yield* Effect.fromResult(
+            const secure = browserRequestUrl(request)?.protocol === "https:";
+            let sessionCookies = yield* Effect.fromResult(
               Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
                 expires: DateTime.toDate(result.response.expiresAt),
                 httpOnly: true,
+                secure,
                 path: "/",
                 sameSite: "lax",
               }),
             ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
-            const sessionCookies = result.expireNormalCookie
-              ? yield* Effect.fromResult(
-                  Cookies.expireCookie(selectedCookie, sessions.cookieName, {
-                    httpOnly: true,
-                    path: "/",
-                    sameSite: "lax",
-                  }),
-                ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
-              : selectedCookie;
+            const expire = (name: string) =>
+              Effect.fromResult(
+                Cookies.expireCookie(sessionCookies, name, {
+                  httpOnly: true,
+                  secure,
+                  path: "/",
+                  sameSite: "lax",
+                }),
+              ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
+            if (result.expireNormalCookie) sessionCookies = yield* expire(sessions.cookieName);
+            if (
+              cookieName !== sessions.phoneCookieName &&
+              request.cookies[sessions.phoneCookieName] !== undefined
+            ) {
+              sessionCookies = yield* expire(sessions.phoneCookieName);
+            }
 
             yield* HttpEffect.appendPreResponseHandler((_request, response) =>
               Effect.succeed(HttpServerResponse.mergeCookies(response, sessionCookies)),
@@ -420,9 +477,16 @@ export const layer = HttpApiBuilder.group(
             const delegatedScopes = args.payload.scopes ?? AuthStandardClientScopes;
             if (
               delegatedScopes.length === 0 ||
-              new Set<AuthEnvironmentScope>(delegatedScopes).size !== delegatedScopes.length
+              new Set<AuthEnvironmentScope>(delegatedScopes).size !== delegatedScopes.length ||
+              (delegatedScopes.includes(AuthPhoneSharedThreadsScope) &&
+                delegatedScopes.length !== 1)
             ) {
               return yield* failEnvironmentInvalidRequest("invalid_scope");
+            }
+            if (delegatedScopes.includes(AuthPhoneSharedThreadsScope)) {
+              yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+              yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+              return yield* serverAuth.issuePairingCredential(args.payload);
             }
             for (const delegatedScope of delegatedScopes) {
               // Existing access administrators already have peer management authority.

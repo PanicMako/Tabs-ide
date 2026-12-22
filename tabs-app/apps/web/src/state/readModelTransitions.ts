@@ -1,9 +1,10 @@
 import { threadUsageLimit } from "@tabs/client-runtime/state/usage-limit-recovery";
 import { threadModelHistory } from "@tabs/client-runtime/state/thread-model-history";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import {
-  type EnvironmentId,
-  type ProjectId,
+  EnvironmentId,
+  ProjectId,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledCount,
@@ -25,6 +26,7 @@ import {
 } from "@tabs/contracts";
 import { resolveModelSlugForProvider } from "@tabs/shared/model";
 import { supersededAssistantReplies } from "@tabs/shared/orchestrationV2Timeline";
+import { legacySocketOrigin } from "../connection/legacySocket";
 import { formatSavedThreadTitle } from "../truncateTitle";
 import { type ChatMessage, type Project, type Thread, type QueuedRunItem } from "../types";
 import {
@@ -66,11 +68,24 @@ export interface EnvironmentSnapshotMeta {
   initialized: boolean;
 }
 
+const SavedProjectLayout = Schema.Array(
+  Schema.Struct({ environmentId: EnvironmentId, id: ProjectId, expanded: Schema.Boolean }),
+);
+
+interface OfflineProjectPosition {
+  index: number;
+  environmentId: EnvironmentId;
+  id: ProjectId;
+  expanded: boolean;
+}
+
 export interface AppState {
   projects: Project[];
   threads: Thread[];
   threadsHydrated: boolean;
   environmentSnapshots?: Record<string, EnvironmentSnapshotMeta> | undefined;
+  /** Layout only. Offline projects have no live rows, paths or conversation data. */
+  offlineProjectPositions?: readonly OfflineProjectPosition[] | undefined;
 }
 
 const PERSISTED_STATE_KEY = "tabs:renderer-state:v9";
@@ -93,37 +108,64 @@ const initialState: AppState = {
   threadsHydrated: false,
 };
 const persistedExpandedProjectKeys = new Set<string>();
-const persistedProjectOrderKeys: string[] = [];
+const persistedProjectOrder = new Map<string, number>();
 
 function persistedProjectKey(environmentId: EnvironmentId | undefined, cwd: string): string {
   return JSON.stringify([environmentId ?? "legacy", cwd]);
+}
+
+function persistedProjectIndex(project: Pick<Project, "environmentId" | "cwd">) {
+  return (
+    persistedProjectOrder.get(persistedProjectKey(project.environmentId, project.cwd)) ??
+    persistedProjectOrder.get(project.cwd)
+  );
+}
+
+function initialProjectExpansion(environmentId: EnvironmentId | undefined, cwd: string): boolean {
+  const scoped = persistedProjectKey(environmentId, cwd);
+  if (persistedProjectOrder.has(scoped)) return persistedExpandedProjectKeys.has(scoped);
+  if (persistedProjectOrder.has(cwd)) return persistedExpandedProjectKeys.has(cwd);
+  return true;
 }
 
 // ── Persist helpers ──────────────────────────────────────────────────
 
 export function readPersistedAppState(): AppState {
   if (typeof window === "undefined") return initialState;
+  persistedExpandedProjectKeys.clear();
+  persistedProjectOrder.clear();
   try {
     const raw =
       window.localStorage.getItem(PERSISTED_STATE_KEY) ??
       window.localStorage.getItem("tabs:renderer-state:v8");
     if (!raw) return initialState;
     const parsed = JSON.parse(raw) as {
+      projectLayout?: unknown;
       expandedProjectCwds?: string[];
       projectOrderCwds?: string[];
       expandedProjectKeys?: string[];
       projectOrderKeys?: string[];
     };
-    persistedExpandedProjectKeys.clear();
-    persistedProjectOrderKeys.length = 0;
+    if (Schema.is(SavedProjectLayout)(parsed.projectLayout)) {
+      const positions = parsed.projectLayout.map(({ environmentId, id, expanded }, index) => ({
+        environmentId,
+        id,
+        expanded,
+        index,
+      }));
+      return positions.length
+        ? { ...initialState, offlineProjectPositions: positions }
+        : initialState;
+    }
+    // Older layouts were keyed by directory. Resolve them as machines first connect.
     for (const key of parsed.expandedProjectKeys ?? parsed.expandedProjectCwds ?? []) {
       if (typeof key === "string" && key.length > 0) {
         persistedExpandedProjectKeys.add(key);
       }
     }
     for (const key of parsed.projectOrderKeys ?? parsed.projectOrderCwds ?? []) {
-      if (typeof key === "string" && key.length > 0 && !persistedProjectOrderKeys.includes(key)) {
-        persistedProjectOrderKeys.push(key);
+      if (typeof key === "string" && key.length > 0 && !persistedProjectOrder.has(key)) {
+        persistedProjectOrder.set(key, persistedProjectOrder.size);
       }
     }
     return { ...initialState };
@@ -134,19 +176,48 @@ export function readPersistedAppState(): AppState {
 
 let legacyKeysCleanedUp = false;
 
+function* projectLayoutRows(state: AppState) {
+  const positions = state.offlineProjectPositions ?? [];
+  let liveIndex = 0;
+  let offlineIndex = 0;
+  while (liveIndex < state.projects.length || offlineIndex < positions.length) {
+    const position = positions[offlineIndex];
+    const fromOffline =
+      position &&
+      (position.index <= liveIndex + offlineIndex || liveIndex >= state.projects.length);
+    yield fromOffline ? positions[offlineIndex++]! : state.projects[liveIndex++]!;
+  }
+}
+
 export function persistAppState(state: AppState): void {
   if (typeof window === "undefined") return;
   try {
+    // Keep slots for machines still connecting. A local snapshot may arrive and
+    // be persisted several times before another machine comes back online.
+    const scoped = state.projects.every((project) => project.environmentId !== undefined);
     window.localStorage.setItem(
       PERSISTED_STATE_KEY,
-      JSON.stringify({
-        expandedProjectKeys: state.projects
-          .filter((project) => project.expanded)
-          .map((project) => persistedProjectKey(project.environmentId, project.cwd)),
-        projectOrderKeys: state.projects.map((project) =>
-          persistedProjectKey(project.environmentId, project.cwd),
-        ),
-      }),
+      JSON.stringify(
+        scoped
+          ? {
+              projectLayout: Array.from(
+                projectLayoutRows(state),
+                ({ environmentId, id, expanded }) => ({
+                  environmentId,
+                  id,
+                  expanded,
+                }),
+              ),
+            }
+          : {
+              expandedProjectKeys: state.projects
+                .filter((project) => project.expanded)
+                .map((project) => persistedProjectKey(project.environmentId, project.cwd)),
+              projectOrderKeys: state.projects.map((project) =>
+                persistedProjectKey(project.environmentId, project.cwd),
+              ),
+            },
+      ),
     );
     if (!legacyKeysCleanedUp) {
       legacyKeysCleanedUp = true;
@@ -190,9 +261,6 @@ function mapProjectsFromReadModel(
   const previousOrderByCwd = new Map(
     previous.map((project, index) => [project.cwd, index] as const),
   );
-  const persistedOrderByKey = new Map(
-    persistedProjectOrderKeys.map((key, index) => [key, index] as const),
-  );
   const usePersistedOrder = previous.length === 0;
 
   const mappedProjects = incoming.map((project) => {
@@ -220,13 +288,7 @@ function mapProjectsFromReadModel(
       defaultThreadEnvMode: project.defaultThreadEnvMode ?? existing?.defaultThreadEnvMode ?? null,
       faviconPath: project.faviconPath ?? existing?.faviconPath ?? null,
       projectIcon: project.projectIcon ?? existing?.projectIcon ?? null,
-      expanded:
-        existing?.expanded ??
-        (persistedExpandedProjectKeys.size > 0
-          ? persistedExpandedProjectKeys.has(
-              persistedProjectKey(environmentId, project.workspaceRoot),
-            ) || persistedExpandedProjectKeys.has(project.workspaceRoot)
-          : true),
+      expanded: existing?.expanded ?? initialProjectExpansion(environmentId, project.workspaceRoot),
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
       scripts: project.scripts.map((script) => ({ ...script })),
@@ -237,14 +299,11 @@ function mapProjectsFromReadModel(
     .map((project, incomingIndex) => {
       const previousIndex =
         previousOrderById.get(project.id) ?? previousOrderByCwd.get(project.cwd);
-      const persistedIndex = usePersistedOrder
-        ? (persistedOrderByKey.get(persistedProjectKey(environmentId, project.cwd)) ??
-          persistedOrderByKey.get(project.cwd))
-        : undefined;
+      const persistedIndex = usePersistedOrder ? persistedProjectIndex(project) : undefined;
       const orderIndex =
         previousIndex ??
         persistedIndex ??
-        (usePersistedOrder ? persistedProjectOrderKeys.length : previous.length) + incomingIndex;
+        (usePersistedOrder ? persistedProjectOrder.size : previous.length) + incomingIndex;
       return { project, incomingIndex, orderIndex };
     })
     .toSorted((a, b) => {
@@ -327,25 +386,18 @@ function toLegacyProvider(providerName: string | null): ProviderKind {
   return (providerName ?? "codex") as ProviderKind;
 }
 
-function resolveWsHttpOrigin(): string {
+function resolveWsHttpOrigin(environmentId?: EnvironmentId): string | null {
   if (typeof window === "undefined") return "";
-  let locationWsUrl: string | null = null;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    locationWsUrl = params.get("tabsWsUrl");
-  } catch {
-    locationWsUrl = null;
-  }
+  const directOrigin = legacySocketOrigin(environmentId);
+  if (directOrigin !== undefined) return directOrigin;
   const bridgeWsUrl = window.desktopBridge?.getWsUrl?.();
   const envWsUrl = import.meta.env.VITE_WS_URL as string | undefined;
   const wsCandidate =
-    typeof locationWsUrl === "string" && locationWsUrl.length > 0
-      ? locationWsUrl
-      : typeof bridgeWsUrl === "string" && bridgeWsUrl.length > 0
-        ? bridgeWsUrl
-        : typeof envWsUrl === "string" && envWsUrl.length > 0
-          ? envWsUrl
-          : null;
+    typeof bridgeWsUrl === "string" && bridgeWsUrl.length > 0
+      ? bridgeWsUrl
+      : typeof envWsUrl === "string" && envWsUrl.length > 0
+        ? envWsUrl
+        : null;
   if (!wsCandidate) return window.location.origin;
   try {
     const wsUrl = new URL(wsCandidate);
@@ -357,18 +409,88 @@ function resolveWsHttpOrigin(): string {
   }
 }
 
-function toAttachmentPreviewUrl(rawUrl: string): string {
-  if (rawUrl.startsWith("/")) {
-    return `${resolveWsHttpOrigin()}${rawUrl}`;
-  }
-  return rawUrl;
-}
-
-function attachmentPreviewRoutePath(attachmentId: string): string {
-  return `/attachments/${encodeURIComponent(attachmentId)}`;
+function attachmentPreview(attachmentId: string, environmentId?: EnvironmentId) {
+  const origin = resolveWsHttpOrigin(environmentId);
+  return origin === null
+    ? {}
+    : { previewUrl: `${origin}/attachments/${encodeURIComponent(attachmentId)}` };
 }
 
 // ── Pure state transition functions ────────────────────────────────────
+
+// A shell snapshot replaces only its owner's projects. Keep the positions of other
+// machines in the list, including machines which are still waiting to reconnect.
+function mergeEnvironmentProjects(
+  state: AppState,
+  environmentId: EnvironmentId | undefined,
+  incoming: Project[] | null,
+): Pick<AppState, "projects" | "offlineProjectPositions"> {
+  if (!environmentId) return { projects: incoming ?? [], offlineProjectPositions: undefined };
+  const projects: Project[] = [];
+  const positions = state.offlineProjectPositions ?? [];
+  // First snapshots arrive in arbitrary order. Insert this owner's sorted rows
+  // around the rows already on screen without reordering any of those rows.
+  if (
+    incoming &&
+    persistedProjectOrder.size &&
+    state.projects.length &&
+    !positions.length &&
+    !state.environmentSnapshots?.[environmentId]?.initialized &&
+    !state.projects.some((project) => project.environmentId === environmentId)
+  ) {
+    let next = 0;
+    for (const project of state.projects) {
+      const rank = persistedProjectIndex(project) ?? Infinity;
+      while (
+        next < incoming.length &&
+        (persistedProjectIndex(incoming[next]!) ?? Infinity) < rank
+      ) {
+        projects.push(incoming[next++]!);
+      }
+      projects.push(project);
+    }
+    return { projects: [...projects, ...incoming.slice(next)] };
+  }
+  const pending = new Map(incoming?.map((project) => [project.id, project]));
+  const offline: OfflineProjectPosition[] = [];
+  for (const row of projectLayoutRows(state)) {
+    if (row.environmentId === environmentId && incoming !== null) {
+      const replacement = pending.get(row.id);
+      if (replacement) {
+        projects.push({ ...replacement, expanded: row.expanded });
+        pending.delete(row.id);
+      }
+    } else if ("index" in row || row.environmentId === environmentId) {
+      offline.push({
+        index: projects.length + offline.length,
+        id: row.id,
+        environmentId: "index" in row ? row.environmentId : environmentId,
+        expanded: row.expanded,
+      });
+    } else {
+      projects.push(row);
+    }
+  }
+  return {
+    projects: [...projects, ...pending.values()],
+    offlineProjectPositions: offline.length ? offline : undefined,
+  };
+}
+
+export function removeEnvironmentReadModel(
+  state: AppState,
+  environmentId: EnvironmentId,
+  layout: "retain" | "forget" = "retain",
+): AppState {
+  const environmentSnapshots = { ...state.environmentSnapshots };
+  delete environmentSnapshots[environmentId];
+  return {
+    ...state,
+    ...mergeEnvironmentProjects(state, environmentId, layout === "forget" ? [] : null),
+    threads: state.threads.filter((thread) => thread.environmentId !== environmentId),
+    environmentSnapshots,
+  };
+}
 
 export function syncServerReadModel(
   state: AppState,
@@ -423,7 +545,7 @@ export function syncServerReadModel(
               ? {
                   ...attachment,
                   type: "image" as const,
-                  previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
+                  ...attachmentPreview(attachment.id, environmentId),
                 }
               : {
                   ...attachment,
@@ -482,12 +604,6 @@ export function syncServerReadModel(
         activities: thread.activities.map((activity) => ({ ...activity })),
       };
     });
-  const projects = environmentId
-    ? [
-        ...state.projects.filter((project) => project.environmentId !== environmentId),
-        ...environmentProjects,
-      ]
-    : environmentProjects;
   const threads = environmentId
     ? [
         ...state.threads.filter((thread) => thread.environmentId !== environmentId),
@@ -496,7 +612,7 @@ export function syncServerReadModel(
     : environmentThreads;
   return {
     ...state,
-    projects,
+    ...mergeEnvironmentProjects(state, environmentId, environmentProjects),
     threads,
     threadsHydrated: true,
   };
@@ -669,9 +785,6 @@ function mapProjectsFromV2Shells(
   const previousOrderByCwd = new Map(
     previous.map((project, index) => [project.cwd, index] as const),
   );
-  const persistedOrderByKey = new Map(
-    persistedProjectOrderKeys.map((key, index) => [key, index] as const),
-  );
   const usePersistedOrder = previous.length === 0;
 
   const mappedProjects = incoming.map((project) => {
@@ -700,13 +813,7 @@ function mapProjectsFromV2Shells(
       defaultThreadEnvMode: project.defaultThreadEnvMode ?? existing?.defaultThreadEnvMode ?? null,
       faviconPath: project.faviconPath ?? existing?.faviconPath ?? null,
       projectIcon: project.projectIcon ?? existing?.projectIcon ?? null,
-      expanded:
-        existing?.expanded ??
-        (persistedExpandedProjectKeys.size > 0
-          ? persistedExpandedProjectKeys.has(
-              persistedProjectKey(environmentId, project.workspaceRoot),
-            ) || persistedExpandedProjectKeys.has(project.workspaceRoot)
-          : true),
+      expanded: existing?.expanded ?? initialProjectExpansion(environmentId, project.workspaceRoot),
       createdAt: toIsoDate(project.createdAt),
       updatedAt: toIsoDate(project.updatedAt),
       scripts: project.scripts.map((script) => ({ ...script })),
@@ -717,14 +824,11 @@ function mapProjectsFromV2Shells(
     .map((project, incomingIndex) => {
       const previousIndex =
         previousOrderById.get(project.id) ?? previousOrderByCwd.get(project.cwd);
-      const persistedIndex = usePersistedOrder
-        ? (persistedOrderByKey.get(persistedProjectKey(environmentId, project.cwd)) ??
-          persistedOrderByKey.get(project.cwd))
-        : undefined;
+      const persistedIndex = usePersistedOrder ? persistedProjectIndex(project) : undefined;
       const orderIndex =
         previousIndex ??
         persistedIndex ??
-        (usePersistedOrder ? persistedProjectOrderKeys.length : previous.length) + incomingIndex;
+        (usePersistedOrder ? persistedProjectOrder.size : previous.length) + incomingIndex;
       return { project, incomingIndex, orderIndex };
     })
     .toSorted((a, b) => {
@@ -742,13 +846,14 @@ type ChatAttachmentInput = {
 
 function mapChatAttachments(
   attachments: ReadonlyArray<ChatAttachmentInput> | undefined,
+  environmentId?: EnvironmentId,
 ): ChatMessage["attachments"] {
   return attachments?.map((attachment) =>
     attachment.type === "image"
       ? {
           ...attachment,
           type: "image" as const,
-          previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
+          ...attachmentPreview(attachment.id, environmentId),
         }
       : {
           ...attachment,
@@ -799,6 +904,7 @@ export function inheritedConversationMessages(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   ownMessageIds: ReadonlySet<string>,
   canForkResponse?: (item: AssistantTurnItem) => boolean,
+  environmentId?: EnvironmentId,
   modelHistory?: ReturnType<typeof threadModelHistory>,
 ): ChatMessage[] {
   const out: ChatMessage[] = [];
@@ -812,6 +918,7 @@ export function inheritedConversationMessages(
     const streaming = item.type === "assistant_message" ? item.streaming : false;
     const attachments = mapChatAttachments(
       item.attachments as ReadonlyArray<ChatAttachmentInput> | undefined,
+      environmentId,
     );
     out.push({
       id: item.messageId,
@@ -1008,12 +1115,6 @@ export function syncV2ShellSnapshot(
     mapThreadFromV2Shell(shell, existingThreadById.get(shell.id), environmentId),
   );
 
-  const projects = environmentId
-    ? [
-        ...state.projects.filter((project) => project.environmentId !== environmentId),
-        ...environmentProjects,
-      ]
-    : environmentProjects;
   const threads = environmentId
     ? [
         ...state.threads.filter((thread) => thread.environmentId !== environmentId),
@@ -1045,7 +1146,7 @@ export function syncV2ShellSnapshot(
 
   return {
     ...state,
-    projects,
+    ...mergeEnvironmentProjects(state, environmentId, environmentProjects),
     threads,
     threadsHydrated: true,
     environmentSnapshots,
@@ -1244,9 +1345,17 @@ export function applyShellStreamItem(
             (environmentId === undefined || p.environmentId === environmentId)
           ),
       );
+      const layout =
+        environmentId && state.offlineProjectPositions
+          ? mergeEnvironmentProjects(
+              state,
+              environmentId,
+              projects.filter((p) => p.environmentId === environmentId),
+            )
+          : { projects };
       return {
         ...state,
-        projects,
+        ...layout,
         threads: state.threads.filter(
           (thread) =>
             !(
@@ -1369,7 +1478,7 @@ export function applyThreadProjection(
   const ownMessages: ChatMessage[] = projection.messages
     .filter((message) => !waitingMessageIds.has(message.id))
     .map((message) => {
-      const attachments = mapChatAttachments(message.attachments);
+      const attachments = mapChatAttachments(message.attachments, environmentId);
       return {
         id: message.id,
         ...(message.runId === null ? {} : { runId: message.runId }),
@@ -1399,6 +1508,7 @@ export function applyThreadProjection(
       projection.visibleTurnItems ?? [],
       new Set(ownMessages.map((message) => message.id)),
       canForkResponse,
+      environmentId,
       modelHistory,
     ),
     ...ownMessages,
@@ -1418,7 +1528,7 @@ export function applyThreadProjection(
           ? {
               ...attachment,
               type: "image" as const,
-              previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
+              ...attachmentPreview(attachment.id, environmentId),
             }
           : {
               ...attachment,

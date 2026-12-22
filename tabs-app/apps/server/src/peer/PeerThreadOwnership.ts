@@ -3,13 +3,20 @@ import { ThreadId } from "@tabs/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 export class PeerThreadOwnershipError extends Schema.TaggedError<PeerThreadOwnershipError>()(
   "PeerThreadOwnershipError",
   { reason: Schema.Literals(["owned", "storage"]) },
 ) {}
+
+interface ShareRemoval {
+  readonly sessionId: AuthSessionId;
+  readonly threadId: ThreadId;
+}
 
 export class PeerThreadOwnership extends Context.Service<
   PeerThreadOwnership,
@@ -26,6 +33,7 @@ export class PeerThreadOwnership extends Context.Service<
     readonly canRead: (
       sessionId: AuthSessionId,
       threadId: ThreadId,
+      sharedOnly?: boolean,
     ) => Effect.Effect<boolean, PeerThreadOwnershipError>;
     readonly share: (
       sessionId: AuthSessionId,
@@ -34,7 +42,13 @@ export class PeerThreadOwnership extends Context.Service<
     ) => Effect.Effect<void, PeerThreadOwnershipError>;
     readonly list: (
       sessionId: AuthSessionId,
+      sharedOnly?: boolean,
     ) => Effect.Effect<ReadonlyArray<ThreadId>, PeerThreadOwnershipError>;
+    readonly subscribeShareRemovals: Effect.Effect<
+      PubSub.Subscription<ShareRemoval>,
+      never,
+      Scope.Scope
+    >;
   }
 >()("tabs/peer/PeerThreadOwnership") {}
 
@@ -42,6 +56,7 @@ export const layer = Layer.effect(
   PeerThreadOwnership,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const removals = yield* PubSub.unbounded<ShareRemoval>();
     const storageError = () => new PeerThreadOwnershipError({ reason: "storage" });
 
     const allows = (sessionId: AuthSessionId, threadId: ThreadId) =>
@@ -70,10 +85,10 @@ export const layer = Layer.effect(
         )
         .pipe(Effect.catchTag("SqlError", () => storageError()));
 
-    const canRead = (sessionId: AuthSessionId, threadId: ThreadId) =>
+    const canRead = (sessionId: AuthSessionId, threadId: ThreadId, sharedOnly = false) =>
       sql<{ readonly granted: number }>`
         SELECT 1 AS granted FROM peer_thread_ownership
-        WHERE session_id = ${sessionId} AND thread_id = ${threadId}
+        WHERE ${sharedOnly ? 0 : 1} AND session_id = ${sessionId} AND thread_id = ${threadId}
         UNION
         SELECT 1 AS granted FROM peer_thread_readers
         WHERE session_id = ${sessionId} AND thread_id = ${threadId}
@@ -93,13 +108,17 @@ export const layer = Layer.effect(
         DELETE FROM peer_thread_readers
         WHERE session_id = ${sessionId} AND thread_id = ${threadId}
       `
-      ).pipe(Effect.asVoid, Effect.mapError(storageError));
+      ).pipe(
+        Effect.mapError(storageError),
+        Effect.andThen(enabled ? Effect.void : PubSub.publish(removals, { sessionId, threadId })),
+        Effect.asVoid,
+      );
 
-    const list = (sessionId: AuthSessionId) =>
+    const list = (sessionId: AuthSessionId, sharedOnly = false) =>
       sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM peer_thread_ownership
-        WHERE session_id = ${sessionId}
+        WHERE ${sharedOnly ? 0 : 1} AND session_id = ${sessionId}
         UNION
         SELECT thread_id
         FROM peer_thread_readers
@@ -109,6 +128,13 @@ export const layer = Layer.effect(
         Effect.mapError(storageError),
       );
 
-    return PeerThreadOwnership.of({ allows, canRead, grant, share, list });
+    return PeerThreadOwnership.of({
+      allows,
+      canRead,
+      grant,
+      share,
+      list,
+      subscribeShareRemovals: PubSub.subscribe(removals),
+    });
   }),
 );

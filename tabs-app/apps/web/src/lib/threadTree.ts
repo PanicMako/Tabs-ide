@@ -1,3 +1,6 @@
+import { isSettled, isSnoozed } from "../state/threadLifecycle";
+import type { Thread } from "../types";
+
 /**
  * Arranges sidebar threads as a tree: a delegated sub-thread is drawn under the
  * thread that delegated it, whatever state each one is in. A parent keeps its
@@ -183,6 +186,66 @@ export function splitSidebarHelpers<T extends SidebarThread>(
     else helpersByParent.set(parentId, [thread]);
   }
   return { listed, helpersByParent };
+}
+
+type SidebarConversation = SidebarThread &
+  Pick<
+    Thread,
+    | "isSideChat"
+    | "isTeammate"
+    | "createdAt"
+    | "updatedAt"
+    | "archivedAt"
+    | "settledAt"
+    | "settledOverride"
+    | "snoozedUntil"
+  >;
+
+/** A family has one position and one badge count, both determined by its lead. */
+export function groupSidebarThreads<T extends SidebarConversation>(
+  threads: readonly T[],
+  now: number,
+) {
+  const visible = threads.filter((thread) => !thread.isSideChat && !thread.isTeammate);
+  const current = splitSidebarHelpers(visible.filter((thread) => thread.archivedAt === null));
+  const archived = splitSidebarHelpers(visible.filter((thread) => thread.archivedAt !== null));
+  const roots: Record<"active" | "snoozed" | "settled" | "archived", T[]> = {
+    active: [],
+    snoozed: [],
+    settled: [],
+    archived: [],
+  };
+  // Keep the same orphan and cycle handling as the rendered tree. Archive is a
+  // separate list, so archiving a lead never hides a still-open conversation.
+  for (const { listed } of [current, archived]) {
+    const rows = buildThreadTree([{ name: "all", threads: listed }], listed, new Set());
+    for (const row of rows) {
+      if (row.kind !== "thread" || row.depth !== 0) continue;
+      const thread = row.thread;
+      if (thread.archivedAt !== null) roots.archived.push(thread);
+      else if (isSnoozed(thread, now)) roots.snoozed.push(thread);
+      else if (isSettled(thread, thread.updatedAt ?? thread.createdAt)) roots.settled.push(thread);
+      else roots.active.push(thread);
+    }
+  }
+  return { current, archived, roots };
+}
+
+export function sidebarTaskView(input: {
+  readonly view: "current" | "archived";
+  readonly showSettledView: boolean;
+  readonly showSnoozedView: boolean;
+  readonly foldersEnabled: boolean;
+  readonly collapsed: boolean;
+  readonly searching: boolean;
+}) {
+  const activeTaskView =
+    input.view === "current" && !input.showSettledView && !input.showSnoozedView;
+  return {
+    activeTaskView,
+    projectFolderLayout:
+      activeTaskView && input.foldersEnabled && !input.collapsed && !input.searching,
+  };
 }
 
 /** How one listed row draws the open thread when it sits inside a family. */

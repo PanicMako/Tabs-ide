@@ -823,6 +823,12 @@ function Question({
         {QUESTION[step]}
       </h2>
       {step === "method" ? (
+        <Hint className="max-w-xl pb-5">
+          This device will see the other machine’s projects and threads. Connecting gives that
+          machine no access to your local threads.
+        </Hint>
+      ) : null}
+      {step === "method" ? (
         <div className="grid items-start gap-x-8 gap-y-6 @min-[42rem]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div className="@container/pairing min-w-0">
             <PairingLinkEntry onUse={onUsePairingLink} />
@@ -939,7 +945,7 @@ function Question({
           </Hint>
           <OptionRow
             title="Just connect"
-            sub="Open projects and run agents."
+            sub="Access all projects and threads, run agents, edit files and use terminals."
             selected={!form.settingsAccess && !form.peerManagement}
             autoFocus
             onPick={() => onAccess("standard")}

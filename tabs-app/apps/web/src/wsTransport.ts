@@ -13,6 +13,18 @@ import {
 } from "@tabs/contracts";
 import { decodeUnknownJsonResult, formatSchemaError } from "@tabs/shared/schemaJson";
 import { Result, Schema } from "effect";
+import {
+  isPersonalProfile,
+  machineAllowed,
+  ProfileMachineError,
+  subscribeCustomerProfiles,
+} from "./connection/customerProfiles";
+import {
+  bindLegacySocketOrigin,
+  legacySocketTarget,
+  setLegacySocketBlocked,
+  type LegacySocketTarget,
+} from "./connection/legacySocket";
 import { acknowledgeRpcRequest, trackRpcRequest } from "./rpc/requestLatencyState";
 
 type PushListener<C extends WsPushChannel> = (message: WsPushMessage<C>) => void;
@@ -217,19 +229,6 @@ function asError(value: unknown, fallback: string): Error {
   return new Error(fallback);
 }
 
-function resolveWsUrlFromLocation(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const candidate = params.get("tabsWsUrl")?.trim() || null;
-    return candidate && candidate.length > 0 ? candidate : null;
-  } catch {
-    return null;
-  }
-}
-
 export class WsTransport {
   private ws: WebSocket | null = null;
   private openingSocket: WebSocket | null = null;
@@ -250,6 +249,10 @@ export class WsTransport {
   private state: TransportState = "connecting";
   private url: string;
   private readonly configuredUrl: string | undefined;
+  private readonly directLink: LegacySocketTarget | null;
+  private releaseProfileListener?: () => void;
+  private releaseLegacyOrigin?: () => void;
+  private profileError?: ProfileMachineError;
   public readonly environmentId: string | undefined;
   public readonly environmentKind: "tabs" | "t3";
   private readonly refreshUrl: (() => Promise<string>) | undefined;
@@ -263,6 +266,8 @@ export class WsTransport {
   constructor(input?: string | WsTransportOptions) {
     const options = typeof input === "string" ? { url: input } : (input ?? {});
     this.configuredUrl = options.url;
+    // Registry-owned sockets already have their own access and disposal lifecycle.
+    this.directLink = options.url || options.environmentId ? null : legacySocketTarget();
     this.environmentId = options.environmentId;
     this.environmentKind = options.environmentKind ?? "tabs";
     this.refreshUrl = options.refreshUrl;
@@ -270,11 +275,27 @@ export class WsTransport {
     this.protocol = options.protocol ?? "rpc";
     this.clientCapabilities = options.clientCapabilities ?? [];
     this.url = this.resolveUrl(options.url);
+    if (this.directLink) {
+      const { environmentId, url } = this.directLink;
+      const checkAccess = () => {
+        if (url ? isPersonalProfile() : environmentId && machineAllowed(environmentId)) return;
+        this.profileError = new ProfileMachineError();
+        this.dispose();
+        setLegacySocketBlocked(true);
+      };
+      this.releaseProfileListener = subscribeCustomerProfiles(checkAccess);
+      checkAccess();
+    }
+    if (!options.url && !options.environmentId && !this.profileError) {
+      setLegacySocketBlocked(false);
+    }
     this.connect();
   }
 
   /** Resolve signed assets against the connected server, including remote environments. */
   resolveHttpUrl(relativeUrl: string): string {
+    if (this.profileError) throw this.profileError;
+    if (!this.url) throw new Error("Wait for this machine to connect.");
     const origin = new URL(this.url);
     origin.protocol = origin.protocol === "wss:" ? "https:" : "http:";
     return new URL(relativeUrl, origin).href;
@@ -294,19 +315,10 @@ export class WsTransport {
       endpoint.password
     )
       throw new Error("Device media must use its connected environment’s proxy.");
-    const environmentId =
-      this.environmentId ??
-      (typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search).get("tabsEnvironmentId")
-        : null);
+    const environmentId = this.environmentId ?? this.directLink?.environmentId;
     const refresh =
       this.refreshUrl ??
-      (environmentId
-        ? async () =>
-            (await import("./connection/manualConnections")).resolveManualConnectionSocketUrl(
-              environmentId,
-            )
-        : undefined);
+      (environmentId ? () => this.refreshManualTicket(environmentId) : undefined);
     const bootstrap = this.configuredUrl ?? window.desktopBridge?.getWsUrl();
     let socketUrl: string;
     if (refresh) socketUrl = await refresh();
@@ -316,6 +328,7 @@ export class WsTransport {
     } else if (new URL(this.url).searchParams.has("wsTicket")) {
       throw new Error("Reconnect this environment to renew device access.");
     } else return endpoint.href;
+    if (this.profileError) throw this.profileError;
     const issued = new URL(socketUrl);
     const ticket = issued.searchParams.get("wsTicket");
     if (!ticket || issued.origin.replace(/^ws/, "http") !== origin)
@@ -325,8 +338,10 @@ export class WsTransport {
   }
 
   private withEnvironmentProtocol(raw: string): string {
-    if (this.environmentKind !== "t3") return raw;
+    if (this.protocol !== "rpc") return raw;
     const url = new URL(raw);
+    // Tabs and T3 both check the protocol on every upgrade, including ticket renewals.
+    if (this.environmentKind !== "t3" && url.pathname !== "/ws") return raw;
     url.searchParams.set(ORCHESTRATION_PROTOCOL_QUERY_PARAM, ORCHESTRATION_PROTOCOL_VERSION_TEXT);
     return url.toString();
   }
@@ -336,10 +351,7 @@ export class WsTransport {
       return explicitUrl;
     }
 
-    const locationUrl = resolveWsUrlFromLocation();
-    if (locationUrl) {
-      return locationUrl;
-    }
+    if (this.directLink) return this.directLink.url ?? "";
 
     const bridgeUrl = window.desktopBridge?.getWsUrl();
     if (bridgeUrl && bridgeUrl.length > 0) {
@@ -351,7 +363,7 @@ export class WsTransport {
       return envUrl;
     }
 
-    return `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.hostname}:${window.location.port}`;
+    return `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
   }
 
   async request<T = unknown>(
@@ -529,6 +541,7 @@ export class WsTransport {
   }
 
   private assertEnvironmentMethod(method: string, payload?: unknown): void {
+    if (this.profileError) throw this.profileError;
     if (this.environmentKind !== "t3") return;
 
     let unsupportedMethod = method;
@@ -626,6 +639,8 @@ export class WsTransport {
   }
 
   dispose() {
+    this.releaseProfileListener?.();
+    this.releaseLegacyOrigin?.();
     this.disposed = true;
     this.state = "disposed";
     for (const listener of this.closeListeners) listener();
@@ -643,12 +658,13 @@ export class WsTransport {
         clearTimeout(pending.timeout);
       }
       pending.onAbort?.();
-      pending.reject(new Error("Transport disposed"));
+      pending.reject(this.profileError ?? new Error("Transport disposed"));
     }
     for (const id of this.pending.keys()) acknowledgeRpcRequest(id);
     this.pending.clear();
     this.disconnectRpcSubscriptions();
     this.rpcSubscriptions.clear();
+    this.latestPushByChannel.clear();
     this.outboundQueue.length = 0;
     this.openingSocket?.close();
     this.openingSocket = null;
@@ -656,31 +672,32 @@ export class WsTransport {
     this.ws = null;
   }
 
+  private async refreshManualTicket(environmentId: string) {
+    const { resolveManualConnectionSocketUrl } = await import("./connection/manualConnections");
+    if (this.profileError) throw this.profileError;
+    if (this.disposed) throw new Error("Transport disposed");
+    return resolveManualConnectionSocketUrl(environmentId);
+  }
+
   private connect() {
     if (this.disposed) {
       return;
     }
 
-    const environmentId =
-      this.environmentId ??
-      (this.configuredUrl === undefined && typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search).get("tabsEnvironmentId")
-        : null);
-    if (this.reconnectAttempt > 0 && environmentId && !this.refreshingRemoteTicket) {
+    const environmentId = this.environmentId ?? this.directLink?.environmentId;
+    if (environmentId && (this.reconnectAttempt > 0 || this.directLink?.url === null)) {
+      if (this.refreshingRemoteTicket) return;
       this.refreshingRemoteTicket = true;
-      const refresh =
-        this.refreshUrl ??
-        (() =>
-          import("./connection/manualConnections").then(({ resolveManualConnectionSocketUrl }) =>
-            resolveManualConnectionSocketUrl(environmentId),
-          ));
+      const refresh = this.refreshUrl ?? (() => this.refreshManualTicket(environmentId));
       void refresh()
         .then((socketUrl) => {
+          if (this.disposed) return;
           this.url = socketUrl;
           this.refreshingRemoteTicket = false;
           this.openSocket(true);
         })
         .catch((error) => {
+          if (this.disposed) return;
           this.refreshingRemoteTicket = false;
           console.warn("Failed to refresh the remote WebSocket ticket", { error });
           this.scheduleReconnect();
@@ -689,7 +706,7 @@ export class WsTransport {
     }
 
     const desktopUrl =
-      this.configuredUrl === undefined && typeof window !== "undefined"
+      this.configuredUrl === undefined && !this.directLink && typeof window !== "undefined"
         ? window.desktopBridge?.getWsUrl()
         : undefined;
     if (this.protocol === "rpc" && desktopUrl && new URL(desktopUrl).searchParams.has("token")) {
@@ -768,6 +785,9 @@ export class WsTransport {
         this.connectionTimeoutTimer = null;
       }
       this.ws = ws;
+      if (this.directLink?.url === null && this.directLink.environmentId) {
+        this.releaseLegacyOrigin = bindLegacySocketOrigin(this.directLink.environmentId, this.url);
+      }
       this.state = "open";
       this.hasOpened = true;
       this.connectionGeneration += 1;
@@ -778,7 +798,7 @@ export class WsTransport {
     });
 
     ws.addEventListener("message", (event) => {
-      this.handleMessage(event.data);
+      if (!this.disposed) this.handleMessage(event.data);
     });
 
     ws.addEventListener("close", () => {
@@ -794,6 +814,7 @@ export class WsTransport {
         this.connectionTimeoutTimer = null;
       }
       if (this.ws === ws || handshakeError) {
+        this.releaseLegacyOrigin?.();
         this.ws = null;
         for (const listener of this.closeListeners) listener();
         this.outboundQueue.length = 0;

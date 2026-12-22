@@ -695,6 +695,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getTailscaleStatus: () => {
     return ipcRenderer.invoke("get-tailscale-status");
   },
+  setTailscaleServeEnabled: (enabled) => ipcRenderer.invoke("set-tailscale-serve-enabled", enabled),
   onAppClosing: (listener) => {
     const wrapped = () => listener();
     ipcRenderer.on(APP_CLOSING_CHANNEL, wrapped);

@@ -1943,6 +1943,35 @@ describe("ChatView browser behavior (full app)", () => {
     },
   );
 
+  it.each([
+    { width: 560, height: 413 },
+    { width: 659, height: 486 },
+  ])("keeps Send on screen with a long draft at $width x $height", async ({ width, height }) => {
+    await using _mounted = await mountChatView({
+      viewport: { name: "zoomed window", width, height },
+      snapshot: createEmptyThreadSnapshot(),
+    });
+    await waitForComposerEditor();
+    const file = new File(["fixture"], "shot.png", { type: "image/png" });
+    useComposerDraftStore.getState().addImage(SCOPED_THREAD_ID, {
+      type: "image",
+      id: "long-draft-image",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      previewUrl: URL.createObjectURL(file),
+      file,
+    });
+    useComposerDraftStore
+      .getState()
+      .setPrompt(SCOPED_THREAD_ID, Array.from({ length: 15 }, () => "Continue review").join("\n"));
+    const send = page.getByRole("button", { name: "Send message", exact: true });
+    await expect.element(send).toBeEnabled();
+    await expect
+      .poll(() => send.element().getBoundingClientRect().bottom)
+      .toBeLessThanOrEqual(window.innerHeight);
+  });
+
   it("finishes dictation before sending the transcript and sends only once", async () => {
     const recording = mockDictationTranscription();
     updateClientSettings((settings) => ({ ...settings, voiceInputEnabled: true }));

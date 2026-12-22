@@ -6,7 +6,7 @@ import {
 } from "@tabs/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { PeerThreadAccessError } from "../../connection/peerLinks";
+import { PeerThreadAccessError, type ReadableThreadTarget } from "../../connection/peerLinks";
 import { readLinkedThread, type LinkedThreadReadState } from "./linkedThreadReader";
 
 const target = {
@@ -31,7 +31,7 @@ function snapshot(
   } as typeof PeerThreadSnapshot.Type;
 }
 
-function streams() {
+function streams(source: ReadableThreadTarget = target) {
   const states: LinkedThreadReadState[] = [];
   const streamCalls: Array<{
     readonly signal: AbortSignal;
@@ -43,10 +43,17 @@ function streams() {
   const dependencies = {
     snapshot:
       vi.fn<
-        (scope: typeof target, signal?: AbortSignal) => Promise<typeof PeerThreadSnapshot.Type>
+        (
+          scope: ReadableThreadTarget,
+          signal?: AbortSignal,
+        ) => Promise<typeof PeerThreadSnapshot.Type>
       >(),
     stream: vi.fn(
-      (_: typeof target, signal: AbortSignal, update: (value: PeerThreadLiveUpdate) => void) =>
+      (
+        _: ReadableThreadTarget,
+        signal: AbortSignal,
+        update: (value: PeerThreadLiveUpdate) => void,
+      ) =>
         new Promise<void>((end, reject) => {
           streamCalls.push({
             signal,
@@ -73,12 +80,32 @@ function streams() {
     dependencies,
     streamCalls,
     state: () => states.at(-1),
-    start: () => readLinkedThread(target, (state) => states.push(state), dependencies),
+    start: () => readLinkedThread(source, (state) => states.push(state), dependencies),
   };
 }
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+it("clears phone content immediately on stream closure while rechecking the grant", async () => {
+  const f = streams({ sharedPhone: true, threadId });
+  f.dependencies.snapshot
+    .mockResolvedValueOnce(snapshot("Private", 1, { canOperate: true }))
+    .mockRejectedValueOnce(new PeerThreadAccessError("No longer shared"));
+  const reader = f.start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    f.streamCalls[0]!.snapshot("Private", 2, true);
+    expect(f.state()?.snapshot?.canOperate).toBe(true);
+    f.streamCalls[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.state()).toMatchObject({ phase: "recovering", snapshot: null });
+    await vi.advanceTimersByTimeAsync(750);
+    expect(f.state()).toMatchObject({ phase: "denied", snapshot: null });
+  } finally {
+    reader.dispose();
+  }
+});
 
 it("keeps the most recent live transcript through a stream close and failed revalidation", async () => {
   const f = streams();

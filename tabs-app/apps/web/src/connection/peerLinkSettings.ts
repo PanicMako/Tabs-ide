@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { FetchHttpClient, type HttpClient } from "effect/unstable/http";
 
+import { withMachineAccess } from "~/connection/customerProfiles";
 import {
   bindConnectedRemoteEnvironment,
   environmentConfig,
@@ -47,7 +48,7 @@ function disconnected() {
   return new Error("Reconnect to this environment before linking it.");
 }
 
-export async function linkConnectedPeerEnvironment(input: {
+type ConnectedPeerLinkInput = {
   readonly environmentId: EnvironmentId;
   readonly invite: typeof PeerLinkInviteInput.Encoded;
   readonly pairingCode?: string;
@@ -55,7 +56,16 @@ export async function linkConnectedPeerEnvironment(input: {
     readonly environmentId: EnvironmentId;
     readonly urls: readonly string[];
   };
-}): Promise<{ readonly link: PeerLink; readonly linkBackFailed: boolean }> {
+};
+
+export function linkConnectedPeerEnvironment(input: ConnectedPeerLinkInput) {
+  return withMachineAccess(undefined, (signal) => createConnectedPeerLink(input, signal));
+}
+
+async function createConnectedPeerLink(
+  input: ConnectedPeerLinkInput,
+  profileSignal: AbortSignal,
+): Promise<{ readonly link: PeerLink; readonly linkBackFailed: boolean }> {
   const { environmentId, invite, linkBack } = input;
   const binding = bindConnectedRemoteEnvironment(environmentId);
   const config = environmentConfig(environmentId);
@@ -64,7 +74,7 @@ export async function linkConnectedPeerEnvironment(input: {
     throw new Error("Enable linked environments on the other machine first.");
   }
   const controller = new AbortController();
-  const { signal } = controller;
+  const signal = AbortSignal.any([controller.signal, profileSignal]);
   const unsubscribe = binding.onDisconnect(() => controller.abort(disconnected()));
   const requireCurrent = () => {
     if (!binding.isCurrent()) throw disconnected();
@@ -101,6 +111,7 @@ export async function linkConnectedPeerEnvironment(input: {
       throw new Error("The saved address did not answer as the selected environment.");
     }
     const api = await runHttp(makeEnvironmentHttpApiClient(httpBaseUrl));
+    requireCurrent();
     const headers = { authorization: `Bearer ${bearerToken}` };
     const secureOwner = directPeerOrigin(httpBaseUrl) !== null;
     let pairingCode = input.pairingCode?.trim();
@@ -148,6 +159,7 @@ export async function linkConnectedPeerEnvironment(input: {
       } satisfies typeof PeerLinkCreateInput.Encoded,
       signal,
     );
+    profileSignal.throwIfAborted();
     if (link.environmentId !== environmentId) {
       throw new Error("The link did not match the selected environment.");
     }
@@ -186,8 +198,10 @@ export async function linkConnectedPeerEnvironment(input: {
           },
         }),
       );
+      profileSignal.throwIfAborted();
       return { link, linkBackFailed: linkedBack.environmentId !== linkBack.environmentId };
     } catch {
+      profileSignal.throwIfAborted();
       return { link, linkBackFailed: true };
     }
   } finally {

@@ -1,3 +1,4 @@
+import { randomUUID } from "./randomUUID";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@tabs/contracts";
 import * as Random from "effect/Random";
 import * as Effect from "effect/Effect";
@@ -16,16 +17,7 @@ export function isLinuxPlatform(platform: string): boolean {
   return /linux/i.test(platform);
 }
 
-export function randomUUID(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
+export { randomUUID };
 
 export const newCommandId = (): CommandId => CommandId.makeUnsafe(randomUUID());
 

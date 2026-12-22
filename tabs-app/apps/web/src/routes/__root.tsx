@@ -9,7 +9,8 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { isLegacySocketBlocked, subscribeLegacySocketBlocked } from "../connection/legacySocket";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -61,6 +62,7 @@ import {
 } from "../state/readModel";
 import type { OrchestrationV2ShellStreamItem } from "@tabs/contracts";
 import { appAtomRegistry } from "../state/atomRegistry";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { readModelStateAtom } from "../state/readModel";
 import {
   composerDraftActions,
@@ -77,10 +79,12 @@ import {
 } from "../state/settings";
 import { threadsHydratedAtom } from "../state/threads";
 import {
+  disconnectEnvironmentApi,
   initializePrimaryEnvironmentApi,
   environmentConfig,
   onEnvironmentApiRegistryEvent,
 } from "../connection/environmentApiRegistry";
+import { onManualConnectionRemoved } from "../connection/manualConnections";
 import { Details, Summary } from "../components/ui/disclosure";
 import { useT } from "../i18n/I18nProvider";
 
@@ -280,13 +284,36 @@ function FullAppRootView() {
   );
 }
 
-/**
- * Dispatches to either the lightweight popout shell or the full app root
- * depending on whether the window was opened as a standalone popout.
- * `isPopoutMode` is a module-level constant so this conditional is stable
- * across all renders — no hooks are called before it.
- */
+function UnavailableDirectConnection() {
+  useEffect(() => {
+    updateStartupSplash({ ready: true });
+    window.desktopBridge?.notifyWorkspaceReady?.();
+    void window.desktopBridge?.hideCodeSession().catch(() => undefined);
+    void window.desktopBridge?.hideBrowserSession().catch(() => undefined);
+  }, []);
+  const returnToWorkspace = () => {
+    const target = new URL(window.location.href);
+    target.searchParams.delete("tabsEnvironmentId");
+    target.searchParams.delete("tabsWsUrl");
+    target.hash = "";
+    if (target.protocol === "https:" || target.protocol === "http:") target.pathname = "/";
+    window.location.replace(target.href);
+  };
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center text-foreground">
+      <h1 className="text-lg font-medium">This machine is unavailable</h1>
+      <p role="status" className="max-w-sm text-sm text-muted-foreground">
+        This direct link cannot be used with the current profile. Open your workspace to choose a
+        saved machine.
+      </p>
+      <Button onClick={returnToWorkspace}>Open workspace</Button>
+    </main>
+  );
+}
+
 function RootRouteView() {
+  const blocked = useSyncExternalStore(subscribeLegacySocketBlocked, isLegacySocketBlocked);
+  if (blocked) return <UnavailableDirectConnection />;
   if (isPopoutMode() && !isConversationPopout) {
     return <PopoutRootView />;
   }
@@ -532,7 +559,14 @@ function EventRouter() {
           console.error("Failed to reconcile terminal states", e);
         }
 
-        if (!payload.bootstrapProjectId || !payload.bootstrapThreadId) {
+        if (
+          disposed ||
+          !payload.bootstrapProjectId ||
+          !payload.bootstrapThreadId ||
+          !appAtomRegistry
+            .get(projectScopeAtom)
+            .allows(primaryEnvironmentId ?? undefined, payload.bootstrapProjectId)
+        ) {
           return;
         }
         setProjectExpanded(payload.bootstrapProjectId, true, primaryEnvironmentId ?? undefined);
@@ -677,20 +711,28 @@ function EventRouter() {
 function RemoteEnvironmentEventRouter() {
   useEffect(() => {
     const cleanups = new Map<string, () => void>();
+    const unsubscribeRemoved = onManualConnectionRemoved((id) =>
+      disconnectEnvironmentApi(id, "forget"),
+    );
     const unsubscribeRegistry = onEnvironmentApiRegistryEvent((event) => {
       if (event.type === "disconnected") {
         cleanups.get(event.environmentId)?.();
         cleanups.delete(event.environmentId);
-        removeEnvironmentReadModelFromAtoms(event.environmentId);
+        removeEnvironmentReadModelFromAtoms(event.environmentId, event.layout);
         return;
       }
       if (event.primary || cleanups.has(event.environmentId)) return;
 
+      let active = true;
       const unsubscribeShell = event.api.orchestration.subscribeShell(
         (item) => {
+          if (!active) return;
           applyShellStreamItemToAtoms(item, event.environmentId);
-          void import("../stores/messageQueueStore").then(({ reconcileAllPendingCancellations }) =>
-            reconcileAllPendingCancellations(event.api, undefined, event.environmentId),
+          void import("../stores/messageQueueStore").then(
+            ({ reconcileAllPendingCancellations }) => {
+              if (active)
+                return reconcileAllPendingCancellations(event.api, undefined, event.environmentId);
+            },
           );
         },
         {
@@ -699,11 +741,13 @@ function RemoteEnvironmentEventRouter() {
         },
       );
       cleanups.set(event.environmentId, () => {
+        active = false;
         unsubscribeShell();
       });
     });
 
     return () => {
+      unsubscribeRemoved();
       unsubscribeRegistry();
       for (const cleanup of cleanups.values()) cleanup();
     };

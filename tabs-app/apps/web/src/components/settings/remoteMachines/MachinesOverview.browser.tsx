@@ -27,6 +27,36 @@ function renderOverview(onNavigate: (section: string) => void = () => undefined,
   );
 }
 
+it("distinguishes offline work from a machine with zero conversations", async () => {
+  function OfflineOverview() {
+    const ctrl = useMachines();
+    const remote = {
+      ...ctrl.machines[0]!,
+      id: "office-host",
+      label: "Studio",
+      isThisMac: false,
+      kind: "remote" as const,
+      state: "offline" as const,
+      connected: false,
+    };
+    return (
+      <MachinesOverview
+        ctrl={{ ...ctrl, machines: [remote], remotes: [remote] }}
+        onNavigate={() => {}}
+      />
+    );
+  }
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <OfflineOverview />
+    </QueryClientProvider>,
+  );
+  const card = page.getByRole("group", { name: "Studio" });
+  await expect.element(card.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect.element(card.getByText("Connect to see its projects.")).toBeVisible();
+  await expect.element(card.getByText("None")).not.toBeInTheDocument();
+});
+
 it("shows only this Mac and an add card that invites a first machine", async () => {
   await renderOverview(undefined, 228);
   await expect.element(page.getByText(/only this mac for now/i)).toBeVisible();

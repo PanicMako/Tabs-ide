@@ -4,8 +4,10 @@ import { useCallback } from "react";
 import { useSettings } from "./useSettings";
 import { type DraftThreadEnvMode, type DraftThreadState } from "../composerDraftStore";
 import { createScopedComposerDraftActions, useDraftThread } from "../state/composerDrafts";
+import { appAtomRegistry } from "../state/atomRegistry";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { projectsAtom, threadsAtom } from "../state/threads";
-import { useWorkspaceActiveProjectId, workspaceShellActions } from "../state/workspaceShell";
+import { workspaceShellActions } from "../state/workspaceShell";
 import { useAtomValue } from "@effect/atom-react";
 import { newThreadId } from "../lib/utils";
 
@@ -21,7 +23,10 @@ export function useHandleNewThread() {
     strict: false,
     select: (params) => (params.environmentId as EnvironmentId | undefined) ?? null,
   });
-  const activeDraftThread = useDraftThread(routeThreadId, routeEnvironmentId);
+  const draft = useDraftThread(routeThreadId, routeEnvironmentId);
+  const scope = useAtomValue(projectScopeAtom);
+  const activeDraftThread =
+    draft && scope.allows(routeEnvironmentId ?? undefined, draft.projectId) ? draft : null;
 
   const activeThread = useAtomValue(threadsAtom, (threads) =>
     threads.find(
@@ -49,7 +54,13 @@ export function useHandleNewThread() {
       const projectEnvironmentId =
         options?.environmentId ??
         projects.find((project) => project.id === projectId)?.environmentId;
-      if (!projectEnvironmentId) return Promise.resolve(null);
+      // A picker or an asynchronous command may still hold a callback from
+      // before the user switched profiles. Check before claiming any draft.
+      if (
+        !projectEnvironmentId ||
+        !appAtomRegistry.get(projectScopeAtom).allows(projectEnvironmentId, projectId)
+      )
+        return Promise.resolve(null);
       const {
         clearDraftThread,
         clearProjectDraftThreadId,

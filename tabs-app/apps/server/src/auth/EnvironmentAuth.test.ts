@@ -1,11 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeScopes } from "@tabs/contracts";
+import { AuthAdministrativeScopes, AuthPhoneSharedThreadsScope } from "@tabs/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 
 import * as ServerConfig from "../config.ts";
-import { SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
+import {
+  layerConfig as persistentDatabase,
+  SqlitePersistenceMemory,
+} from "../persistence/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
@@ -124,6 +128,154 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
 
       expect(error._tag).toBe("ServerAuthScopeNotGrantedError");
     }).pipe(Effect.provide(makeEnvironmentAuthLayer())),
+  );
+
+  it.effect(
+    "keeps ordinary browser permissions on upgrades and refuses reconnect after sign-out",
+    () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const scopes = ["orchestration:read", "orchestration:operate", "review:write"] as const;
+        const { credential } = yield* auth.issuePairingCredential({ scopes });
+        const device = { deviceType: "mobile", os: "iOS", browser: "Safari" } as const;
+        const browser = yield* auth.createBrowserSession(credential, device);
+        expect(browser.response.scopes).toEqual(scopes);
+        const replay = yield* auth.createBrowserSession(credential, device).pipe(Effect.flip);
+        expect(replay._tag).toBe("ServerAuthInvalidCredentialError");
+
+        const upgrade = HttpServerRequest.fromWeb(
+          new Request("https://work.example/ws?orchestrationProtocol=2", {
+            headers: { cookie: `${sessions.cookieName}=${browser.sessionToken}` },
+          }),
+        );
+        const connected = yield* auth.authenticateWebSocketUpgrade(upgrade);
+        expect(connected.method).toBe("browser-session-cookie");
+        expect(connected.scopes).toEqual(scopes);
+        const reconnected = yield* auth.authenticateWebSocketUpgrade(upgrade);
+        expect(reconnected.sessionId).toBe(connected.sessionId);
+
+        expect(yield* auth.revokeSession(connected.sessionId)).toBe(true);
+        const denied = yield* auth.authenticateWebSocketUpgrade(upgrade).pipe(Effect.flip);
+        expect(denied._tag).toBe("ServerAuthInvalidCredentialError");
+      }).pipe(Effect.provide(makeEnvironmentAuthLayer())),
+  );
+
+  it.effect(
+    "accepts a shared phone only as a browser cookie and never over WebSocket or OAuth",
+    () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const scopes = [AuthPhoneSharedThreadsScope] as const;
+        const issue = auth.issuePairingCredential({ scopes });
+        const { credential } = yield* issue;
+        const { response, sessionToken, cookieName } = yield* auth.createBrowserSession(
+          credential,
+          requestMetadata,
+        );
+        expect(response.scopes).toEqual(scopes);
+        expect(response.sessionMethod).toBe("browser-session-cookie");
+        expect(cookieName).toBe(sessions.phoneCookieName);
+        const cookie = { cookie: `${cookieName}=${sessionToken}` };
+        const request = (path: string, headers: Record<string, string> = {}) =>
+          HttpServerRequest.fromWeb(new Request(`https://work.example${path}`, { headers }));
+        const current = yield* auth.authenticateHttpRequest(
+          request("/api/links/inbound/threads", cookie),
+        );
+        expect(current.scopes).toEqual(scopes);
+        const replay = yield* auth
+          .createBrowserSession(credential, requestMetadata)
+          .pipe(Effect.flip);
+        expect(replay._tag).toBe("ServerAuthInvalidCredentialError");
+        const bearer = yield* auth
+          .authenticateHttpRequest(
+            request("/api/links/inbound/threads", { authorization: `Bearer ${sessionToken}` }),
+          )
+          .pipe(Effect.flip);
+        expect(bearer._tag).toBe("ServerAuthInvalidCredentialError");
+
+        const exchange = yield* auth
+          .exchangeBootstrapCredentialForAccessToken(
+            (yield* issue).credential,
+            undefined,
+            requestMetadata,
+          )
+          .pipe(Effect.flip);
+        expect(exchange._tag).toBe("ServerAuthInvalidCredentialError");
+        const ticket = yield* sessions.issueWebSocketToken(current.sessionId);
+        for (const upgrade of [
+          request("/ws", cookie),
+          request(`/ws?token=${sessionToken}`),
+          request(`/ws?token=${(yield* issue).credential}`),
+          request(`/ws?wsTicket=${ticket.token}`),
+        ]) {
+          const denied = yield* auth.authenticateWebSocketUpgrade(upgrade).pipe(Effect.flip);
+          expect(denied._tag).toBe("ServerAuthInvalidCredentialError");
+        }
+        expect(yield* auth.listSessions()).toHaveLength(1);
+        const mixed = yield* auth
+          .issuePairingCredential({
+            scopes: [...scopes, "orchestration:read"],
+          })
+          .pipe(Effect.flip);
+        expect(mixed._tag).toBe("ServerAuthPairingLinkCreationError");
+        const issued = yield* auth.issueSession({ scopes }).pipe(Effect.flip);
+        expect(issued._tag).toBe("ServerAuthSessionTokenIssueError");
+      }).pipe(Effect.provide(makeEnvironmentAuthLayer())),
+  );
+
+  it.effect("retains a phone session when desktop restarts on a different loopback port", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const desktop = (port: number) =>
+        EnvironmentAuth.layer.pipe(
+          Layer.provide(persistentDatabase),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerConfig.layer({ ...config, mode: "desktop", port })),
+        );
+      const scopes = [AuthPhoneSharedThreadsScope] as const;
+      const first = yield* Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const code = yield* auth.issuePairingCredential({ scopes });
+        const phone = yield* auth.createBrowserSession(code.credential, requestMetadata);
+        return { phone, normalName: sessions.cookieName };
+      }).pipe(Effect.provide(desktop(41234)));
+
+      yield* Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        expect(sessions.cookieName).not.toBe(first.normalName);
+        expect(first.phone.cookieName).toBeDefined();
+        expect(sessions.phoneCookieName).toBe(first.phone.cookieName);
+        const code = yield* auth.issuePairingCredential();
+        const ordinary = yield* auth.createBrowserSession(code.credential, requestMetadata);
+        const { sessionToken } = first.phone;
+        const request = HttpServerRequest.fromWeb(
+          new Request("https://work.example/api/auth/session", {
+            headers: {
+              cookie: `${sessions.cookieName}=${ordinary.sessionToken}; ${first.phone.cookieName}=${sessionToken}`,
+            },
+          }),
+        );
+        const current = yield* auth.authenticateHttpRequest(request);
+        expect(current.scopes).toEqual(scopes);
+        for (const mismatched of [
+          makeCookieRequest(sessions.cookieName, sessionToken),
+          makeCookieRequest(sessions.phoneCookieName, ordinary.sessionToken),
+        ]) {
+          expect((yield* auth.getSessionState(mismatched)).authenticated).toBe(false);
+        }
+        expect(yield* auth.revokeSession(current.sessionId)).toBe(true);
+        expect((yield* auth.getSessionState(request)).authenticated).toBe(false);
+      }).pipe(Effect.provide(desktop(42345)));
+
+      const other = yield* SessionStore.SessionStore.pipe(
+        Effect.provide(makeEnvironmentAuthLayer({ mode: "desktop" })),
+      );
+      expect(other.phoneCookieName).not.toBe(first.phone.cookieName);
+    }).pipe(Effect.provide(makeServerConfigLayer())),
   );
 
   it.effect("inherits a constrained pairing grant when token exchange omits scope", () =>

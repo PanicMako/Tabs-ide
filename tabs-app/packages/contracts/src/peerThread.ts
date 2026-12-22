@@ -64,6 +64,7 @@ export const PeerThreadSummary = Schema.Struct({
   title: OrchestrationV2ThreadShell.fields.title,
   status: OrchestrationV2ThreadShell.fields.status,
   updatedAt: OrchestrationV2ThreadShell.fields.updatedAt,
+  projectId: Schema.optional(ProjectId),
   projectTitle: Schema.String,
   isTagHidden: Schema.optional(Schema.Boolean),
   isSubagent: Schema.optional(Schema.Boolean),
@@ -106,6 +107,7 @@ export const PeerThreadShares = Schema.Array(
     expiresAt: Schema.DateTimeUtc,
     canRead: Schema.Boolean,
     owned: Schema.Boolean,
+    phone: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 

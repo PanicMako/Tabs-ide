@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@tabs/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { projectsAtom, threadsAtom } from "../state/threads";
 import { useWorkspaceActiveProjectId } from "../state/workspaceShell";
 import { useDraftThread } from "../state/composerDrafts";
@@ -53,6 +54,7 @@ export function useActiveProjectTarget(
   const { activeThread, routeThreadId } = useHandleNewThread();
   const draftThread = useDraftThread(requestedThreadId ?? routeThreadId, requestedEnvironmentId);
   const projects = useAtomValue(projectsAtom);
+  const scope = useAtomValue(projectScopeAtom);
   const activeProjectId = useWorkspaceActiveProjectId();
 
   const matchesEnvironment = (environmentId: EnvironmentId | undefined) =>
@@ -71,7 +73,11 @@ export function useActiveProjectTarget(
     // The thread is open but not in the list right now: keep using where it last lived, or the
     // project the workspace has open, rather than telling the user to start a thread.
     const remembered = rememberedThreadTarget(requestedThreadId, requestedEnvironmentId);
-    if (remembered) return remembered;
+    if (remembered) {
+      return scope.allows(remembered.environmentId ?? undefined, remembered.projectId)
+        ? remembered
+        : null;
+    }
     const activeProject = activeProjectId
       ? projects.find(
           (candidate) =>

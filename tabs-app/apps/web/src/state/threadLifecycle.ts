@@ -136,9 +136,15 @@ export function isSnoozed(
 }
 
 export function isSettled(
-  entry: Pick<ThreadLifecycleEntry, "settledAt"> | { settledAt?: string | null },
+  entry: {
+    readonly settledAt?: string | null;
+    readonly settledOverride?: "settled" | "active" | null;
+  },
   threadUpdatedAt: string,
 ): boolean {
+  // Renames and other metadata changes also update the timestamp. The server
+  // explicitly clears its override when new work reopens a thread.
+  if (entry.settledOverride != null) return entry.settledOverride === "settled";
   return (
     typeof entry.settledAt === "string" &&
     Date.parse(entry.settledAt) >= Date.parse(threadUpdatedAt)

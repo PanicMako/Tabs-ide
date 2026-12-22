@@ -11,15 +11,19 @@ import {
   TabletIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { MotionEnter } from "~/components/ui/motion-enter";
 import { SegmentedControl } from "~/components/ui/segmented-control";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { toastManager } from "~/components/ui/toast";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { openLinkedThread } from "~/connection/peerLinks";
+import { closeSettingsLayer } from "~/lib/settingsLayerStore";
+import { LinkDialog } from "../LinkedEnvironmentsSettings";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { formatCountdown, secondsUntil } from "../remoteAccess.logic";
@@ -28,6 +32,8 @@ import { Hint } from "./Hint";
 import {
   ACCESS_LEVEL_COPY,
   deviceDisplayName,
+  isPhoneLevel,
+  phoneAccessLabel,
   type ClientSession,
   type FreshPairing,
   type HostAccess,
@@ -119,8 +125,8 @@ function QrImage({ value, className }: { value: string; className?: string }) {
     const path: string[] = [];
     for (let y = 0; y < qr.size; y += 1)
       for (let x = 0; x < qr.size; x += 1)
-        if (qr.getModule(x, y)) path.push(`M${x + 2},${y + 2}h1v1h-1z`);
-    return { size: qr.size + 4, path: path.join("") };
+        if (qr.getModule(x, y)) path.push(`M${x + 4},${y + 4}h1v1h-1z`);
+    return { size: qr.size + 8, path: path.join("") };
   }, [value]);
   return (
     <svg
@@ -153,23 +159,54 @@ export function AccessLevelPicker({
   isDesktop: boolean;
   disabled?: boolean;
 }) {
+  if (isPhoneLevel(value)) {
+    return (
+      <div className="space-y-2">
+        <Kicker>Phone access</Kicker>
+        <SegmentedControl
+          size="sm"
+          aria-label="Phone access"
+          value={value}
+          onValueChange={onChange}
+          options={[
+            {
+              value: "phone-shared",
+              label: ACCESS_LEVEL_COPY["phone-shared"].label,
+              disabled: Boolean(disabled),
+            },
+            {
+              value: "phone-all",
+              label: ACCESS_LEVEL_COPY["phone-all"].label,
+              disabled: Boolean(disabled),
+            },
+          ]}
+        />
+        <Hint className="max-w-md">{ACCESS_LEVEL_COPY[value].description}</Hint>
+      </div>
+    );
+  }
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
         <Kicker>The new device can</Kicker>
         <SegmentedControl<HostAccessLevel>
           size="sm"
+          itemClassName="min-w-0 px-2"
           aria-label="What the new device can do"
           value={value}
           onValueChange={(next) => {
             if (!disabled) onChange(next);
           }}
           options={[
-            { value: "standard", label: ACCESS_LEVEL_COPY.standard.short },
+            {
+              value: "standard",
+              label: ACCESS_LEVEL_COPY.standard.short,
+              disabled: Boolean(disabled),
+            },
             {
               value: "settings",
               label: ACCESS_LEVEL_COPY.settings.short,
-              disabled: !isDesktop,
+              disabled: !isDesktop || disabled === true,
               ...(isDesktop
                 ? {}
                 : { title: "Open Tabs on the desktop app to make this kind of code." }),
@@ -177,7 +214,7 @@ export function AccessLevelPicker({
             {
               value: "peer-management",
               label: ACCESS_LEVEL_COPY["peer-management"].short,
-              disabled: !isDesktop,
+              disabled: !isDesktop || disabled === true,
             },
           ]}
         />
@@ -225,20 +262,45 @@ function PairingCredential({ fresh }: { fresh: FreshPairing }) {
 /** The real one-time code, link and QR for the chosen address, plus the button that makes them. */
 export function PairingPanel({ host, level }: { host: HostAccess; level: HostAccessLevel }) {
   const { fresh, creating, chosen } = host;
+  const phone = isPhoneLevel(level);
+  const duplicateId = useId();
+  const [deviceName, setDeviceName] = useState(level === "phone-all" ? "T3 Code Mobile" : "Phone");
+  const phoneName = deviceName.trim();
+  const matchesName = (label?: string) => label?.trim().toLowerCase() === phoneName.toLowerCase();
+  const duplicate =
+    phone &&
+    (host.others.some((client) => matchesName(client.client.label)) ||
+      host.links.some(
+        (link) => matchesName(link.label) && Date.parse(link.expiresAt) > Date.now(),
+      ));
   const needsSecureAddress =
-    level === "peer-management" && chosen !== null && directPeerOrigin(chosen) === null;
+    chosen !== null &&
+    ((level === "peer-management" && directPeerOrigin(chosen) === null) ||
+      (phone && !chosen.startsWith("https://")));
   const left = useSecondsLeft(fresh?.expiresAt ?? null);
-  const live = fresh && fresh.level === level ? fresh : null;
+  const live = fresh && fresh.level === level && !needsSecureAddress ? fresh : null;
   const expired = live ? left === 0 : false;
-  const makeLabel = live ? (expired ? "Make a new code" : "Make another") : "Make a pairing code";
+  const makeLabel = live
+    ? expired
+      ? "Make a new code"
+      : "Make another"
+    : phone
+      ? "Make phone QR code"
+      : "Make a pairing code";
 
   const make = (
     <Button
       variant={live && !expired ? "outline" : "default"}
       size="sm"
-      disabled={!chosen || needsSecureAddress || creating !== null}
+      disabled={
+        !chosen ||
+        needsSecureAddress ||
+        creating !== null ||
+        host.serveBusy ||
+        (phone && (!phoneName || duplicate || !host.loaded || !!host.loadError))
+      }
       aria-busy={creating === level}
-      onClick={() => void host.createPairing(level)}
+      onClick={() => void host.createPairing(level, phone ? phoneName : undefined)}
     >
       {creating === level ? (
         <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden="true" />
@@ -259,24 +321,50 @@ export function PairingPanel({ host, level }: { host: HostAccess; level: HostAcc
         </Hint>
       ) : null}
       {needsSecureAddress ? (
-        <Hint>Choose an HTTPS or loopback address to make this code.</Hint>
+        <Hint>
+          {phone
+            ? "Phone pairing needs HTTPS. Enable private access and choose Tailscale."
+            : "Choose an HTTPS or loopback address to make this code."}
+        </Hint>
+      ) : null}
+      {phone && !needsSecureAddress && (!live || expired) ? (
+        <div className="space-y-2 text-xs" style={rowFont}>
+          <label className="block space-y-2">
+            Phone name
+            <Input
+              nativeInput
+              required
+              value={deviceName}
+              disabled={creating !== null}
+              maxLength={60}
+              onChange={(event) => setDeviceName(event.currentTarget.value)}
+              aria-invalid={duplicate}
+              aria-describedby={duplicate ? duplicateId : undefined}
+            />
+          </label>
+          {duplicate ? (
+            <span id={duplicateId} className="block text-destructive-foreground" role="alert">
+              Use a different name so you can tell the devices apart.
+            </span>
+          ) : null}
+        </div>
       ) : null}
       {live ? (
-        <MotionEnter key={live.credential} className="space-y-4">
+        <MotionEnter key={live.id} className="space-y-4">
           <div
             className={cn(
               "flex flex-col gap-5",
-              live.url && "sm:flex-row sm:items-start",
+              live.url && "@[440px]/pair:flex-row @[440px]/pair:items-start",
               expired && "opacity-60",
             )}
           >
-            {live.url ? (
+            {live.url && !expired ? (
               <div className={cn("transition-opacity", expired && "opacity-30")}>
                 <QrImage value={live.url} />
               </div>
             ) : null}
             <div className="min-w-0 flex-1 space-y-4">
-              <PairingCredential fresh={live} />
+              {!expired && <PairingCredential fresh={live} />}
               {live.url && left > 0 ? (
                 <div className="space-y-1.5">
                   <Kicker>Pairing link</Kicker>
@@ -291,9 +379,13 @@ export function PairingPanel({ host, level }: { host: HostAccess; level: HostAcc
               ) : null}
               {left > 0 ? (
                 <Hint className="max-w-md">
-                  {live.url
-                    ? "On the other device, scan the QR code or paste the link into Add a machine. If you have the details separately, choose Enter an address and code."
-                    : `On the other desktop, choose Add a machine, then Enter an address and code. Enter ${live.address}, paste the code, and choose ${live.level === "peer-management" ? "Request linked-environment access" : "Request settings access"}.`}
+                  {live.level === "phone-shared"
+                    ? "Scan with your phone’s camera and open the link in your browser. Bookmark the shared threads page. In Tabs, open a thread’s menu and choose Share with device."
+                    : live.level === "phone-all"
+                      ? "In T3 Code Mobile, choose Connect locally instead or open Environments → Add environment. Scan this QR code in the app or enter the address and code. Direct pairing is experimental."
+                      : live.url
+                        ? "On the other device, scan the QR code or paste the link into Add a machine. If you have the details separately, choose Enter an address and code."
+                        : `On the other desktop, choose Add a machine, then Enter an address and code. Enter ${live.address}, paste the code, and choose ${live.level === "peer-management" ? "Request linked-environment access" : "Request settings access"}.`}
                 </Hint>
               ) : (
                 <Hint>This code expired. Codes work once and last a few minutes.</Hint>
@@ -302,7 +394,18 @@ export function PairingPanel({ host, level }: { host: HostAccess; level: HostAcc
           </div>
         </MotionEnter>
       ) : null}
-      {make}
+      {phone && live && !expired ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={host.revoking.has(live.id)}
+          onClick={() => void host.revokeLink(live.id)}
+        >
+          Cancel phone code
+        </Button>
+      ) : (
+        make
+      )}
     </div>
   );
 }
@@ -337,6 +440,7 @@ function WaitingLink({
   revoking: boolean;
 }) {
   const left = useSecondsLeft(link.expiresAt);
+  const access = phoneAccessLabel(link.scopes);
   return (
     <li className="flex items-center gap-3 py-2">
       <div className="min-w-0 flex-1 leading-tight">
@@ -344,7 +448,7 @@ function WaitingLink({
           {link.label ?? "Pairing link"}
         </div>
         <div className="text-[11px] text-muted-foreground" style={supportingFont}>
-          Made {formatRelativeTimeLabel(link.createdAt)}
+          {access && `${access} · `}Made {formatRelativeTimeLabel(link.createdAt)}
           {left > 0 ? ` · ${formatCountdown(left)} left` : " · expired"}
         </div>
       </div>
@@ -365,6 +469,7 @@ function WaitingLink({
 function deviceMeta(client: ClientSession) {
   const { detail } = deviceDisplayName(client.client);
   return [
+    phoneAccessLabel(client.scopes),
     detail,
     client.connected
       ? "Connected now"
@@ -508,8 +613,8 @@ export function LinkedEnvironments({ host }: { host: HostAccess }) {
             Allow linked environments
           </div>
           <Hint>
-            Let other Tabs servers work with this one directly. Saved links stay here while this is
-            off.
+            Links work in one direction. Linking to another machine keeps your threads private. Use
+            Share with device on a thread to give a linked machine read access.
           </Hint>
         </div>
         <Switch
@@ -533,8 +638,8 @@ export function LinkedEnvironments({ host }: { host: HostAccess }) {
         </p>
       ) : linked.links.length === 0 ? (
         <Hint>
-          No linked environments yet. To link one, make a one-time code below and enter it on the
-          other Tabs server.
+          No linked environments yet. Enter a code from another machine to access it, or create a
+          code here to let a machine access this one.
         </Hint>
       ) : (
         <ul className="divide-y divide-border/60">
@@ -547,13 +652,27 @@ export function LinkedEnvironments({ host }: { host: HostAccess }) {
                 </div>
                 <div className="truncate text-[11px] text-muted-foreground" style={supportingFont}>
                   {[
-                    link.access === "operate" ? "Run and answer threads" : "Read threads",
+                    link.access === "operate" ? "Run new threads" : "Read shared threads",
                     ...(link.allowClientPairing ? ["Desktop client pairing"] : []),
                     LINK_STATUS[link.status],
                     link.urls.join(", "),
                   ].join(" · ")}
                 </div>
               </div>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={
+                  !host.linkedEnabled || link.status === "expired" || link.status === "revoked"
+                }
+                aria-label={`View threads on ${link.label}`}
+                onClick={() => {
+                  closeSettingsLayer();
+                  openLinkedThread({ environmentId: link.environmentId });
+                }}
+              >
+                Threads
+              </Button>
               {canManage ? (
                 <Button
                   variant="ghost"
@@ -572,6 +691,7 @@ export function LinkedEnvironments({ host }: { host: HostAccess }) {
       {canManage ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
+            <LinkDialog enabled={host.linkedEnabled} onLinked={() => void host.refreshLinked()} />
             <Button
               variant="outline"
               size="sm"
@@ -583,7 +703,7 @@ export function LinkedEnvironments({ host }: { host: HostAccess }) {
               ) : (
                 <KeyRoundIcon className="size-3.5" aria-hidden="true" />
               )}
-              Code to read threads
+              Code to read shared threads
             </Button>
             <Button
               variant="outline"
@@ -591,7 +711,7 @@ export function LinkedEnvironments({ host }: { host: HostAccess }) {
               disabled={!host.linkedEnabled || host.inviting}
               onClick={() => void host.createInvite("operate", false)}
             >
-              Code to run threads
+              Code to run new threads
             </Button>
           </div>
           {invite ? <LinkedInviteView host={host} /> : null}
@@ -605,12 +725,18 @@ function LinkedInviteView({ host }: { host: HostAccess }) {
   const { invite } = host;
   const left = useSecondsLeft(invite?.expiresAt ?? null);
   if (!invite) return null;
+  const address = host.chosen && directPeerOrigin(host.chosen);
   return (
     <MotionEnter key={invite.credential} className="space-y-2">
       <Kicker>
         Code for another Tabs server ·{" "}
-        {invite.access === "operate" ? "can run threads" : "can read threads"}
+        {invite.access === "operate" ? "can run new threads" : "can read shared threads"}
       </Kicker>
+      <Hint>
+        On the other machine, choose Link environment. Enter{" "}
+        {address ?? "this machine’s HTTPS address"} and the code below. Choose{" "}
+        {invite.access === "operate" ? "Run and answer threads" : "Read threads"}.
+      </Hint>
       <div className="flex flex-wrap items-center gap-2">
         <code
           className={cn(

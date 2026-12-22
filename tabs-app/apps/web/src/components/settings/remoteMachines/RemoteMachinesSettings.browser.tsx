@@ -1,7 +1,7 @@
 import "../../../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { AppAtomRegistryProvider } from "../../../state/atomRegistry";
@@ -61,4 +61,39 @@ it("the add card on the overview opens the add flow", async () => {
   await expect
     .element(page.getByRole("tab", { name: "Add a machine" }))
     .toHaveAttribute("aria-selected", "true");
+});
+
+it("the phone shortcut opens this machine with shared access selected and no automatic pairing", async () => {
+  const setServe = vi.fn();
+  vi.stubGlobal("desktopBridge", {
+    setTheme: async () => undefined,
+    onSshPasswordPrompt: () => () => {},
+    getTailscaleStatus: async () => ({
+      available: true,
+      running: true,
+      magicDnsName: null,
+      ipv4: null,
+    }),
+    setTailscaleServeEnabled: setServe,
+  });
+  const view = await renderPage();
+  try {
+    await page.getByRole("button", { name: "Pair a phone" }).click();
+    await expect
+      .element(page.getByRole("tab", { name: "This Mac" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(page.getByRole("radio", { name: "Shared threads only" }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect.element(page.getByRole("button", { name: "Enable private access" })).toBeVisible();
+    page.getByRole("tab", { name: "This Mac" }).element().focus();
+    await userEvent.keyboard("{ArrowLeft}{ArrowRight}");
+    await expect
+      .element(page.getByRole("radio", { name: "Computer" }))
+      .toHaveAttribute("aria-checked", "true");
+    expect(setServe).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+    vi.unstubAllGlobals();
+  }
 });

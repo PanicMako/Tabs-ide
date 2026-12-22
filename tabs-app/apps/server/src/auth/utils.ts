@@ -10,6 +10,16 @@ import * as Result from "effect/Result";
 
 const SESSION_COOKIE_NAME = "t3_session";
 
+function instanceHash(instanceKey: string) {
+  return NodeCrypto.createHash("sha256").update(instanceKey).digest("hex").slice(0, 12);
+}
+
+// A phone reaches the same HTTPS host after desktop picks a new loopback port.
+// Keep this restricted session tied to the persistent installation instead.
+export function resolvePhoneCookieName(instanceKey: string): string {
+  return `t3_phone_${instanceHash(instanceKey)}`;
+}
+
 /**
  * Cookies are scoped by host but *not* by port, so any two servers that can be
  * live on one hostname at once need separate names — otherwise the second
@@ -19,8 +29,8 @@ const SESSION_COOKIE_NAME = "t3_session";
  * Two populations qualify, for the same reason but from different causes:
  *
  * - **Dev servers** (`devUrl` set), which run several at a time across worktrees.
- * - **Desktop**, which scans upward from 3773 for a free port and binds
- *   127.0.0.1, so a second instance lands on a different port and the same host.
+ * - **Desktop**, which reserves a free loopback port on each launch, so a
+ *   second instance lands on a different port and the same host.
  *
  * Hosted deployments keep the stable production name: their public port can
  * change between releases, and scoping it would log every user out.
@@ -43,11 +53,7 @@ export function resolveSessionCookieName(input: {
   // Cookies are scoped by host, not port. Loopback development servers need an
   // instance-specific name or parallel agents overwrite each other's session,
   // and a server that later reuses the port receives a token signed elsewhere.
-  const instanceHash = NodeCrypto.createHash("sha256")
-    .update(input.instanceKey)
-    .digest("hex")
-    .slice(0, 12);
-  return `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash}`;
+  return `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash(input.instanceKey)}`;
 }
 
 export function isRemoteReachableHost(host: string | undefined): boolean {

@@ -12,7 +12,7 @@ export const useSessionSearchStore = create<SessionSearchPanelState>()((set) => 
   open: false,
   initialQuery: "",
   openPanel: (initialQuery = "") => set({ open: true, initialQuery }),
-  closePanel: () => set({ open: false }),
+  closePanel: () => set({ open: false, initialQuery: "" }),
 }));
 
 export const openSessionSearch = (initialQuery?: string) =>

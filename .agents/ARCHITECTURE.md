@@ -42,6 +42,26 @@ The repository is divided into `apps/` (runnable applications) and `packages/` (
 - **`packages/effect-acp` & `packages/effect-codex-app-server`**:
   - **Role**: Integrations with the Agent Communication Protocol (ACP) and Codex app servers, heavily utilizing the `effect` ecosystem for functional programming patterns.
 
+### Remote machines and phone access
+
+Each Tabs server owns its projects and threads. Desktop connections are one-way. In `apps/web`, the connection registry distinguishes a user disconnect from transport recovery and validates the environment before restoring a conversation. Project layout and thread families are scoped to their machine. Command palette searches contact only the selected machine unless the user chooses **All machines**.
+
+The renderer saves project order and expansion by environment and project ID. An offline machine retains its positions through restarts while its live data is cleared. Removing a saved connection discards those positions once the connection catalog confirms the change.
+
+Customer profiles are local working sets in `apps/web/src/connection/customerProfiles.ts`. Personal keeps existing behavior. Each customer opts into specific saved remote environment IDs and local project IDs. Active selection is shared between windows via storage events. The registry suspends forbidden outbound transports and cancels in-flight requests. Peer links check both hops. Credential storage, primary server permissions and inbound phone grants remain independent.
+
+The full read model continues to accept server updates. `state/customerProfiles.ts` and `state/threads.ts` select visible work before project lists, search and routing. Workspace persistence stores inactive tab sessions separately and keeps native editors for those sessions alive. Tool state and thread content stay with the original project. Legacy direct links use the saved environment target while a customer profile is active.
+
+An explicit desktop request starts a foreground Tailscale Serve worker on private HTTPS port 13773. The main process verifies the Serve mapping, server identity and built pairing page before advertising the address. Worker lifetime is tied to the desktop and backend. Existing routes are left in place.
+
+Direct T3 Code Mobile pairing uses ordinary scoped access tokens and orchestration protocol 2. `apps/server/src/mobileSettingsProtocol.ts` translates settings at the authenticated mobile RPC boundary. Desktop settings and persistence keep the Tabs representation.
+
+For selected threads, `/pair` exchanges a single-use grant for an HttpOnly browser session. A dedicated cookie name follows the persistent installation across changes to the desktop loopback port. `/phone` loads a dedicated reader before normal workspace startup. The exclusive `phone:shared-threads` scope admits only the inbound thread HTTP routes and cannot obtain a general WebSocket. Access is per session in `peer_thread_readers`. Each read and action checks the share. Replies and request decisions also require Supervised mode. Removing a share or revoking a session closes the live stream. See [Remote access](../tabs-app/REMOTE.md).
+
+### Model picker usage
+
+The provider rail in `apps/web/src/components/chat/FusedModelPicker.tsx` reads the existing per-instance usage snapshots. `providerRailUsage.ts` filters unavailable, expired and irrelevant windows, then sorts by remaining quota. Hover and keyboard focus reveal a single ring per account and an anchored breakdown for the focused provider. One clock refreshes reset times only while the picker is open. The rail makes no additional provider requests.
+
 ### Thread-scoped computer use
 
 The native window service registers pending approvals before asynchronous authorization. Revocation invalidates both pending and active grants. Other composers receive a change signal and request authoritative status. A queued desktop handoff carries a marker and uses the message ID as its receipt. The orchestrator checks this receipt against the live grant before dispatch or promotion. User edits to the handoff text turn it into an ordinary queued request.

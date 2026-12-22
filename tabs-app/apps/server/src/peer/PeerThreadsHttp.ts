@@ -4,13 +4,18 @@ import {
   AuthOrchestrationReadScope,
   AuthPeerOperateScope,
   AuthPeerReadScope,
+  AuthPhoneSharedThreadsScope,
+  type AuthClientSession,
   type AuthEnvironmentScope,
   type AuthSessionId,
   CommandId,
   type EnvironmentId,
   EnvironmentHttpApi,
+  EnvironmentAuthenticatedPrincipal,
   MessageId,
   OrchestrationV2GetTurnItemResult,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
   PeerThreadSnapshot,
   OrchestrationV2ThreadHistoryPage,
   PEER_RECEIVE_THREAD_ACTION_PATH,
@@ -25,6 +30,7 @@ import {
   PeerThreadLiveUpdate,
   PeerThreadManifest,
   type PeerThreadSummary,
+  ProviderRequestKind,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadShell,
@@ -33,6 +39,7 @@ import { resolveProjectSettings } from "@tabs/shared/projectSettings";
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -44,6 +51,7 @@ import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
 import { requireEnvironmentScope } from "../auth/http.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -75,17 +83,68 @@ const STREAM_CONTENT_TYPE = "application/x-ndjson";
 const STREAM_HEADERS = { "cache-control": "no-store, no-transform" };
 const encoder = new TextEncoder();
 const encodeUpdate = Schema.encodeEffect(Schema.toCodecJson(PeerThreadLiveUpdate));
+const isPhoneAnswer = Schema.is(
+  Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+);
 
 const heartbeat = Stream.fromSchedule(Schedule.spaced("10 seconds")).pipe(
   Stream.map(() => ({ type: "heartbeat" }) satisfies PeerThreadLiveUpdate),
 );
 
-const allowPeer = Effect.fn("peerThreads.allowPeer")(function* (access: "read" | "operate") {
+interface ThreadClient {
+  readonly sessionId: AuthSessionId;
+  readonly phone: boolean;
+  readonly canLaunch: boolean;
+}
+
+const isSharedPhone = (session: AuthClientSession) =>
+  session.method === "browser-session-cookie" &&
+  session.scopes.length === 1 &&
+  session.scopes[0] === AuthPhoneSharedThreadsScope;
+
+// A fork's visible timeline starts with inherited rows and a synthetic marker
+// from its parent. Sharing the fork must not share the parent's transcript.
+function phoneTimeline(projection: OrchestrationV2ThreadProjection) {
+  const local = projection.visibleTurnItems.filter(
+    (row) =>
+      row.visibility === "local" &&
+      row.sourceThreadId === projection.thread.id &&
+      row.item.threadId === projection.thread.id,
+  );
+  if (local.length === projection.visibleTurnItems.length) return projection.visibleTurnItems;
+  return local.map((row, position) => ({ ...row, position }));
+}
+
+function phoneSnapshot(snapshot: Extract<OrchestrationV2ThreadStreamItem, { kind: "snapshot" }>) {
+  const visibleTurnItems = phoneTimeline(snapshot.projection);
+  if (visibleTurnItems === snapshot.projection.visibleTurnItems) return snapshot;
+  // Reaching the inherited prefix means no older local rows remain.
+  return {
+    ...snapshot,
+    projection: { ...snapshot.projection, visibleTurnItems },
+    hasMoreHistory: false,
+    historyCursor: null,
+  };
+}
+
+const allowThreadClient = Effect.fn("peerThreads.allowThreadClient")(function* (
+  access: "read" | "operate",
+) {
+  const principal = yield* EnvironmentAuthenticatedPrincipal;
+  // Authentication has already checked the cookie, exclusive scope and browser origin.
+  if (principal.scopes.has(AuthPhoneSharedThreadsScope)) {
+    return { sessionId: principal.sessionId, phone: true, canLaunch: false };
+  }
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) {
     return yield* error("denied", "Linked threads accept direct server connections.");
   }
-  return yield* requirePeerSession(access);
+  const peer = yield* requirePeerSession(access);
+  return {
+    sessionId: peer.sessionId,
+    phone: false,
+    canLaunch: peer.scopes.has(AuthPeerOperateScope),
+  };
 });
 
 export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (handlers) =>
@@ -204,32 +263,33 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         .pipe(Effect.mapError(failed("Could not verify linked thread access.")));
 
     const verifyRead = Effect.fn("peerThreads.verifyRead")(function* (
-      sessionId: AuthSessionId,
+      client: ThreadClient,
       threadId: ThreadId,
     ) {
       const granted = yield* ownership
-        .canRead(sessionId, threadId)
+        .canRead(client.sessionId, threadId, client.phone)
         .pipe(Effect.mapError(failed("Could not verify linked thread access.")));
       if (!granted) return yield* missing();
-      yield* loadThread(threadId);
+      return yield* loadThread(threadId);
     });
 
     const pairedReaders = Effect.map(auth.listSessions(), (sessions) =>
       sessions.filter(
         (session) =>
-          session.subject === PEER_LINK_SUBJECT &&
-          session.method === "bearer-access-token" &&
-          session.scopes.includes(AuthPeerReadScope),
+          isSharedPhone(session) ||
+          (session.subject === PEER_LINK_SUBJECT &&
+            session.method === "bearer-access-token" &&
+            session.scopes.includes(AuthPeerReadScope)),
       ),
     ).pipe(Effect.mapError(failed("Could not load paired clients.")));
 
-    const list = Effect.fn("peerThreads.list")(function* (
-      sessionId: AuthSessionId,
-      canOperate: boolean,
-    ) {
+    const list = Effect.fn("peerThreads.list")(function* (client: ThreadClient) {
       const ids = yield* ownership
-        .list(sessionId)
+        .list(client.sessionId, client.phone)
         .pipe(Effect.mapError(failed("Could not load linked thread access.")));
+      if (ids.length === 0 && !client.canLaunch) {
+        return { canOperate: false, threads: [], projects: [] } satisfies PeerThreadManifest;
+      }
       const projectShells = yield* projects
         .listShells()
         .pipe(Effect.mapError(failed("Could not load peer projects.")));
@@ -252,6 +312,7 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
               title: thread.title,
               status: thread.status,
               updatedAt: thread.updatedAt,
+              projectId: thread.projectId,
               projectTitle: byId.get(thread.projectId)?.title ?? "Project",
               isTagHidden,
               isSubagent: thread.lineage?.relationshipToParent === "subagent",
@@ -261,8 +322,8 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         { concurrency: 8 },
       );
       return {
-        canOperate,
-        projects: canOperate
+        canOperate: client.canLaunch,
+        projects: client.canLaunch
           ? projectShells.map(({ id, title }) => ({ projectId: id, title }))
           : [],
         threads: threadSummaries.toSorted(
@@ -271,14 +332,18 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       } satisfies PeerThreadManifest;
     });
 
-    const bounded = Effect.fn("peerThreads.bounded")(function* (threadId: ThreadId) {
+    const bounded = Effect.fn("peerThreads.bounded")(function* (
+      threadId: ThreadId,
+      phone: boolean,
+    ) {
       const snapshot = yield* threads
         .getThreadSnapshotWindow(threadId, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
           userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
         })
         .pipe(Effect.mapError(failed("Could not load linked thread history.")));
-      const { kind: _kind, ...data } = buildBoundedThreadStreamSnapshot(snapshot);
+      const item = buildBoundedThreadStreamSnapshot(snapshot);
+      const { kind: _kind, ...data } = phone ? phoneSnapshot(item) : item;
       return {
         ...data,
         historyCursor: data.historyCursor ?? null,
@@ -290,6 +355,7 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
     const historyPage = Effect.fn("peerThreads.historyPage")(function* (
       threadId: ThreadId,
       cursor: string,
+      phone: boolean,
     ) {
       const invalid = () =>
         error("failed", "This history position is no longer available. Reopen the thread.");
@@ -306,10 +372,11 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           anchorThreadId: threadId,
         })
         .pipe(Effect.mapError(failed("Could not load linked thread history.")));
+      const projection = projectThreadProjectionForWire(snapshot.projection);
       const page = yield* Effect.try({
         try: () =>
           selectHistoryPageFromCursor({
-            items: projectThreadProjectionForWire(snapshot.projection).visibleTurnItems,
+            items: phone ? phoneTimeline(projection) : projection.visibleTurnItems,
             cursor,
             snapshotSequence: snapshot.snapshotSequence,
           }),
@@ -340,24 +407,57 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       );
 
     const receiveStream = Effect.fn("peerThreads.receiveStream")(function* (
-      sessionId: AuthSessionId,
+      client: ThreadClient,
       threadId: ThreadId,
-      canOperate: boolean,
     ) {
-      yield* verifyRead(sessionId, threadId);
+      const { sessionId, phone } = client;
+      const sessions = yield* SessionStore;
+      // Subscribe before checking the share to catch removals during stream setup.
+      const sessionChanges = yield* sessions.subscribeChanges;
+      const removals = phone ? yield* ownership.subscribeShareRemovals : undefined;
+      yield* verifyRead(client, threadId);
+      const canOperate = phone || (client.canLaunch && (yield* owns(sessionId, threadId)));
+      if (phone) {
+        yield* Effect.acquireRelease(sessions.markConnected(sessionId), () =>
+          sessions.markDisconnected(sessionId),
+        );
+      }
       const request = yield* HttpServerRequest.HttpServerRequest;
       const items = yield* subscribeOrchestrationV2Thread({
         threadId,
         acceptBoundedSnapshot: true,
       }).pipe(Effect.mapError(failed("Could not subscribe to the linked thread.")));
-      const hasAccess = checkAccess(request, sessionId, AuthPeerReadScope).pipe(
+      const hasAccess = checkAccess(
+        request,
+        sessionId,
+        phone ? AuthPhoneSharedThreadsScope : AuthPeerReadScope,
+      ).pipe(
         Effect.flatMap((valid) =>
-          valid ? ownership.canRead(sessionId, threadId) : Effect.succeed(false),
+          valid ? ownership.canRead(sessionId, threadId, phone) : Effect.succeed(false),
         ),
         Effect.orElseSucceed(() => false),
       );
+      const revoked = PubSub.take(sessionChanges).pipe(
+        Effect.repeat({
+          until: (change) => change.type === "clientRemoved" && change.sessionId === sessionId,
+        }),
+      );
+      const unshared = removals
+        ? PubSub.take(removals).pipe(
+            Effect.repeat({
+              until: (change) => change.sessionId === sessionId && change.threadId === threadId,
+            }),
+          )
+        : Effect.never;
       const stream = items.pipe(
-        Stream.map((item) => ({ type: "thread", canOperate, item }) satisfies PeerThreadLiveUpdate),
+        Stream.map(
+          (item) =>
+            ({
+              type: "thread",
+              canOperate,
+              item: phone && item.kind === "snapshot" ? phoneSnapshot(item) : item,
+            }) satisfies PeerThreadLiveUpdate,
+        ),
         Stream.merge(heartbeat, { haltStrategy: "left" }),
         Stream.mapEffect((update) =>
           hasAccess.pipe(
@@ -371,7 +471,8 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           ),
         ),
         Stream.map((update) => encoder.encode(JSON.stringify(update) + "\n")),
-        Stream.interruptWhen(stopWhenDenied(hasAccess)),
+        Stream.interruptWhen(Effect.raceFirst(stopWhenDenied(hasAccess), revoked)),
+        Stream.interruptWhen(unshared),
         Stream.catchCause(() => Stream.empty),
       );
       return HttpServerResponse.stream(stream, {
@@ -434,9 +535,13 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
     });
 
     const action = Effect.fn("peerThreads.action")(function* (
-      sessionId: AuthSessionId,
+      client: ThreadClient,
       input: PeerThreadAction,
     ) {
+      const { sessionId, phone } = client;
+      if (phone && input.type === "launch") {
+        return yield* error("denied", "Phones can only control explicitly shared threads.");
+      }
       const key = createHash("sha256")
         .update(JSON.stringify([sessionId, input.type, input.commandId]))
         .digest("hex");
@@ -479,21 +584,21 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       }
 
       const { threadId } = input;
-      if (!(yield* owns(sessionId, threadId))) return yield* missing();
-      const shell = yield* loadThread(threadId);
+      if (!phone && !(yield* owns(sessionId, threadId))) return yield* missing();
+      const shell = yield* phone ? verifyRead(client, threadId) : loadThread(threadId);
       if (input.type === "stop") {
         yield* threads
           .interruptThread({ projectId: shell.projectId, commandId, threadId })
           .pipe(Effect.mapError(failed("Could not stop the linked thread.")));
         return { threadId };
       }
+      if ((phone || input.type === "send") && shell.runtimeMode !== "approval-required") {
+        return yield* error(
+          "denied",
+          "Change the thread to approval-required access before responding remotely.",
+        );
+      }
       if (input.type === "send") {
-        if (shell.runtimeMode !== "approval-required") {
-          return yield* error(
-            "denied",
-            "Change the thread to approval-required access on the peer before sending remotely.",
-          );
-        }
         yield* threads
           .sendToThread({
             projectId: shell.projectId,
@@ -508,6 +613,23 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           })
           .pipe(Effect.mapError(failed("Could not send to the linked thread.")));
         return { threadId };
+      }
+      const pending = shell.pendingRuntimeRequest;
+      if (
+        phone &&
+        input.type === "answer" &&
+        (!isPhoneAnswer(input.answers) || JSON.stringify(input.answers).length > 100_000)
+      ) {
+        return yield* error("denied", "Send short text answers or selected options only.");
+      }
+      if (
+        phone &&
+        (pending?.id !== input.requestId ||
+          (input.type === "approve"
+            ? !Schema.is(ProviderRequestKind)(pending.kind)
+            : pending.kind !== "user_input"))
+      ) {
+        return yield* error("denied", "This request is no longer awaiting that response.");
       }
       yield* threads
         .dispatch({
@@ -545,11 +667,8 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
       )
       .handle("receiveStream", ({ query }) =>
         Effect.gen(function* () {
-          const session = yield* allowPeer("read");
-          const canOperate =
-            session.scopes.has(AuthPeerOperateScope) &&
-            (yield* owns(session.sessionId, query.threadId));
-          return yield* receiveStream(session.sessionId, query.threadId, canOperate);
+          const client = yield* allowThreadClient("read");
+          return yield* receiveStream(client, query.threadId);
         }),
       )
       .handle("snapshot", ({ query }) =>
@@ -618,15 +737,17 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           const sessions = yield* pairedReaders;
           return yield* Effect.forEach(sessions, (session) =>
             Effect.gen(function* () {
+              const phone = isSharedPhone(session);
               const [owned, canRead] = yield* Effect.all([
-                owns(session.sessionId, query.threadId),
+                phone ? Effect.succeed(false) : owns(session.sessionId, query.threadId),
                 ownership
-                  .canRead(session.sessionId, query.threadId)
+                  .canRead(session.sessionId, query.threadId, phone)
                   .pipe(Effect.mapError(failed("Could not read thread shares."))),
               ]);
               return {
                 sessionId: session.sessionId,
-                label: session.client.label ?? "Linked environment",
+                label: session.client.label ?? (phone ? "Phone" : "Linked environment"),
+                ...(phone ? { phone: true as const } : {}),
                 expiresAt: session.expiresAt,
                 owned,
                 canRead,
@@ -642,8 +763,12 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
           yield* noStore;
           yield* loadThread(payload.threadId);
           const sessions = yield* pairedReaders;
-          if (!sessions.some((session) => session.sessionId === payload.sessionId)) {
-            return yield* error("missing", "This peer session has ended.");
+          const client = sessions.find((session) => session.sessionId === payload.sessionId);
+          if (!client) {
+            return yield* error("missing", "This paired session has ended.");
+          }
+          if (payload.enabled && isSharedPhone(client)) {
+            yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
           }
           yield* ownership
             .share(payload.sessionId, payload.threadId, payload.enabled)
@@ -652,35 +777,35 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         }),
       )
       .handle("receiveList", () =>
-        allowPeer("read").pipe(
-          Effect.flatMap((session) =>
-            list(session.sessionId, session.scopes.has(AuthPeerOperateScope)),
-          ),
+        allowThreadClient("read").pipe(
+          Effect.tap(() => noStore),
+          Effect.flatMap(list),
         ),
       )
       .handle("receiveSnapshot", ({ query }) =>
         Effect.gen(function* () {
-          const session = yield* allowPeer("read");
-          yield* verifyRead(session.sessionId, query.threadId);
-          const snapshot = yield* bounded(query.threadId);
-          const thread = yield* loadThread(query.threadId);
+          const client = yield* allowThreadClient("read");
+          yield* noStore;
+          const thread = yield* verifyRead(client, query.threadId);
+          const snapshot = yield* bounded(query.threadId, client.phone);
           const hiddenTags = yield* getHiddenThreadTags;
           const isTagHidden = yield* computeIsTagHidden(thread, hiddenTags);
           const canOperate =
-            session.scopes.has(AuthPeerOperateScope) &&
-            (yield* owns(session.sessionId, query.threadId));
+            client.phone || (client.canLaunch && (yield* owns(client.sessionId, query.threadId)));
           return { ...snapshot, canOperate, isTagHidden };
         }),
       )
       .handle("receiveHistory", ({ query }) =>
-        allowPeer("read").pipe(
-          Effect.flatMap((session) => verifyRead(session.sessionId, query.threadId)),
-          Effect.andThen(historyPage(query.threadId, query.cursor)),
+        allowThreadClient("read").pipe(
+          Effect.tap(() => noStore),
+          Effect.tap((client) => verifyRead(client, query.threadId)),
+          Effect.flatMap((client) => historyPage(query.threadId, query.cursor, client.phone)),
         ),
       )
       .handle("receiveItem", ({ query }) =>
-        allowPeer("read").pipe(
-          Effect.flatMap((session) => verifyRead(session.sessionId, query.threadId)),
+        allowThreadClient("read").pipe(
+          Effect.tap(() => noStore),
+          Effect.flatMap((client) => verifyRead(client, query.threadId)),
           Effect.andThen(
             threads
               .getTurnItem(query)
@@ -689,7 +814,10 @@ export const layer = HttpApiBuilder.group(EnvironmentHttpApi, "peerThreads", (ha
         ),
       )
       .handle("receiveAction", ({ payload }) =>
-        allowPeer("operate").pipe(Effect.flatMap((session) => action(session.sessionId, payload))),
+        allowThreadClient("operate").pipe(
+          Effect.tap(() => noStore),
+          Effect.flatMap((client) => action(client, payload)),
+        ),
       );
   }),
 );

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
+  excluded: false,
   settings: {
     voiceTranscriptionProvider: "local" as "local" | "openai" | "xai" | "openrouter",
     voiceAppleSpeechEnabled: false,
@@ -74,7 +75,7 @@ vi.mock("./primaryVoiceConnection", () => ({
 }));
 vi.mock("./remoteVoiceDestination", () => ({
   chooseRemoteVoiceDestination: vi.fn(),
-  useRemoteVoiceDestination: () => null,
+  useRemoteVoiceDestinationState: () => ({ destination: null, excluded: state.excluded }),
 }));
 vi.mock("./appleSpeech", () => ({
   useAppleSpeechStatus: () => state.appleSpeechStatus,
@@ -89,7 +90,16 @@ import { VoiceTranscriptionSettings } from "../components/settings/VoiceTranscri
 
 describe("VoiceTranscriptionSettings Apple Speech integration", () => {
   afterEach(() => {
+    state.excluded = false;
     vi.clearAllMocks();
+  });
+
+  it("offers a new destination instead of switching to another provider without permission", () => {
+    state.excluded = true;
+    const html = renderToStaticMarkup(createElement(VoiceTranscriptionSettings));
+    expect(html).toContain("Dictation is paused");
+    expect(html).toContain("Choose a destination");
+    expect(html).not.toContain("Transcribe with");
   });
 
   it("hides Apple Speech on unsupported non-mac hosts when disabled", () => {

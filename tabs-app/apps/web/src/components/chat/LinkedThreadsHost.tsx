@@ -4,17 +4,21 @@ import type {
   OrchestrationV2TurnItem,
   PeerThreadAction,
   PeerThreadManifest,
+  PeerThreadSummary,
   PeerThreadRef,
   ProjectId,
+  ProviderApprovalOption,
   RuntimeRequestId,
   ThreadId,
 } from "@tabs/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, Clock3Icon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import ReactMarkdown from "react-markdown";
 
+import { isPersonalProfile, machineAllowed } from "~/connection/customerProfiles";
 import {
   actOnPeerThread,
   connectLinkedPeer,
@@ -22,6 +26,7 @@ import {
   getPeerThreadItem,
   PeerThreadAccessError,
   type LinkedThreadOpenTarget,
+  type ReadableThreadTarget,
   listPeerLinkNames,
   listPeerThreads,
   openLinkedThread,
@@ -35,6 +40,7 @@ import {
   isPrimaryEnvironment,
 } from "~/connection/environmentApiRegistry";
 import { threadTagVisibilityAtom } from "~/state/threadVisibility";
+import { useCustomerProfiles, useMachineQueryKey } from "~/state/customerProfiles";
 import { cn, newCommandId } from "~/lib/utils";
 import {
   hasLinkedCompanionHost,
@@ -50,6 +56,7 @@ import {
 } from "./linkedThreadReader";
 import { Button } from "../ui/button";
 import { Details, Summary } from "../ui/disclosure";
+import { groupMachineThreads, labelSharedProjects } from "../remoteMachines/agents/projectThreads";
 import "../dialog-parts.css";
 import {
   Dialog,
@@ -65,8 +72,30 @@ import { Textarea } from "../ui/textarea";
 
 type ThreadTarget = PeerThreadRef & Pick<LinkedThreadOpenTarget, "viaEnvironmentId">;
 
+function canViewLinkedTarget({ environmentId, viaEnvironmentId }: LinkedThreadOpenTarget) {
+  return (
+    machineAllowed(environmentId) &&
+    (!viaEnvironmentId ||
+      isPrimaryEnvironment(viaEnvironmentId) ||
+      machineAllowed(viaEnvironmentId))
+  );
+}
+
+function useLinkedBrowserKey(target: LinkedThreadOpenTarget | null) {
+  const { activeId } = useCustomerProfiles();
+  return target && canViewLinkedTarget(target)
+    ? JSON.stringify([activeId, target.viaEnvironmentId, target.environmentId])
+    : null;
+}
+
 type WithoutCommand<T> = T extends PeerThreadAction ? Omit<T, "commandId"> : never;
 type LinkedAction = WithoutCommand<PeerThreadAction>;
+
+type LinkedDecision = Extract<LinkedAction, { type: "approve" }>["decision"];
+const defaultApprovalChoices: readonly ProviderApprovalOption[] = [
+  { decision: "accept", label: "Approve once" },
+  { decision: "decline", label: "Decline" },
+];
 
 function itemRows(rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) {
   return Array.from(new Map(rows.map(({ item }) => [item.id, item])).values());
@@ -178,19 +207,21 @@ function LinkedCommand({
   access,
 }: {
   readonly item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
-  readonly target: ThreadTarget;
+  readonly target: ReadableThreadTarget;
   readonly access: LinkedThreadAccess;
 }) {
   const [open, setOpen] = useState(false);
+  const itemKey = [
+    "peer-thread-item",
+    target.viaEnvironmentId,
+    target.environmentId,
+    target.threadId,
+    item.id,
+    item.updatedAt.epochMilliseconds,
+  ] as const;
+  const machineItemKey = useMachineQueryKey(itemKey);
   const detail = useQuery({
-    queryKey: [
-      "peer-thread-item",
-      target.viaEnvironmentId,
-      target.environmentId,
-      target.threadId,
-      item.id,
-      item.updatedAt.epochMilliseconds,
-    ],
+    queryKey: "sharedPhone" in target ? itemKey : machineItemKey,
     queryFn: ({ signal }) => getPeerThreadItem(target, item.id, signal),
     enabled: access.canReadMore && open && item.outputOmitted === true,
     gcTime: 0,
@@ -220,6 +251,37 @@ function LinkedCommand({
   );
 }
 
+function ThreadMarkdown({
+  target,
+  text,
+  streaming,
+}: {
+  readonly target: ReadableThreadTarget;
+  readonly text: string;
+  readonly streaming: boolean;
+}) {
+  if ("sharedPhone" in target) {
+    // Phone messages must never fetch local files, resolve other conversations,
+    // or load tracking images from a transcript.
+    return (
+      <div className="chat-markdown min-w-0 wrap-anywhere text-[15px] leading-relaxed [&_pre]:overflow-auto">
+        <ReactMarkdown skipHtml disallowedElements={["img", "a"]} unwrapDisallowed>
+          {text}
+        </ReactMarkdown>
+      </div>
+    );
+  }
+  return (
+    <ChatMarkdown
+      text={text}
+      cwd={undefined}
+      environmentId={target.environmentId}
+      linkedThreadSource={{ viaEnvironmentId: target.viaEnvironmentId }}
+      isStreaming={streaming}
+    />
+  );
+}
+
 function LinkedTurnRow({
   row,
   target,
@@ -229,7 +291,7 @@ function LinkedTurnRow({
   access,
 }: {
   readonly row: OrchestrationV2TurnItem;
-  readonly target: ThreadTarget;
+  readonly target: ReadableThreadTarget;
   readonly busy: boolean;
   readonly pending: ReadonlySet<RuntimeRequestId>;
   readonly onAct: (action: LinkedAction) => void;
@@ -248,12 +310,10 @@ function LinkedTurnRow({
           <h3 className="text-xs font-medium text-muted-foreground">
             {row.type === "user_message" ? "User" : "Assistant"}
           </h3>
-          <ChatMarkdown
+          <ThreadMarkdown
+            target={target}
             text={row.text}
-            cwd={undefined}
-            environmentId={target.environmentId}
-            linkedThreadSource={{ viaEnvironmentId: target.viaEnvironmentId }}
-            isStreaming={row.type === "assistant_message" && row.streaming}
+            streaming={row.type === "assistant_message" && row.streaming}
           />
           {(row.attachments?.length ?? 0) > 0 && (
             <p className="text-xs text-muted-foreground">{row.attachments?.length} attached</p>
@@ -264,13 +324,7 @@ function LinkedTurnRow({
       return (
         <article className="space-y-1 border-t border-border pt-2">
           <h3 className="text-xs font-medium text-muted-foreground">Proposed plan</h3>
-          <ChatMarkdown
-            text={row.markdown}
-            cwd={undefined}
-            environmentId={target.environmentId}
-            linkedThreadSource={{ viaEnvironmentId: target.viaEnvironmentId }}
-            isStreaming={row.streaming}
-          />
+          <ThreadMarkdown target={target} text={row.markdown} streaming={row.streaming} />
         </article>
       );
     case "todo_list":
@@ -304,46 +358,50 @@ function LinkedTurnRow({
           {row.questions.map((question) => question.question).join(" · ")}
         </p>
       );
-    case "approval_request":
+    case "approval_request": {
+      // A remote reader may act on this request only. Never offer a persistent grant.
+      const choices = (row.options ?? defaultApprovalChoices).filter(
+        (option): option is ProviderApprovalOption & { decision: LinkedDecision } =>
+          option.decision === "accept" ||
+          option.decision === "decline" ||
+          option.decision === "cancel",
+      );
       return (
-        <section className="space-y-2 text-sm">
-          <h3 className="font-medium">Approval request</h3>
+        <section className="space-y-2 wrap-anywhere text-sm">
+          <h3 className="font-medium">
+            {row.appName ? `Approval request from ${row.appName}` : "Approval request"}
+          </h3>
           {row.prompt && <p className="whitespace-pre-wrap">{row.prompt}</p>}
           {pending.has(row.requestId) && (
             <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() =>
-                  onAct({
-                    type: "approve",
-                    threadId: target.threadId,
-                    requestId: row.requestId,
-                    decision: "accept",
-                  })
-                }
-              >
-                Approve once
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() =>
-                  onAct({
-                    type: "approve",
-                    threadId: target.threadId,
-                    requestId: row.requestId,
-                    decision: "decline",
-                  })
-                }
-              >
-                Decline
-              </Button>
+              {choices.length === 0 && <p>Respond to this request on the computer running Tabs.</p>}
+              {choices.map(({ label, decision, warning }) => (
+                <div key={decision} className="max-w-full space-y-2">
+                  {warning && <p className="text-sm">{warning}</p>}
+                  <Button
+                    size={"sharedPhone" in target ? "lg" : "sm"}
+                    className="h-auto max-w-full whitespace-normal py-2"
+                    variant={decision === "accept" ? "default" : "outline"}
+                    aria-description={warning}
+                    disabled={busy}
+                    onClick={() =>
+                      onAct({
+                        type: "approve",
+                        threadId: target.threadId,
+                        requestId: row.requestId,
+                        decision,
+                      })
+                    }
+                  >
+                    {label}
+                  </Button>
+                </div>
+              ))}
             </div>
           )}
         </section>
       );
+    }
     case "file_change":
       return <p className="break-all font-mono text-xs text-muted-foreground">{row.fileName}</p>;
     case "run_interrupt_request":
@@ -357,14 +415,14 @@ function LinkedTurnRow({
   }
 }
 
-function LinkedThreadView({
+export function LinkedThreadView({
   target,
   canOperate,
   onAct,
   pendingAction,
   actionError,
 }: {
-  readonly target: ThreadTarget;
+  readonly target: ReadableThreadTarget;
   readonly canOperate: boolean;
   readonly onAct: (action: LinkedAction, complete?: () => void) => void;
   readonly pendingAction: boolean;
@@ -375,6 +433,9 @@ function LinkedThreadView({
   const controller = useRef<ReturnType<typeof readLinkedThread> | null>(null);
   const history = useRef<AbortController | null>(null);
   const { environmentId, threadId, viaEnvironmentId } = target;
+  const phone = environmentId === undefined;
+  const transcript = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
   const [previous, setPrevious] = useState<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>([]);
   const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
   const [historyBusy, setHistoryBusy] = useState(false);
@@ -382,8 +443,11 @@ function LinkedThreadView({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the verified snapshot and one reconnect loop for this thread
   useEffect(() => {
-    const reader = readLinkedThread({ environmentId, threadId, viaEnvironmentId }, (next) => {
-      if (next.phase === "denied" || next.phase === "hidden") {
+    const source: ReadableThreadTarget = phone
+      ? { sharedPhone: true, threadId }
+      : { environmentId, threadId, viaEnvironmentId };
+    const reader = readLinkedThread(source, (next) => {
+      if (next.phase === "denied" || next.phase === "hidden" || (phone && !next.snapshot)) {
         history.current?.abort();
         history.current = null;
         setPrevious([]);
@@ -399,7 +463,7 @@ function LinkedThreadView({
       controller.current = null;
       history.current?.abort();
     };
-  }, [environmentId, threadId, viaEnvironmentId]);
+  }, [environmentId, threadId, viaEnvironmentId, phone]);
 
   const current = state.snapshot;
   const projection = current?.projection;
@@ -409,8 +473,9 @@ function LinkedThreadView({
     onReadDenied: (error) => controller.current?.deny(error),
   };
   const canEdit = access.canReadMore && canOperate && current?.canOperate === true;
+  const canRespond = canEdit && (!phone || projection?.thread.runtimeMode === "approval-required");
   const pending = new Set(
-    canEdit
+    canRespond
       ? projection?.runtimeRequests
           .filter(
             (request) =>
@@ -421,6 +486,10 @@ function LinkedThreadView({
   );
   const latest = projection?.visibleTurnItems ?? [];
   const rows = itemRows([...previous, ...latest]);
+  useEffect(() => {
+    const container = transcript.current;
+    if (phone && container && followLatest.current) container.scrollTop = container.scrollHeight;
+  }, [phone, projection]);
   const running = projection?.runs.some(
     (run) =>
       run.status === "running" ||
@@ -438,13 +507,16 @@ function LinkedThreadView({
   }
 
   return (
-    <section aria-label="Linked thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section
+      aria-label={phone ? "Shared thread" : "Linked thread"}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       <header className="flex min-h-9 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-5 py-2.5">
         <h3 className="truncate text-sm font-medium">{projection?.thread.title ?? "Thread"}</h3>
         {current && !canEdit && <span className="text-xs text-muted-foreground">Read only</span>}
         {canEdit && running && (
           <Button
-            size="xs"
+            size={phone ? "lg" : "xs"}
             variant="outline"
             disabled={pendingAction}
             onClick={() => onAct({ type: "stop", threadId: target.threadId })}
@@ -453,10 +525,17 @@ function LinkedThreadView({
           </Button>
         )}
       </header>
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
+      <div
+        ref={transcript}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          followLatest.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
+        }}
+        className="flex-1 space-y-4 overflow-y-auto px-4 py-3"
+      >
         {state.phase === "loading" && (
           <p role="status" className="dlg-state-line">
-            Loading linked thread…
+            {phone ? "Loading shared thread…" : "Loading linked thread…"}
           </p>
         )}
         {state.phase !== "loading" && state.phase !== "live" && (
@@ -464,14 +543,16 @@ function LinkedThreadView({
             {state.phase === "denied" ? (
               <p role="alert" className="dlg-conn-head">
                 <span className="dlg-conn-dot" aria-hidden="true" />
-                {state.error.message}
+                {phone ? "This thread is no longer shared with this phone." : state.error.message}
               </p>
             ) : (
               <p role="status" className="dlg-conn-head">
                 <span className="dlg-conn-dot" aria-hidden="true" />
                 {current
                   ? "Showing the last verified transcript while reconnecting."
-                  : "Reconnecting to the linked thread…"}
+                  : phone
+                    ? "Checking access to this thread…"
+                    : "Reconnecting to the linked thread…"}
               </p>
             )}
             {state.phase === "recovering" && (
@@ -479,7 +560,7 @@ function LinkedThreadView({
             )}
             <div className="dlg-conn-actions">
               <Button size="sm" variant="outline" onClick={() => controller.current?.retry()}>
-                Retry linked thread
+                {phone ? "Retry" : "Retry linked thread"}
               </Button>
             </div>
           </div>
@@ -543,7 +624,12 @@ function LinkedThreadView({
           {failureText(actionError)}
         </p>
       )}
-      {canEdit && projection && (
+      {canEdit && !canRespond && (
+        <p className="border-t px-4 py-3 text-sm text-muted-foreground">
+          To reply or approve requests, switch this thread to Supervised on the computer.
+        </p>
+      )}
+      {canRespond && projection && (
         <form
           className="shrink-0 space-y-2 border-t border-border p-3"
           onSubmit={(event) => {
@@ -556,6 +642,7 @@ function LinkedThreadView({
         >
           <Textarea
             aria-label="Message"
+            className={phone ? "max-h-36 text-base" : undefined}
             placeholder="Send a follow-up"
             value={draft}
             maxLength={100_000}
@@ -568,7 +655,11 @@ function LinkedThreadView({
             }}
           />
           <div className="flex justify-end">
-            <Button size="sm" type="submit" disabled={pendingAction || !draft.trim()}>
+            <Button
+              size={phone ? "lg" : "sm"}
+              type="submit"
+              disabled={pendingAction || !draft.trim()}
+            >
               {pendingAction ? "Sending…" : "Send"}
             </Button>
           </div>
@@ -682,7 +773,7 @@ function LinkedThreadHandoff({
   if (!direct && !window.desktopBridge) return null;
 
   async function handoff(manualPairing?: { host: string; pairingCode: string }) {
-    if (pending) return;
+    if (pending || !canViewLinkedTarget(target)) return;
     const startedTarget = readLinkedThreadTarget();
     const startedLocation = router.state.location.href;
     setPending(true);
@@ -694,6 +785,7 @@ function LinkedThreadHandoff({
         : await connectLinkedPeer(target, manualPairing);
       if (
         !mounted.current ||
+        !canViewLinkedTarget(target) ||
         (inDialog && readLinkedThreadTarget() !== startedTarget) ||
         router.state.location.href !== startedLocation
       ) {
@@ -735,7 +827,7 @@ function LinkedThreadHandoff({
           {error}
         </p>
       )}
-      {manual && (
+      {manual && isPersonalProfile() && (
         <form
           className="grid gap-2"
           onSubmit={(event) => {
@@ -784,6 +876,136 @@ function LinkedThreadHandoff({
   );
 }
 
+/** Reusing the command ID on a retry prevents a lost response from sending a message twice. */
+export function useThreadOperation(
+  manifestKey: readonly unknown[],
+  submit: (action: PeerThreadAction) => Promise<{ readonly threadId: ThreadId }>,
+  onLaunch?: (threadId: ThreadId) => void,
+) {
+  const queryClient = useQueryClient();
+  const previousAction = useRef<{
+    readonly fingerprint: string;
+    readonly action: PeerThreadAction;
+  } | null>(null);
+  const operation = useMutation({
+    mutationFn: submit,
+    retry: false,
+    networkMode: "always",
+    gcTime: 0,
+  });
+
+  function onAct(input: LinkedAction, complete?: () => void) {
+    if (operation.isPending) return;
+    const fingerprint = JSON.stringify(input);
+    const action =
+      previousAction.current?.fingerprint === fingerprint
+        ? previousAction.current.action
+        : { ...input, commandId: newCommandId() };
+    previousAction.current = { fingerprint, action };
+    operation.mutate(action, {
+      onError: (error) => {
+        if (error instanceof PeerThreadAccessError) {
+          void queryClient.invalidateQueries({ queryKey: manifestKey });
+        }
+      },
+      onSuccess: ({ threadId }) => {
+        previousAction.current = null;
+        void queryClient.invalidateQueries({ queryKey: manifestKey });
+        if (input.type === "launch") {
+          onLaunch?.(threadId);
+        }
+        complete?.();
+      },
+    });
+  }
+
+  return { operation, onAct };
+}
+
+export function SharedThreadRows({
+  visibleRows,
+  filter,
+  selectedId,
+  select,
+  busy,
+  phone = false,
+}: {
+  readonly visibleRows: readonly PeerThreadSummary[];
+  readonly filter: string;
+  readonly selectedId?: ThreadId | undefined;
+  readonly select: (threadId: ThreadId) => void;
+  readonly busy: boolean;
+  readonly phone?: boolean;
+}) {
+  const query = filter.trim().toLocaleLowerCase();
+  const groups = groupMachineThreads(
+    visibleRows.filter(
+      (thread) =>
+        !query ||
+        [thread.title, thread.projectTitle, thread.status.replaceAll("_", " ")].some((text) =>
+          text.toLocaleLowerCase().includes(query),
+        ),
+    ),
+  );
+  return (
+    <>
+      {visibleRows.length > 0 && groups.size === 0 && (
+        <p role="status" className="dlg-state-line px-2">
+          No matching threads
+        </p>
+      )}
+      {Array.from(groups, ([projectId, threads]) => {
+        const rows = threads.map((thread) => {
+          const selected = thread.threadId === selectedId;
+          return (
+            <button
+              key={thread.threadId}
+              type="button"
+              className={cn("dlg-pick", phone && "min-h-14")}
+              disabled={busy}
+              aria-pressed={selected}
+              onClick={() => select(thread.threadId)}
+            >
+              <span className="dlg-pick-text">
+                <span className="dlg-pick-name">{thread.title}</span>
+                <span className="dlg-pick-sub">
+                  {!projectId ? `${thread.projectTitle} · ` : ""}
+                  {thread.status.replaceAll("_", " ")}
+                </span>
+              </span>
+            </button>
+          );
+        });
+        if (!projectId) return rows;
+        return (
+          <Details
+            key={JSON.stringify([projectId, Boolean(query)])}
+            defaultOpen
+            className="group/project shrink-0"
+          >
+            <Summary
+              className={cn(
+                "flex min-h-9 items-center gap-1.5 rounded-control px-2 text-xs text-muted-foreground hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring",
+                phone && "min-h-11 text-sm",
+              )}
+            >
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 group-data-[state=open]/project:rotate-90"
+              />
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {threads[0]!.projectTitle}
+              </span>
+              <span className="tabular-nums">{threads.length}</span>
+            </Summary>
+            <div className="flex flex-col">{rows}</div>
+          </Details>
+        );
+      })}
+    </>
+  );
+}
+
 function LinkedThreadBrowser({
   target,
   inDialog,
@@ -795,20 +1017,27 @@ function LinkedThreadBrowser({
   readonly inCompanion?: boolean;
   readonly onOpen?: (target: LinkedThreadOpenTarget) => void;
 }) {
-  const queryClient = useQueryClient();
   const canOpenCompanion = useSyncExternalStore(
     subscribeToLinkedCompanionHost,
     hasLinkedCompanionHost,
     () => false,
   );
   const [creating, setCreating] = useState(false);
+  const [filter, setFilter] = useState("");
   const visibility = useAtomValue(threadTagVisibilityAtom);
+  const directoryKey = useMachineQueryKey(["linked-environment-names", target.viaEnvironmentId]);
   const directory = useQuery({
-    queryKey: ["linked-environment-names", target.viaEnvironmentId],
+    queryKey: directoryKey,
     queryFn: () => listPeerLinkNames(target.viaEnvironmentId),
     enabled: !inCompanion,
+    retry: 0,
+    gcTime: 0,
   });
-  const manifestKey = ["peer-threads", target.viaEnvironmentId, target.environmentId] as const;
+  const manifestKey = useMachineQueryKey([
+    "peer-threads",
+    target.viaEnvironmentId,
+    target.environmentId,
+  ]);
   const manifest = useQuery({
     queryKey: manifestKey,
     queryFn: ({ signal }) => listPeerThreads(target.environmentId, signal, target.viaEnvironmentId),
@@ -841,40 +1070,14 @@ function LinkedThreadBrowser({
       thread.isTagHidden !== true &&
       visibility.allowsLinkedRow(thread.threadId, target.environmentId),
   );
-  const previousAction = useRef<{
-    readonly fingerprint: string;
-    readonly action: PeerThreadAction;
-  } | null>(null);
-  const operation = useMutation({
-    mutationFn: (action: PeerThreadAction) =>
-      actOnPeerThread(target.environmentId, action, target.viaEnvironmentId),
-  });
-
-  function onAct(input: LinkedAction, complete?: () => void) {
-    if (operation.isPending) return;
-    const fingerprint = JSON.stringify(input);
-    const action =
-      previousAction.current?.fingerprint === fingerprint
-        ? previousAction.current.action
-        : { ...input, commandId: newCommandId() };
-    previousAction.current = { fingerprint, action };
-    operation.mutate(action, {
-      onError: (error) => {
-        if (error instanceof PeerThreadAccessError) {
-          void queryClient.invalidateQueries({ queryKey: manifestKey });
-        }
-      },
-      onSuccess: ({ threadId }) => {
-        previousAction.current = null;
-        void queryClient.invalidateQueries({ queryKey: manifestKey });
-        if (input.type === "launch") {
-          setCreating(false);
-          onOpen?.({ ...target, threadId });
-        }
-        complete?.();
-      },
-    });
-  }
+  const { operation, onAct } = useThreadOperation(
+    manifestKey,
+    (action) => actOnPeerThread(target.environmentId, action, target.viaEnvironmentId),
+    (threadId) => {
+      setCreating(false);
+      onOpen?.({ ...target, threadId });
+    },
+  );
 
   function select(threadId: ThreadId) {
     operation.reset();
@@ -907,7 +1110,8 @@ function LinkedThreadBrowser({
     );
   }
 
-  const currentPeerLabel = directory.data?.find(
+  const links = directory.data?.filter((link) => machineAllowed(link.environmentId));
+  const currentPeerLabel = links?.find(
     (link) => link.environmentId === target.environmentId,
   )?.label;
   const Head = inDialog ? DialogHeader : "header";
@@ -936,12 +1140,12 @@ function LinkedThreadBrowser({
         ) : (
           <h1 className="text-sm font-semibold">Linked conversation</h1>
         )}
-        {inDialog && (directory.data?.length ?? 0) > 1 ? (
+        {inDialog && (links?.length ?? 0) > 1 ? (
           <Select
             value={target.environmentId}
             disabled={operation.isPending}
             onValueChange={(environmentId: EnvironmentId | null) => {
-              if (environmentId)
+              if (environmentId && machineAllowed(environmentId))
                 onOpen?.({ environmentId, viaEnvironmentId: target.viaEnvironmentId });
             }}
           >
@@ -949,7 +1153,7 @@ function LinkedThreadBrowser({
               {currentPeerLabel ?? "Linked environment"}
             </SelectTrigger>
             <SelectPopup>
-              {directory.data?.map((link) => (
+              {links?.map((link) => (
                 <SelectItem key={link.environmentId} value={link.environmentId}>
                   {link.label}
                 </SelectItem>
@@ -983,6 +1187,7 @@ function LinkedThreadBrowser({
             variant="outline"
             className="w-fit"
             onClick={() => {
+              if (!canViewLinkedTarget(target)) return;
               if (
                 openLinkedThreadInCompanion({
                   viaEnvironmentId: companionSource,
@@ -1019,6 +1224,16 @@ function LinkedThreadBrowser({
               </Button>
             )}
           </div>
+          {visibleRows && (visibleRows.length > 5 || filter) ? (
+            <div className="px-3 pb-2">
+              <Input
+                aria-label="Filter linked threads"
+                placeholder="Filter by project or thread"
+                value={filter}
+                onChange={(event) => setFilter(event.currentTarget.value)}
+              />
+            </div>
+          ) : null}
           <div className="flex max-h-40 flex-col overflow-y-auto px-2 pb-2 sm:max-h-none">
             {manifest.isPending && (
               <p className="dlg-state-line px-2" role="status">
@@ -1039,26 +1254,15 @@ function LinkedThreadBrowser({
                 <p className="dlg-state-line">Threads shared by this environment appear here.</p>
               </div>
             )}
-            {visibleRows?.map((thread) => {
-              const selected = !creating && thread.threadId === target.threadId;
-              return (
-                <button
-                  key={thread.threadId}
-                  type="button"
-                  className="dlg-pick"
-                  disabled={operation.isPending}
-                  aria-pressed={selected}
-                  onClick={() => select(thread.threadId)}
-                >
-                  <span className="dlg-pick-text">
-                    <span className="dlg-pick-name">{thread.title}</span>
-                    <span className="dlg-pick-sub">
-                      {thread.projectTitle} · {thread.status.replaceAll("_", " ")}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
+            {visibleRows && (
+              <SharedThreadRows
+                visibleRows={labelSharedProjects(visibleRows)}
+                filter={filter}
+                selectedId={creating ? undefined : target.threadId}
+                select={select}
+                busy={operation.isPending}
+              />
+            )}
           </div>
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1124,8 +1328,18 @@ function UnlinkedConversationNotice() {
   );
 }
 
+function ProfileUnavailableNotice() {
+  return (
+    <p role="status" className="dlg-state-line p-5">
+      This machine is unavailable in the current profile.
+    </p>
+  );
+}
+
 export function LinkedCompanionThread({ target }: { readonly target: LinkedCompanionTarget }) {
   const unlinked = useLinkedEnvironmentUnlinked(target);
+  const browserKey = useLinkedBrowserKey(target);
+  if (browserKey === null) return <ProfileUnavailableNotice />;
   return (
     <section aria-label="Linked conversation" className="flex h-full min-h-0 flex-col">
       <div className="border-b border-border px-3 py-2">
@@ -1144,7 +1358,7 @@ export function LinkedCompanionThread({ target }: { readonly target: LinkedCompa
       {unlinked ? (
         <UnlinkedConversationNotice />
       ) : (
-        <LinkedThreadBrowser target={target} inDialog={false} inCompanion />
+        <LinkedThreadBrowser key={browserKey} target={target} inDialog={false} inCompanion />
       )}
     </section>
   );
@@ -1155,6 +1369,7 @@ export function LinkedConversationPage({ target }: { readonly target: ThreadTarg
   const router = useRouter();
   const heading = useRef<HTMLElement | null>(null);
   const explicitlyUnlinked = useLinkedEnvironmentUnlinked(target);
+  const browserKey = useLinkedBrowserKey(target);
   useEffect(() => {
     heading.current?.focus();
   }, []);
@@ -1177,14 +1392,17 @@ export function LinkedConversationPage({ target }: { readonly target: ThreadTarg
           Back
         </Button>
       </div>
-      {explicitlyUnlinked ? (
+      {browserKey === null ? (
+        <ProfileUnavailableNotice />
+      ) : explicitlyUnlinked ? (
         <UnlinkedConversationNotice />
       ) : (
         <LinkedThreadBrowser
+          key={browserKey}
           target={target}
           inDialog={false}
           onOpen={(next) => {
-            if (!next.threadId || !next.viaEnvironmentId) return;
+            if (!next.threadId || !next.viaEnvironmentId || !canViewLinkedTarget(next)) return;
             void navigate({
               to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
               params: {
@@ -1206,17 +1424,18 @@ export function LinkedThreadsHost() {
     readLinkedThreadTarget,
     () => null,
   );
+  const browserKey = useLinkedBrowserKey(target);
   return (
     <Dialog
-      open={target !== null}
+      open={browserKey !== null}
       onOpenChange={(open) => {
         if (!open) openLinkedThread(null);
       }}
     >
       <DialogContent className="h-[min(720px,85dvh)] max-w-4xl" bottomStickOnMobile={false}>
-        {target && (
+        {target && browserKey !== null && (
           <LinkedThreadBrowser
-            key={JSON.stringify([target.viaEnvironmentId, target.environmentId])}
+            key={browserKey}
             target={target}
             inDialog
             onOpen={openLinkedThread}

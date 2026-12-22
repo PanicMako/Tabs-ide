@@ -7,25 +7,61 @@ import { Atom } from "@tabs/client-runtime/state";
 import {
   createDefaultProjectWorkspaceSettings,
   resolveProjectTools,
+  retainedWorkspaceProjects,
+  workspaceForCustomer,
   type WorkspaceShellPersistedState,
   useWorkspaceShellStore,
 } from "../workspaceShellStore";
+import { getCustomerProfiles, subscribeCustomerProfiles } from "../connection/customerProfiles";
+import { projectScopeAtom } from "./customerProfiles";
+import { projectsAtom } from "./threads";
 import { appAtomRegistry } from "./atomRegistry";
 
 export const workspaceShellAtom = Atom.make<WorkspaceShellPersistedState>(
   useWorkspaceShellStore.getInitialState(),
 ).pipe(Atom.withLabel("tabs-workspace-shell"), Atom.keepAlive);
-const workspaceSessionAtom = Atom.map(workspaceShellAtom, (state) => state.session);
+const storedSessionAtom = Atom.map(workspaceShellAtom, (state) => state.session);
+const workspaceSessionAtom = Atom.make((get) => {
+  const session = get(storedSessionAtom);
+  const scope = get(projectScopeAtom);
+  if (scope.profile.machineIds === null) return session;
+  const available = new Set(get(projectsAtom).map((project) => project.id));
+  const openProjectIds = session.openProjectIds.filter((id) => available.has(id));
+  if (openProjectIds.length === session.openProjectIds.length) return session;
+  return {
+    ...session,
+    openProjectIds,
+    activeProjectId:
+      session.activeProjectId && !available.has(session.activeProjectId)
+        ? (openProjectIds[0] ?? null)
+        : session.activeProjectId,
+  };
+});
+const workspaceProfilesAtom = Atom.map(workspaceShellAtom, (state) => state.profileWorkspaces);
+const storedOpenProjectsAtom = Atom.map(storedSessionAtom, (session) => session.openProjectIds);
+const retainedProjectsAtom = Atom.make((get) =>
+  retainedWorkspaceProjects(get(storedOpenProjectsAtom), get(workspaceProfilesAtom)),
+);
 const workspaceProjectSettingsAtom = Atom.map(
   workspaceShellAtom,
   (state) => state.projectSettingsByProjectId,
 );
 
+let disposeWorkspaceSync: (() => void) | undefined;
+
 export function initializeWorkspaceShellState() {
+  disposeWorkspaceSync?.();
+  const switchSession = () => {
+    const next = workspaceForCustomer(useWorkspaceShellStore.getState(), getCustomerProfiles());
+    if (next) useWorkspaceShellStore.setState(next);
+  };
+  switchSession();
+  const stopProfiles = subscribeCustomerProfiles(switchSession);
   appAtomRegistry.set(workspaceShellAtom, useWorkspaceShellStore.getState());
 
-  useWorkspaceShellStore.subscribe((state) => {
+  const stopShell = useWorkspaceShellStore.subscribe((state) => {
     appAtomRegistry.set(workspaceShellAtom, {
+      ...(state.profileWorkspaces ? { profileWorkspaces: state.profileWorkspaces } : {}),
       session: state.session,
       projectSettingsByProjectId: state.projectSettingsByProjectId,
       browserStateByProjectId: state.browserStateByProjectId,
@@ -37,6 +73,15 @@ export function initializeWorkspaceShellState() {
       serverStateByProjectId: state.serverStateByProjectId,
     });
   });
+  disposeWorkspaceSync = () => {
+    stopProfiles();
+    stopShell();
+  };
+  return disposeWorkspaceSync;
+}
+
+export function useRetainedWorkspaceProjects() {
+  return useAtomValue(retainedProjectsAtom);
 }
 
 export function useWorkspaceShellState() {
@@ -48,7 +93,7 @@ export function useWorkspaceShellState() {
 }
 
 export function useWorkspaceActiveProjectId(): ProjectId | null {
-  return useAtomValue(workspaceShellAtom, (state) => state.session.activeProjectId);
+  return useAtomValue(workspaceSessionAtom, (session) => session.activeProjectId);
 }
 
 export function useRememberedThreadId(projectId: ProjectId | null): ThreadId | null {

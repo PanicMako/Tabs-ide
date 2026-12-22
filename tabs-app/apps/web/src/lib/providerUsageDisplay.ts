@@ -29,7 +29,7 @@ export const PROVIDER_USAGE_TONE_TEXT_CLASS_NAME: Record<ProviderUsageTone, stri
   danger: "text-rose-600 dark:text-rose-400",
 };
 
-function remainingTone(remainingPercent: number): ProviderUsageTone {
+export function remainingTone(remainingPercent: number): ProviderUsageTone {
   if (remainingPercent <= 15) return "danger";
   if (remainingPercent <= 35) return "warning";
   return "healthy";

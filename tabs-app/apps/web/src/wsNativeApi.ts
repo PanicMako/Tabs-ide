@@ -1,3 +1,9 @@
+import { legacySocketTarget } from "./connection/legacySocket";
+import {
+  getCustomerProfiles,
+  includeCreatedLocalProject,
+  PERSONAL_PROFILE_ID,
+} from "./connection/customerProfiles";
 import type {
   SourceControlPublishRepositoryInput,
   SourceControlPublishRepositoryResult,
@@ -361,6 +367,15 @@ export function createWsNativeApi(options?: {
       clientCapabilities: [HTTP_USAGE_LIMIT_SOURCES_CAPABILITY],
     });
   const stockT3 = transport.environmentKind === "t3";
+  function trackNewProject<T>(projectId: string, request: Promise<T>): Promise<T> {
+    if (transport.environmentId !== undefined || legacySocketTarget()) return request;
+    const { activeId } = getCustomerProfiles();
+    if (activeId === PERSONAL_PROFILE_ID) return request;
+    return request.then((response) => {
+      includeCreatedLocalProject(activeId, projectId);
+      return response;
+    });
+  }
 
   let verifiedTransferConnection: {
     environmentId: string;
@@ -816,12 +831,15 @@ export function createWsNativeApi(options?: {
           transferRequestOptions(input.environmentId),
         ),
       startClone: async (input) =>
-        transport.request(
-          WS_METHODS.projectCloneStart,
-          input,
-          input.expectedEnvironmentId
-            ? transferRequestOptions(input.expectedEnvironmentId)
-            : undefined,
+        trackNewProject(
+          input.projectId,
+          transport.request(
+            WS_METHODS.projectCloneStart,
+            input,
+            input.expectedEnvironmentId
+              ? transferRequestOptions(input.expectedEnvironmentId)
+              : undefined,
+          ),
         ),
       onClones: (callback, onError) =>
         transport.subscribeRpc(
@@ -1480,42 +1498,46 @@ export function createWsNativeApi(options?: {
         ) {
           const type =
             normalized.type === "project.meta.update" ? "project.update" : normalized.type;
-          return transport.request(WS_METHODS.projectsMutate, {
-            type,
-            commandId: normalized.commandId,
-            projectId: normalized.projectId,
-            ...(normalized.title !== undefined ? { title: normalized.title } : {}),
-            ...(normalized.workspaceRoot !== undefined
-              ? { workspaceRoot: normalized.workspaceRoot }
-              : {}),
-            ...(normalized.createWorkspaceRootIfMissing !== undefined
-              ? { createWorkspaceRootIfMissing: normalized.createWorkspaceRootIfMissing }
-              : {}),
-            ...(normalized.defaultModelSelection !== undefined
-              ? { defaultModelSelection: normalized.defaultModelSelection }
-              : {}),
-            ...(normalized.autoPull !== undefined ? { autoPull: normalized.autoPull } : {}),
-            ...(normalized.projectIcon !== undefined
-              ? { projectIcon: normalized.projectIcon }
-              : {}),
-            ...(normalized.faviconPath !== undefined
-              ? { faviconPath: normalized.faviconPath }
-              : {}),
-            ...(normalized.defaultThreadEnvMode !== undefined
-              ? { defaultThreadEnvMode: normalized.defaultThreadEnvMode }
-              : {}),
-            ...(normalized.scripts !== undefined ? { scripts: normalized.scripts } : {}),
-            ...(normalized.trackedFolders !== undefined
-              ? { trackedFolders: normalized.trackedFolders }
-              : {}),
-            ...(normalized.trackFolders !== undefined
-              ? { trackFolders: normalized.trackFolders }
-              : {}),
-            ...(normalized.untrackFolders !== undefined
-              ? { untrackFolders: normalized.untrackFolders }
-              : {}),
-            ...(normalized.force !== undefined ? { force: normalized.force } : {}),
-          });
+          const request: ReturnType<NativeApi["orchestration"]["dispatchCommand"]> =
+            transport.request(WS_METHODS.projectsMutate, {
+              type,
+              commandId: normalized.commandId,
+              projectId: normalized.projectId,
+              ...(normalized.title !== undefined ? { title: normalized.title } : {}),
+              ...(normalized.workspaceRoot !== undefined
+                ? { workspaceRoot: normalized.workspaceRoot }
+                : {}),
+              ...(normalized.createWorkspaceRootIfMissing !== undefined
+                ? { createWorkspaceRootIfMissing: normalized.createWorkspaceRootIfMissing }
+                : {}),
+              ...(normalized.defaultModelSelection !== undefined
+                ? { defaultModelSelection: normalized.defaultModelSelection }
+                : {}),
+              ...(normalized.autoPull !== undefined ? { autoPull: normalized.autoPull } : {}),
+              ...(normalized.projectIcon !== undefined
+                ? { projectIcon: normalized.projectIcon }
+                : {}),
+              ...(normalized.faviconPath !== undefined
+                ? { faviconPath: normalized.faviconPath }
+                : {}),
+              ...(normalized.defaultThreadEnvMode !== undefined
+                ? { defaultThreadEnvMode: normalized.defaultThreadEnvMode }
+                : {}),
+              ...(normalized.scripts !== undefined ? { scripts: normalized.scripts } : {}),
+              ...(normalized.trackedFolders !== undefined
+                ? { trackedFolders: normalized.trackedFolders }
+                : {}),
+              ...(normalized.trackFolders !== undefined
+                ? { trackFolders: normalized.trackFolders }
+                : {}),
+              ...(normalized.untrackFolders !== undefined
+                ? { untrackFolders: normalized.untrackFolders }
+                : {}),
+              ...(normalized.force !== undefined ? { force: normalized.force } : {}),
+            });
+          return type === "project.create"
+            ? trackNewProject(normalized.projectId, request)
+            : request;
         }
         if (stockT3 && normalized?.type === "run.interrupt") {
           const { holdQueue: _holdQueue, ...interrupt } = normalized;

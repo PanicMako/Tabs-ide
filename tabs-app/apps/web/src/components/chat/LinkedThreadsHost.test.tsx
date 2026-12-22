@@ -3,7 +3,7 @@ import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import {
   LinkedCompanionThread,
@@ -11,6 +11,11 @@ import {
   LinkedThreadsHost,
 } from "./LinkedThreadsHost";
 import { PeerThreadAccessError } from "~/connection/peerLinks";
+import {
+  createCustomerProfile,
+  deleteCustomerProfile,
+  switchCustomerProfile,
+} from "~/connection/customerProfiles";
 import { registerLinkedCompanionHost } from "~/lib/openLinkedThreadInCompanion";
 
 const f = vi.hoisted(() => ({
@@ -86,11 +91,16 @@ vi.mock("@tanstack/react-router", () => ({
     </a>
   ),
 }));
-vi.mock("~/lib/utils", () => ({ cn: () => "", newCommandId: () => "command" }));
+vi.mock("~/lib/utils", () => ({
+  cn: () => "",
+  newCommandId: () => "command",
+  randomUUID: () => crypto.randomUUID(),
+}));
 vi.mock("../ChatMarkdown", () => ({ default: ({ text }: { text: string }) => <p>{text}</p> }));
 vi.mock("../ui/button", () => ({ Button: "button" }));
 vi.mock("../ui/textarea", () => ({ Textarea: "textarea" }));
 vi.mock("../ui/input", () => ({ Input: "input" }));
+vi.mock("../ui/disclosure", () => ({ Details: "details", Summary: "summary" }));
 vi.mock("../ui/dialog", () => ({
   Dialog: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
   DialogContent: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -106,10 +116,134 @@ vi.mock("../ui/select", () => ({
   SelectTrigger: "button",
 }));
 
+beforeEach(() => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+});
+
+it.each([
+  { surface: "side panel", machineIds: ["peer"] },
+  { surface: "workspace", machineIds: ["source"] },
+])(
+  "unmounts the $surface reader as soon as either route machine becomes unavailable",
+  async ({ surface, machineIds }) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    f.dispose.mockClear();
+    const profile = createCustomerProfile({ name: "Client", machineIds, localProjectIds: [] });
+    const target = {
+      viaEnvironmentId: EnvironmentId.make("source"),
+      environmentId: EnvironmentId.make("peer"),
+      threadId: ThreadId.make("thread"),
+    };
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            {surface === "side panel" ? (
+              <LinkedCompanionThread target={target} />
+            ) : (
+              <LinkedConversationPage target={target} />
+            )}
+          </QueryClientProvider>,
+        ),
+      );
+      await act(async () =>
+        f.publish({
+          phase: "live",
+          snapshot: {
+            canOperate: false,
+            projection: {
+              thread: { title: "Verified title" },
+              runtimeRequests: [],
+              runs: [],
+              visibleTurnItems: [
+                { item: { id: "item", type: "user_message", text: "Private transcript" } },
+              ],
+            },
+          },
+        }),
+      );
+      expect(host.textContent).toContain("Private transcript");
+      await act(async () => switchCustomerProfile(profile.id));
+      expect(host.textContent).not.toContain("Private transcript");
+      expect(host.textContent).toContain("unavailable in the current profile");
+      expect(host.querySelector("a")).toBeNull();
+      expect(f.dispose).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      client.clear();
+      deleteCustomerProfile(profile.id);
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("groups only visible linked threads by project ID and keeps legacy rows usable", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  f.target = { environmentId: "peer", threadId: "one" };
+  f.list.mockImplementationOnce(() => new Promise(() => {}));
+  f.open.mockClear();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const row = { projectTitle: "Same title", status: "idle" };
+  client.setQueryData(["peer-threads", undefined, "peer"], {
+    projects: [],
+    canOperate: false,
+    threads: [
+      { ...row, threadId: "one", projectId: "a", title: "First" },
+      { ...row, threadId: "two", projectId: "b", title: "Second" },
+      { ...row, threadId: "three", projectId: "a", title: "Third" },
+      { ...row, threadId: "old", title: "Old version" },
+      { ...row, threadId: "hidden", projectId: "c", title: "Private", isTagHidden: true },
+      { ...row, threadId: "side", projectId: "c", title: "Side chat", isSideChat: true },
+    ],
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LinkedThreadsHost />
+        </QueryClientProvider>,
+      ),
+    );
+    const groups = host.querySelectorAll("aside details");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.textContent).toContain("Same title (1)");
+    expect(groups[1]?.textContent).toContain("Same title (2)");
+    expect(groups[0]?.textContent).toContain("First");
+    expect(groups[0]?.textContent).toContain("Third");
+    expect(groups[1]?.textContent).toContain("Second");
+    expect(host.textContent).not.toMatch(/Private|Side chat/);
+    const old = [...host.querySelectorAll<HTMLButtonElement>("aside button")].find((button) =>
+      button.textContent?.includes("Old version"),
+    );
+    expect(old?.textContent).toContain("Same title");
+    await act(async () => old?.click());
+    expect(f.open).toHaveBeenCalledWith({ environmentId: "peer", threadId: "old" });
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("holds transcript text read-only with keyboard-native Retry, then removes it on denial or switch", async () => {
+  f.dispose.mockClear();
   f.target = { environmentId: "peer", threadId: "thread" };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(["peer-threads", undefined, "peer"], {
+    projects: [],
+    threads: [],
+    canOperate: true,
+  });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);

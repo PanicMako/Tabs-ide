@@ -14,12 +14,96 @@ import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
   buildThreadActionItems,
+  filterCommandPaletteGroups,
+  resolveThreadSearchScope,
   resolveCommandPaletteWorkspaceContext,
   resolveEnvironmentLabel,
   isProjectCloneProviderOffered,
   LEGACY_PROJECT_CLONE_PROVIDERS,
   PROJECT_CLONE_PROVIDERS,
 } from "./CommandPalette.logic";
+
+describe("thread search on multiple machines", () => {
+  it("only sends history queries to the active machine unless explicitly broadened", () => {
+    const ids = ["home", "studio"];
+    const local = resolveThreadSearchScope(ids, "home", "home");
+    expect(local.environmentIds).toEqual(["home"]);
+    expect(local.includes(undefined)).toBe(true);
+    expect(local.includes("studio")).toBe(false);
+    const remote = resolveThreadSearchScope(ids, "home", "studio");
+    expect(remote.environmentIds).toEqual(["studio"]);
+    expect(remote.includes(undefined)).toBe(false);
+    expect(remote.includes("studio")).toBe(true);
+    expect(resolveThreadSearchScope(ids, "home", null).environmentIds).toEqual(ids);
+    expect(resolveThreadSearchScope(["home"], "home", "studio").environmentIds).toEqual([]);
+    expect(resolveThreadSearchScope(["studio"], null, undefined).environmentIds).toEqual([]);
+    expect(resolveThreadSearchScope([], null, undefined).includes("local")).toBe(true);
+    expect(resolveThreadSearchScope([], null, "home").includes("studio")).toBe(false);
+    expect(remote.includes("primary")).toBe(false);
+    expect(local.includes("primary")).toBe(true);
+  });
+
+  it("keeps keyword shortcuts without duplicating regular results or sending action queries to search", () => {
+    const item = (value: string, searchTerms: string[], searchResultValue?: string) => ({
+      kind: "action" as const,
+      value,
+      title: value,
+      icon: null,
+      run: vi.fn(),
+      searchTerms,
+      ...(searchResultValue ? { searchResultValue } : {}),
+    });
+    const values = (query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [
+          {
+            value: "agents-running",
+            label: "Running",
+            items: [item("work", ["review", "running"], "thread:home:t")],
+          },
+          {
+            value: "agents-only",
+            label: "Projects on one machine",
+            items: [item("start", ["review", "only on"], "project:home:p")],
+          },
+          { value: "actions", label: "Actions", items: [item("review-action", ["review"])] },
+        ],
+        isInSubmenu: false,
+        query,
+        threadSearchItems: [item("thread:home:t", ["review"])],
+        projectSearchItems: [item("project:home:p", ["review"])],
+      }).flatMap((group) => group.items.map((item) => item.value));
+    expect(values("")).toEqual(["work", "start", "review-action"]);
+    expect(values("running")).toEqual(["work"]);
+    expect(values("only on")).toEqual(["start"]);
+    expect(values("review")).toEqual(["review-action", "project:home:p", "thread:home:t"]);
+    expect(values("  > review")).toEqual(["review-action"]);
+  });
+
+  it("uses the owning machine for project names and the current thread marker", () => {
+    const thread = {
+      id: "t",
+      projectId: "p",
+      title: "Build",
+      archivedAt: null,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    const items = buildThreadActionItems({
+      threads: ["home", "studio"].map((environmentId) => ({ ...thread, environmentId }) as Thread),
+      activeThreadId: "t" as Thread["id"],
+      activeEnvironmentId: "studio",
+      projects: [
+        { id: "p", name: "Docs", environmentId: "home" } as Project,
+        { id: "p", name: "API", environmentId: "studio" } as Project,
+      ],
+      sortOrder: "updated_at",
+      icon: null,
+      runThread: vi.fn(),
+    });
+    expect(items[0]?.description).toBe("Docs · home");
+    expect(items[1]?.description).toBe("API · studio · Current thread");
+  });
+});
 
 describe("project clone provider visibility", () => {
   it("preserves legacy hosts and keeps newer hosts off by default for old servers and default settings", () => {
@@ -193,10 +277,10 @@ describe("buildThreadActionItems environment disambiguation", () => {
 
     const items = buildThreadActionItems({
       threads: [localThread, remoteThread],
-      projectTitleById: new Map([
-        ["proj-1", "Local Tabs"],
-        ["proj-2", "Cluster Tabs"],
-      ]),
+      projects: [
+        { id: "proj-1", name: "Local Tabs", environmentId: "local" } as Project,
+        { id: "proj-2", name: "Cluster Tabs", environmentId: "remote-cluster" } as Project,
+      ],
       sortOrder: "updated_at",
       icon: null,
       locationByEnvironmentId: new Map([
@@ -321,7 +405,10 @@ describe("buildThreadActionItems environment disambiguation", () => {
 
     const items = buildThreadActionItems({
       threads: [threadWithPrs, threadWithStack],
-      projectTitleById: new Map([["proj-1", "Tabs Repo"]]),
+      projects: [
+        { id: "proj-1", name: "Tabs Repo", environmentId: "local" } as Project,
+        { id: "proj-1", name: "Tabs Repo", environmentId: "remote-cluster" } as Project,
+      ],
       sortOrder: "updated_at",
       icon: null,
       locationByEnvironmentId: new Map([

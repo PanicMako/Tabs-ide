@@ -138,3 +138,37 @@ it("shows the error state with a retry", async () => {
   await expect.element(page.getByText("Fix search input debounce").first()).toBeVisible();
   await view.unmount();
 });
+
+it("displays only exact project matches and makes no request for an empty customer", async () => {
+  api.sessionSearch.query.mockClear();
+  api.sessionSearch.preview.mockClear();
+  const view = await render(<SessionSearchPanel projectRoots={[]} />);
+  try {
+    openSessionSearch("debounce");
+    await expect.element(page.getByText(/Add a local project to this profile/)).toBeVisible();
+    expect(api.sessionSearch.query).not.toHaveBeenCalled();
+    api.sessionSearch.query.mockResolvedValueOnce({
+      hits: [
+        hit("similar", { title: "Private sibling", cwd: "/Users/dev/projects/tabs-private" }),
+        hit("missing", { title: "No folder", cwd: null }),
+        hits[0]!,
+      ],
+      indexing: false,
+      elapsedMs: 1,
+    });
+    const projectRoots = ["/Users/dev/projects/tabs", "/Users/dev/projects/docs"];
+    await view.rerender(<SessionSearchPanel projectRoots={projectRoots} />);
+    await expect.element(page.getByText("Fix search input debounce").first()).toBeVisible();
+    await expect.element(page.getByText("Private sibling")).not.toBeInTheDocument();
+    await expect.element(page.getByText("No folder")).not.toBeInTheDocument();
+    await expect.poll(() => api.sessionSearch.preview.mock.calls.length).toBe(1);
+    expect(api.sessionSearch.preview).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "a1" }),
+    );
+    expect(api.sessionSearch.query).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ projectRoots }),
+    );
+  } finally {
+    await view.unmount();
+  }
+});

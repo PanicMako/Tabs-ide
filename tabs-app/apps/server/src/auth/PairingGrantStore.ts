@@ -1,5 +1,6 @@
 import {
   AuthAdministrativeScopes,
+  AuthPhoneSharedThreadsScope,
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
   type AuthPairingLink,
@@ -384,6 +385,17 @@ export const make = Effect.gen(function* () {
         (cause) => new PairingCredentialRandomGenerationError({ operation: "generate-id", cause }),
       ),
     );
+    const subject = input?.subject ?? "one-time-token";
+    if (
+      input?.scopes?.includes(AuthPhoneSharedThreadsScope) &&
+      (input.scopes.length !== 1 || input.proofKeyThumbprint !== undefined)
+    ) {
+      return yield* new PairingCredentialIssueError({
+        pairingLinkId: id,
+        subject,
+        cause: new Error("Shared thread access requires a dedicated browser pairing code."),
+      });
+    }
     const credential = yield* generatePairingToken;
     const isDevStartupToken = config.devUrl !== undefined && input?.purpose === "startup";
     const ttl =
@@ -398,7 +410,6 @@ export const make = Effect.gen(function* () {
       ...(input?.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
       expiresAt,
     };
-    const subject = input?.subject ?? "one-time-token";
     yield* pairingLinks
       .create({
         id,

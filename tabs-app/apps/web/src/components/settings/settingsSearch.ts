@@ -19,6 +19,12 @@ export const COMPUTER_USE_SETTING = {
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingSearchEntry[] = [
   {
+    id: "customer-profiles",
+    section: "connections",
+    title: "Customer profiles",
+    keywords: "organization organisation company customer switch machines exclude local projects",
+  },
+  {
     id: "zoom",
     section: "general",
     title: "Zoom & Scale",

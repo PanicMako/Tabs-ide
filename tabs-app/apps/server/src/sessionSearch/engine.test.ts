@@ -21,7 +21,7 @@ const roots = () => ({
   opencodeDb: join(dir, "opencode.db"),
 });
 
-async function writeClaude(name: string, text: string, ts: string) {
+async function writeClaude(name: string, text: string, ts: string, cwd = "/work/app") {
   const project = join(dir, "claude", "projects", "-work-app");
   await mkdir(project, { recursive: true });
   await writeFile(
@@ -30,7 +30,7 @@ async function writeClaude(name: string, text: string, ts: string) {
       j({
         type: "user",
         sessionId: name,
-        cwd: "/work/app",
+        cwd,
         timestamp: ts,
         message: { role: "user", content: text },
       }),
@@ -96,6 +96,24 @@ describe("SessionSearchEngine", () => {
     e.reindex();
     await e.whenIdle();
     expect(e.query({ query: "" }).hits.map((h) => h.sessionId)).toEqual(["new", "old"]);
+  });
+
+  it("applies exact customer folders before limiting recent and ranked results", async () => {
+    await writeClaude("one", "review", "2026-10-01T10:00:00Z");
+    await writeClaude("two", "review", "2026-10-02T10:00:00Z", "/work/docs");
+    await writeClaude("other", "review", "2026-11-02T10:00:00Z", "/work/app-private");
+    const e = await open();
+    e.reindex();
+    await e.whenIdle();
+
+    for (const query of ["", "review"]) {
+      const result = e.query({ query, projectRoots: ["/work/app", "/work/docs"], limit: 2 });
+      expect(result.hits.map((hit) => hit.sessionId).sort()).toEqual(["one", "two"]);
+      expect(e.query({ query, projectRoots: [] }).hits).toEqual([]);
+      expect(e.query({ query, projectRoots: ["/work"] }).hits).toEqual([]);
+      expect(e.query({ query, projectRoots: ["/work/app"], agents: ["codex"] }).hits).toEqual([]);
+      expect(e.query({ query }).hits).toHaveLength(3);
+    }
   });
 
   it("re-indexes only changed files and drops deleted transcripts", async () => {

@@ -94,6 +94,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -303,6 +304,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { providerAccountVersions } from "./provider/ProviderAccountEdit.ts";
+import { withMobileSettings } from "./mobileSettingsProtocol.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { terminalOutputStream, withTerminalOutputWindow } from "./terminal/OutputProtocol.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
@@ -754,6 +756,27 @@ export function hasCompatibleOrchestrationProtocol(url: URL): boolean {
     String(ORCHESTRATION_PROTOCOL_VERSION)
   );
 }
+
+export const serveSessionWebSocket = <R>(
+  session: Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "expiresAt">,
+  changes: PubSub.Subscription<SessionStore.SessionCredentialChange>,
+  socket: Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>,
+) =>
+  Effect.gen(function* () {
+    const wasRemoved = (change: SessionStore.SessionCredentialChange) =>
+      change.type === "clientRemoved" && change.sessionId === session.sessionId;
+    const queued = yield* PubSub.takeUpTo(changes, Number.POSITIVE_INFINITY);
+    if (queued.some(wasRemoved)) return HttpServerResponse.empty({ status: 401 });
+
+    let revoked = PubSub.take(changes).pipe(Effect.repeat({ until: wasRemoved }), Effect.asVoid);
+    if (session.expiresAt) {
+      const remaining =
+        session.expiresAt.epochMilliseconds - (yield* DateTime.now).epochMilliseconds;
+      if (remaining <= 0) return HttpServerResponse.empty({ status: 401 });
+      revoked = Effect.raceFirst(revoked, Effect.sleep(Duration.millis(remaining)));
+    }
+    return yield* Effect.raceFirst(revoked.pipe(Effect.as(HttpServerResponse.empty())), socket);
+  });
 
 export function shouldUseBoundedThreadSnapshot(input: {
   readonly acceptBoundedSnapshot?: boolean;
@@ -5629,6 +5652,8 @@ export const layer = Layer.unwrap(
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
         const analytics = yield* AnalyticsService.AnalyticsService;
+        // Register before verification to include revocations during socket setup.
+        const sessionChanges = yield* sessions.subscribeChanges;
         const session = yield* serverAuth.authenticateWebSocketUpgrade(request).pipe(
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
@@ -5647,7 +5672,12 @@ export const layer = Layer.unwrap(
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, { disableTracing: true }).pipe(
-            Effect.provideService(RpcServer.Protocol, withTerminalOutputWindow(protocol)),
+            Effect.provideService(
+              RpcServer.Protocol,
+              withTerminalOutputWindow(
+                clientOrigin.surface === "mobile" ? withMobileSettings(protocol) : protocol,
+              ),
+            ),
             Effect.provide(RpcAuthorization.layer(session.scopes)),
             Effect.forkScoped,
           );
@@ -5695,7 +5725,7 @@ export const layer = Layer.unwrap(
         );
         return yield* Effect.acquireUseRelease(
           sessions.markConnected(session.sessionId),
-          () => rpcWebSocketHttpEffect,
+          () => serveSessionWebSocket(session, sessionChanges, rpcWebSocketHttpEffect),
           () => sessions.markDisconnected(session.sessionId),
         );
       }).pipe(

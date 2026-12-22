@@ -160,12 +160,14 @@ describe("projectSurfaceCoordinator & Per-Project Tool Restoration", () => {
     const toB = activateProjectThenVerify(
       { projectId: projectB.id, projects, threads, navigate },
       verify,
+      () => "/",
     );
     // Nothing has replied yet, and the workspace has already moved.
     expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(projectB.id);
     const toA = activateProjectThenVerify(
       { projectId: projectA.id, projects, threads, navigate },
       verify,
+      () => "/",
     );
     await Promise.all([toB, toA]);
 
@@ -186,6 +188,7 @@ describe("projectSurfaceCoordinator & Per-Project Tool Restoration", () => {
         useWorkspaceShellStore.getState().closeProject(projectId);
         return false;
       },
+      () => "/",
     );
 
     await vi.waitFor(() =>
@@ -195,6 +198,28 @@ describe("projectSurfaceCoordinator & Per-Project Tool Restoration", () => {
       }),
     );
     expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(projectA.id);
+  });
+
+  it("leaves a user who has moved on where they are when the folder is gone", async () => {
+    const navigate = vi.fn().mockResolvedValue(undefined);
+    let pathname = "/";
+    let reply = (_exists: boolean) => {};
+    await activateProjectThenVerify(
+      { projectId: projectB.id, projects, threads, navigate },
+      (projectId) =>
+        new Promise<boolean>((resolve) => {
+          reply = (exists) => {
+            useWorkspaceShellStore.getState().closeProject(projectId);
+            resolve(exists);
+          };
+        }),
+      () => pathname,
+    );
+
+    pathname = "/settings";
+    reply(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it("1. A/Agents thread → B/Code → A restores Agents → B restores Code", async () => {

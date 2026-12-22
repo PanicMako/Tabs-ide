@@ -1,8 +1,12 @@
 import { assert, expect, it } from "@effect/vitest";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AuthSessionId,
   EnvironmentId,
   MessageId,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -16,6 +20,8 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,11 +29,21 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import {
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
+import { RpcSerialization, RpcServer } from "effect/unstable/rpc";
+import WebSocket from "ws";
 
+import type { SessionCredentialChange } from "./auth/SessionStore.ts";
 import { figmaCanvasJournal } from "./mcp/toolkits/figmaCanvas/journal.ts";
 import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import * as Config from "./config.ts";
@@ -37,6 +53,7 @@ import {
   persistChatAttachments,
   readOwnedFigmaCanvasResult,
   resolveAvailableEditorsForConfig,
+  serveSessionWebSocket,
   SNAPSHOT_EDITOR_DISCOVERY_TIMEOUT,
   shouldUseBoundedThreadSnapshot,
   subscribeOrchestrationV2Thread,
@@ -55,12 +72,6 @@ it("accepts only the current orchestration protocol before websocket RPC setup",
       new URL(`https://host.test/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION - 1}`),
     ),
   );
-});
-
-it("keeps full thread snapshot fallback unless the client opts into bounded history", () => {
-  assert.isFalse(shouldUseBoundedThreadSnapshot({}));
-  assert.isFalse(shouldUseBoundedThreadSnapshot({ acceptBoundedSnapshot: false }));
-  assert.isTrue(shouldUseBoundedThreadSnapshot({ acceptBoundedSnapshot: true }));
 });
 
 const attachmentLayer = Config.ServerConfig.layerTest(process.cwd(), {
@@ -168,6 +179,130 @@ it.effect("rejects malformed queued attachments without writing them", () =>
     const fileSystem = yield* FileSystem.FileSystem;
     expect(yield* fileSystem.readDirectory(attachmentsDir)).toEqual([]);
   }).pipe(Effect.provide(attachmentLayer)),
+);
+
+it("keeps full thread snapshot fallback unless the client opts into bounded history", () => {
+  assert.isFalse(shouldUseBoundedThreadSnapshot({}));
+  assert.isFalse(shouldUseBoundedThreadSnapshot({ acceptBoundedSnapshot: false }));
+  assert.isTrue(shouldUseBoundedThreadSnapshot({ acceptBoundedSnapshot: true }));
+});
+
+it("signing out a phone closes all its live RPC sockets and leaves other devices connected", async () => {
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const changes = yield* PubSub.unbounded<SessionCredentialChange>();
+        const server = yield* Layer.build(
+          NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 }),
+        );
+        const address = Context.get(server, HttpServer.HttpServer).address;
+        if (address._tag !== "TcpAddress") throw new Error("Expected a TCP listener.");
+        const route = HttpRouter.add(
+          "GET",
+          "/ws",
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const sessionId = AuthSessionId.make(request.cookies.session!);
+            const subscription = yield* PubSub.subscribe(changes);
+            const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+            yield* protocol
+              .run((id) => protocol.send(id, { _tag: "Pong" }))
+              .pipe(Effect.forkScoped);
+            return yield* serveSessionWebSocket({ sessionId }, subscription, httpEffect);
+          }).pipe(Effect.provide(RpcSerialization.layerJson)),
+        );
+        yield* Layer.build(
+          HttpRouter.serve(route, { disableLogger: true, disableListenLog: true }),
+        ).pipe(Effect.provide(server));
+
+        const url = `ws://127.0.0.1:${address.port}/ws?orchestrationProtocol=2`;
+        const connect = (id: string) =>
+          new WebSocket(url, { headers: { cookie: `session=${id}` } });
+        const clients = [connect("phone"), connect("phone"), connect("laptop")] as const;
+        const signal = AbortSignal.timeout(3_000);
+        try {
+          yield* Effect.promise(() =>
+            Promise.all(clients.map((socket) => once(socket, "open", { signal }))),
+          );
+          const closed = clients.slice(0, 2).map((socket) => once(socket, "close", { signal }));
+          yield* PubSub.publish(changes, {
+            type: "clientRemoved",
+            sessionId: AuthSessionId.make("phone"),
+          });
+          yield* Effect.promise(() => Promise.all(closed));
+          const pong = once(clients[2], "message", { signal });
+          clients[2].send(JSON.stringify({ _tag: "Ping" }));
+          const [reply] = yield* Effect.promise(() => pong);
+          expect(JSON.parse(String(reply))).toEqual({ _tag: "Pong" });
+        } finally {
+          for (const socket of clients) socket.terminate();
+        }
+      }),
+    ),
+  );
+});
+
+it.effect("refuses an upgrade revoked during setup and interrupts an expired session", () =>
+  Effect.gen(function* () {
+    const sessionId = AuthSessionId.make("phone");
+    const changes = yield* PubSub.unbounded<SessionCredentialChange>();
+    const subscription = yield* PubSub.subscribe(changes);
+    yield* PubSub.publish(changes, { type: "clientRemoved", sessionId });
+    const blocked = yield* serveSessionWebSocket(
+      { sessionId },
+      subscription,
+      Effect.die("A revoked socket must not upgrade"),
+    );
+    expect(blocked.status).toBe(401);
+
+    const expiresAt = DateTime.add(yield* DateTime.now, { seconds: 10 });
+    const interrupted = yield* Deferred.make<void>();
+    const socket = Effect.never.pipe(
+      Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+      Effect.as(HttpServerResponse.empty()),
+    );
+    const fiber = yield* serveSessionWebSocket({ sessionId, expiresAt }, subscription, socket).pipe(
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust(Duration.seconds(9));
+    expect(yield* Deferred.isDone(interrupted)).toBe(false);
+    yield* TestClock.adjust(Duration.seconds(1));
+    expect(yield* Deferred.isDone(interrupted)).toBe(true);
+    yield* Fiber.join(fiber);
+    const expired = yield* serveSessionWebSocket(
+      { sessionId, expiresAt },
+      subscription,
+      Effect.die("An expired socket must not upgrade"),
+    );
+    expect(expired.status).toBe(401);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("releases the socket and its session subscription on server shutdown", () =>
+  Effect.gen(function* () {
+    const sessionId = AuthSessionId.make("phone");
+    const expiresAt = DateTime.add(yield* DateTime.now, { days: 30 });
+    const changes = yield* PubSub.unbounded<SessionCredentialChange>();
+    const opened = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        const socket = Deferred.succeed(opened, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          Effect.as(HttpServerResponse.empty()),
+        );
+        yield* serveSessionWebSocket({ sessionId, expiresAt }, subscription, socket).pipe(
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(opened);
+      }),
+    );
+    expect(yield* Deferred.isDone(interrupted)).toBe(true);
+    yield* PubSub.publish(changes, { type: "clientRemoved", sessionId });
+    expect(yield* PubSub.size(changes)).toBe(0);
+  }),
 );
 
 it("reads a verified Figma receipt only for its journal owner", async () => {

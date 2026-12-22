@@ -32,6 +32,11 @@ import * as Schema from "effect/Schema";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
+  activeCustomerProfile,
+  machineAllowed,
+  withMachineAccess,
+} from "../../connection/customerProfiles";
+import {
   connectedEnvironmentApi,
   remoteEnvironmentConfigsAtom,
 } from "../../connection/environmentApiRegistry";
@@ -52,8 +57,9 @@ import { runSpeech } from "../../speech/browserVoiceInput";
 import { primaryVoiceConnection } from "../../speech/primaryVoiceConnection";
 import {
   chooseRemoteVoiceDestination,
-  useRemoteVoiceDestination,
+  useRemoteVoiceDestinationState,
 } from "../../speech/remoteVoiceDestination";
+import { useCustomerProfiles } from "../../state/customerProfiles";
 import { useServerSettings } from "../../state/settings";
 import { Button } from "../ui/button";
 import {
@@ -512,9 +518,11 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
   );
 
   const request = useCallback(
-    async <A,>(signal: AbortSignal, run: () => Promise<A>) => {
+    async <A,>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<A>) => {
       try {
-        return await run();
+        return await withMachineAccess(environmentId, (profileSignal) =>
+          run(AbortSignal.any([signal, profileSignal])),
+        );
       } catch (error) {
         if (!signal.aborted && credentialFailure(error) === "authentication") {
           invalidateManualConnectionHttpAccess(environmentId);
@@ -527,9 +535,11 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
 
   const read = useCallback(
     (signal: AbortSignal) =>
-      request(signal, async () => {
+      request(signal, async (signal) => {
         const connection = await prepare(signal);
+        signal.throwIfAborted();
         const session = await runSpeech(getCloudSpeechCredentialSession(connection), { signal });
+        signal.throwIfAborted();
         if (!session.authenticated) throw new CredentialAccessError("authentication");
         const keys = await runSpeech(getCloudSpeechKeys(connection), { signal });
         // Older sessions omit scopes. The write endpoint still checks permission.
@@ -540,8 +550,9 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
   const credentials = useCredentialAccess(read);
 
   const save: SaveCredential = (provider, key, signal) =>
-    request(signal, async () => {
+    request(signal, async (signal) => {
       const connection = await prepare(signal);
+      signal.throwIfAborted();
       await runSpeech(setCloudSpeechKey(connection, provider, key), { signal });
     });
 
@@ -558,6 +569,11 @@ function RemoteCredentialRows({ config }: { config: ServerConfig }) {
 
 /** Audio routing and the credential owner are independent choices. */
 export function VoiceTranscriptionSettings() {
+  const profile = activeCustomerProfile(useCustomerProfiles());
+  return <ProfileVoiceSettings key={JSON.stringify([profile.id, profile.machineIds])} />;
+}
+
+function ProfileVoiceSettings() {
   const destination = useSettings((settings) => settings.voiceTranscriptionProvider);
   const appleSpeechEnabled = Boolean(useSettings((settings) => settings.voiceAppleSpeechEnabled));
   const speechLanguage = useSettings((settings) => settings.speechLanguage) ?? "auto";
@@ -566,14 +582,19 @@ export function VoiceTranscriptionSettings() {
   const { confirm, confirmDialog } = useConfirm();
   const primarySettings = useServerSettings();
   const remotes = useAtomValue(remoteEnvironmentConfigsAtom);
-  const activeDestination = useRemoteVoiceDestination();
+  const { destination: activeDestination, excluded } = useRemoteVoiceDestinationState();
   const appleSpeechStatus = useAppleSpeechStatus();
   const [viewingEnvironment, setViewingEnvironment] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
   const targetId = viewingEnvironment ?? activeDestination?.environmentId ?? "";
+  const needsDestination = excluded && !targetId;
+  const credentialOwners = [...remotes.values()].filter(({ environment }) =>
+    machineAllowed(environment.environmentId),
+  );
   const [connections, setConnections] = useState<readonly SavedManualConnection[]>([]);
   const remoteDestinations = connections.filter(
-    ({ environmentId, kind }) => kind !== "relay" && remotes.has(environmentId),
+    ({ environmentId, kind }) =>
+      kind !== "relay" && machineAllowed(environmentId) && remotes.has(environmentId),
   );
   const target = remoteDestinations.some(({ environmentId }) => environmentId === targetId)
     ? remotes.get(targetId)
@@ -662,13 +683,15 @@ export function VoiceTranscriptionSettings() {
   return (
     <>
       <SettingsSection title="Transcription">
-        {(remoteDestinations.length > 0 || targetId) && (
+        {(remoteDestinations.length > 0 || targetId || excluded) && (
           <SettingsRow
             title="Audio destination"
             description={
-              activeDestination
-                ? `This device allows recordings to ${activeDestination.label} using ${activeDestination.model.model}.`
-                : "Use this window’s environment or allow a connected environment to receive recordings."
+              excluded
+                ? "Dictation is paused because the saved machine is unavailable in this profile. Choose another destination or switch profiles."
+                : activeDestination
+                  ? `This device allows recordings to ${activeDestination.label} using ${activeDestination.model.model}.`
+                  : "Use this window’s environment or allow a connected environment to receive recordings."
             }
             status={
               <span role="status" className="sr-only">
@@ -677,9 +700,9 @@ export function VoiceTranscriptionSettings() {
             }
             control={
               <Select
-                value={targetId}
+                value={needsDestination ? null : targetId}
                 onValueChange={(value) => {
-                  if (value === null) return;
+                  if (value === null || (value && !machineAllowed(value))) return;
                   try {
                     if (value === "") chooseRemoteVoiceDestination(null);
                     setViewingEnvironment(value || null);
@@ -695,12 +718,14 @@ export function VoiceTranscriptionSettings() {
                   className="min-w-44 max-w-72"
                 >
                   <SelectValue>
-                    {target?.environment.label ??
-                      (targetId
-                        ? activeDestination?.environmentId === targetId
-                          ? activeDestination.label
-                          : targetId
-                        : "This window’s environment")}
+                    {needsDestination
+                      ? "Choose a destination"
+                      : (target?.environment.label ??
+                        (targetId
+                          ? activeDestination?.environmentId === targetId
+                            ? activeDestination.label
+                            : targetId
+                          : "This window’s environment"))}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end">
@@ -721,7 +746,7 @@ export function VoiceTranscriptionSettings() {
           />
         )}
         {audioError && <p className="px-4 pb-3 text-sm text-muted-foreground">{audioError}</p>}
-        {targetId ? (
+        {needsDestination ? null : targetId ? (
           target ? (
             <RemoteVoiceTranscriptionSettings
               key={targetId}
@@ -842,7 +867,7 @@ export function VoiceTranscriptionSettings() {
         )}
       </SettingsSection>
       <SettingsSection title="Cloud transcription credentials">
-        {(remotes.size > 0 || owner) && (
+        {(credentialOwners.length > 0 || owner) && (
           <SettingsRow
             title="Owning environment"
             description="Choose where to view or manage API keys. Audio routing is set above."
@@ -851,7 +876,7 @@ export function VoiceTranscriptionSettings() {
                 value={owner?.environmentId ?? ""}
                 onValueChange={(value) => {
                   if (value === "") setOwner(null);
-                  else if (value) {
+                  else if (value && machineAllowed(value)) {
                     const config = remotes.get(value);
                     if (config) {
                       const { environmentId, label } = config.environment;
@@ -871,7 +896,7 @@ export function VoiceTranscriptionSettings() {
                 </SelectTrigger>
                 <SelectPopup align="end">
                   <SelectItem value="">This window’s environment</SelectItem>
-                  {[...remotes.values()].map(({ environment }) => (
+                  {credentialOwners.map(({ environment }) => (
                     <SelectItem key={environment.environmentId} value={environment.environmentId}>
                       {environment.label}
                     </SelectItem>

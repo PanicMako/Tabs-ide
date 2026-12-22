@@ -5,7 +5,8 @@ import { Link } from "@tanstack/react-router";
 import type { MarkdownConversationLink } from "@tabs/shared/threadReference";
 import { MessageSquareIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
-import { environmentConfig } from "../../connection/environmentApiRegistry";
+import { machineAllowed } from "../../connection/customerProfiles";
+import { environmentConfig, isPrimaryEnvironment } from "../../connection/environmentApiRegistry";
 import {
   listPeerLinkNames,
   openLinkedThread,
@@ -16,6 +17,7 @@ import {
   useThreadLinkLookup,
 } from "../../hooks/useThreadTitleLookup";
 import { projectsAtom, threadsAtom } from "../../state/threads";
+import { projectScopeAtom, useMachineQueryKey } from "../../state/customerProfiles";
 import { useT } from "../../i18n/I18nProvider";
 import { WorkspaceProjectFavicon } from "../ProjectFavicon";
 import "./conversation-cards.css";
@@ -40,8 +42,16 @@ export function MarkdownThreadLink({
 }) {
   const t = useT();
   const environmentId = link.environmentId ?? sourceEnvironmentId;
-  const connected = useThreadEnvironmentConnected(environmentId);
-  const sourceConnected = useThreadEnvironmentConnected(sourceEnvironmentId);
+  const scope = useAtomValue(projectScopeAtom);
+  const sourceAllowed = (id?: string) => !id || isPrimaryEnvironment(id) || machineAllowed(id);
+  const routeAllowed =
+    sourceAllowed(sourceEnvironmentId) &&
+    sourceAllowed(linkedThreadSource?.viaEnvironmentId) &&
+    scope.allowsEnvironment(environmentId);
+  const connected = useThreadEnvironmentConnected(routeAllowed ? environmentId : undefined);
+  const sourceConnected = useThreadEnvironmentConnected(
+    routeAllowed ? sourceEnvironmentId : undefined,
+  );
   const threads = useAtomValue(threadsAtom);
   const shells = useMemo(
     () =>
@@ -91,10 +101,11 @@ export function MarkdownThreadLink({
       : undefined;
   const isViewerEnvironment =
     linkedThreadSource !== undefined && environmentId === sourceEnvironmentId;
+  const directoryKey = useMachineQueryKey(["linked-environment-names", viaEnvironmentId]);
   const directory = useQuery({
-    queryKey: ["linked-environment-names", viaEnvironmentId],
+    queryKey: directoryKey,
     queryFn: () => listPeerLinkNames(viaEnvironmentId),
-    enabled: !connected && link.environmentId !== null && !isViewerEnvironment,
+    enabled: routeAllowed && !connected && link.environmentId !== null && !isViewerEnvironment,
     retry: false,
     staleTime: 30_000,
   });
@@ -115,6 +126,17 @@ export function MarkdownThreadLink({
       : undefined,
   );
   const copy = { "data-markdown-copy": sourceMarkdown, "data-conversation-link": "" };
+  const unverifiedLocalProject =
+    scope.isLocal(targetEnvironmentId) &&
+    scope.profile.localProjectIds !== null &&
+    (!metadata?.projectId || !scope.allows(targetEnvironmentId, metadata.projectId));
+  if (!routeAllowed || unverifiedLocalProject) {
+    return (
+      <span {...copy} title="Conversation unavailable">
+        {fallback}
+      </span>
+    );
+  }
   if (targetEnvironmentId && (alternative || (connected && !missingInOwner))) {
     const projectName = project?.title ?? project?.name;
     const description = projectName ? t("Project {name}", { name: projectName }) : undefined;

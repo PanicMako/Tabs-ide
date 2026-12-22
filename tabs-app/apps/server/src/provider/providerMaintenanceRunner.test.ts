@@ -1799,6 +1799,7 @@ describe("reviewed provider updates", () => {
     "failure",
     "different activation",
     "stale sibling",
+    "broken sibling",
   ] as const) {
     it.effect(
       `routes a managed update to the right installation without a shell (${scenario})`,
@@ -1853,7 +1854,11 @@ describe("reviewed provider updates", () => {
               Ref.updateAndGet(providersRef, (all) =>
                 all.map((p) =>
                   active && p.instanceId === id && !(scenario === "stale sibling" && id === work)
-                    ? { ...p, version: scenario === "different activation" ? "0.163.0" : latest }
+                    ? {
+                        ...p,
+                        version: scenario === "different activation" ? "0.163.0" : latest,
+                        status: scenario === "broken sibling" && id === work ? "error" : p.status,
+                      }
                     : p,
                 ),
               ),
@@ -1889,7 +1894,8 @@ describe("reviewed provider updates", () => {
               ? "failed"
               : scenario === "new root" ||
                   scenario === "different activation" ||
-                  scenario === "stale sibling"
+                  scenario === "stale sibling" ||
+                  scenario === "broken sibling"
                 ? "unchanged"
                 : "succeeded";
           assert.deepEqual(

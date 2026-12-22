@@ -6,6 +6,7 @@ import type {
   PeerLinkSummary,
 } from "@tabs/contracts";
 import { EllipsisIcon } from "lucide-react";
+import { directPeerOrigin } from "@tabs/shared/hostClassification";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { remoteEnvironmentConfigsAtom } from "~/connection/environmentApiRegistry";
@@ -159,19 +160,21 @@ function ClientPairingOption({
   );
 }
 
-function LinkDialog({
+export function LinkDialog({
   onLinked,
   enabled,
-  targets,
-  linkBack,
+  targets = [],
+  linkBack = null,
+  offerClientPairing = false,
 }: {
   readonly onLinked: () => void;
   readonly enabled: boolean;
-  readonly targets: ReadonlyArray<{
+  readonly offerClientPairing?: boolean;
+  readonly targets?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
   }>;
-  readonly linkBack: {
+  readonly linkBack?: {
     readonly environmentId: EnvironmentId;
     readonly urls: readonly string[];
   } | null;
@@ -191,9 +194,10 @@ function LinkDialog({
   const submitting = useRef(false);
   const target = targets.find(({ environmentId }) => environmentId === selectedId);
   const manual = selectedId.length === 0;
+  const origin = directPeerOrigin(url);
   const ready =
     enabled &&
-    (manual ? url.trim().length > 0 : target !== undefined) &&
+    (manual ? origin !== null : target !== undefined) &&
     (!(manual || needsCode) || code.trim().length > 0);
 
   function close() {
@@ -225,7 +229,9 @@ function LinkDialog({
           <DialogDescription>
             {targets.length > 0 && !needsCode
               ? t("Choose a connected environment or enter an address and pairing code.")
-              : t("Get a pairing code from Connections on the environment you want to reach.")}
+              : t(
+                  "On the other machine, get a code from Settings → Remote Machines → Linked environments. This link gives that machine no access to yours.",
+                )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -240,13 +246,15 @@ function LinkDialog({
               setError(null);
               const invite = {
                 access,
-                ...(access === "operate" && allowClientPairing ? { allowClientPairing } : {}),
+                ...(offerClientPairing && access === "operate" && allowClientPairing
+                  ? { allowClientPairing }
+                  : {}),
               };
               const link =
                 target === undefined
                   ? linkPeerEnvironment({
                       ...invite,
-                      url: url.trim(),
+                      url: origin!,
                       pairingCode: code.trim(),
                     }).then((created) => ({ link: created, linkBackFailed: false }))
                   : linkConnectedPeerEnvironment({
@@ -318,12 +326,18 @@ function LinkDialog({
                   </label>
                   <Input
                     id={`${id}-url`}
+                    aria-describedby={`${id}-url-hint`}
                     required
                     placeholder="https://example.ts.net"
                     value={url}
                     onChange={(event) => setUrl(event.target.value)}
                     disabled={pending}
                   />
+                  <p className="text-xs text-muted-foreground" id={`${id}-url-hint`}>
+                    {t(
+                      "Use the other machine’s HTTPS address without a path. HTTP works only on loopback.",
+                    )}
+                  </p>
                 </div>
               )}
             </PairingStep>
@@ -347,7 +361,14 @@ function LinkDialog({
             )}
             <PairingStep index={manual || needsCode ? 3 : 2} title={t("Set access")}>
               <AccessPicker value={access} onChange={setAccess} disabled={pending} />
-              {access === "operate" && (
+              <p className="text-xs text-muted-foreground">
+                {access === "operate"
+                  ? t(
+                      "Start and control new threads on the other machine. Existing threads it shares with you are read-only.",
+                    )
+                  : t("Read only the threads the other machine shares with you.")}
+              </p>
+              {offerClientPairing && access === "operate" && (
                 <ClientPairingOption
                   checked={allowClientPairing}
                   disabled={pending}
@@ -562,6 +583,7 @@ export function LinkedEnvironmentsSettings({
             <InviteDialog enabled={settings.linkedEnvironmentsEnabled} />
             <LinkDialog
               enabled={settings.linkedEnvironmentsEnabled}
+              offerClientPairing
               targets={targets}
               linkBack={
                 urls.length > 0 ? { environmentId: config.environment.environmentId, urls } : null

@@ -1,6 +1,10 @@
 import { appAtomRegistry } from "../state/atomRegistry";
 import { readModelStateAtom } from "../state/readModel";
-import { environmentApi } from "../connection/environmentApiRegistry";
+import {
+  bindConnectedRemoteEnvironment,
+  connectEnvironmentApi,
+  environmentApi,
+} from "../connection/environmentApiRegistry";
 import { applyThreadProjectionToAtoms } from "../state/readModel";
 import { EnvironmentId, ThreadId } from "@tabs/contracts";
 import {
@@ -26,7 +30,8 @@ import { isConversationPopout } from "../lib/utils";
 import type { AgentsSplitWorkspaceProps } from "../components/agents/AgentsSplitWorkspace";
 import { AgentsSplitWorkspace } from "../components/agents/AgentsSplitWorkspace";
 import { RightPanelTabs } from "../components/RightPanelTabs";
-import { composerDraftsAtom, scopedComposerThreadId } from "../state/composerDrafts";
+import { useDraftThread } from "../state/composerDrafts";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { threadsAtom, threadsHydratedAtom } from "../state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -35,6 +40,8 @@ import {
   stripDiffSearchParams,
 } from "../diffRouteSearch";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useThreadEnvironmentConnected } from "../hooks/useThreadTitleLookup";
+import { Button } from "../components/ui/button";
 import { Sheet, SheetPopup } from "../components/ui/sheet";
 import { Sidebar, SidebarProvider, SidebarRail } from "~/components/ui/sidebar";
 import { cn } from "~/lib/utils";
@@ -265,15 +272,20 @@ function ChatThreadRouteView() {
   const threadExists = useAtomValue(threadsAtom, (threads) =>
     threads.some((thread) => thread.id === threadId && thread.environmentId === environmentId),
   );
-  const draftThreadExists = useAtomValue(
-    composerDraftsAtom,
-    (state) =>
-      Object.hasOwn(
-        state.draftThreadsByThreadId,
-        scopedComposerThreadId(environmentId, threadId),
-      ) || Object.hasOwn(state.draftThreadsByThreadId, threadId),
+  const scope = useAtomValue(projectScopeAtom);
+  const draft = useDraftThread(threadId, environmentId);
+  const knownProjectId = useAtomValue(readModelStateAtom, (state) =>
+    scope.profile.machineIds === null || threadExists
+      ? undefined
+      : state.threads.find(
+          (thread) => thread.id === threadId && thread.environmentId === environmentId,
+        )?.projectId,
   );
-  const routeThreadExists = threadExists || draftThreadExists;
+  const denied =
+    !scope.allowsEnvironment(environmentId) ||
+    (knownProjectId !== undefined && !scope.allows(environmentId, knownProjectId)) ||
+    (!threadExists && !!draft && !scope.allows(environmentId, draft.projectId));
+  const routeThreadExists = !denied && (threadExists || !!draft);
   const diffOpen = routeDiffOpen && locationKey !== dismissedDiffLocation;
   const maximized = useRightPanelStore((state) => state.maximized);
   const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null);
@@ -414,18 +426,29 @@ function ChatThreadRouteView() {
   const [hydrationError, setHydrationError] = useState<{ key: string; message: string } | null>(
     null,
   );
-  const hydrationKey = JSON.stringify([environmentId, threadId]);
+  const hydrationKey = JSON.stringify([environmentId, threadId, scope.profile.id]);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const ownerConnected = useThreadEnvironmentConnected(environmentId);
   useEffect(() => {
-    if (!threadsHydrated || routeThreadExists) return;
+    if (!threadsHydrated || routeThreadExists || denied) return;
     let cancelled = false;
     const startedAtSequence =
       appAtomRegistry.get(readModelStateAtom).environmentSnapshots?.[environmentId]
         ?.snapshotSequence ?? 0;
     setHydrationError(null);
+    setUnavailable(null);
     void environmentApi(environmentId)
-      .then((api) => api.orchestration.getThreadProjection({ threadId }))
-      .then((projection) => {
-        if (cancelled) return;
+      .then(async (api) => {
+        // Opening a saved link can establish the connection. The registry then reruns this
+        // effect, even if the new shell omits this older conversation.
+        if (cancelled || !ownerConnected) return;
+        const binding = bindConnectedRemoteEnvironment(environmentId);
+        const projection = await api.orchestration.getThreadProjection({ threadId });
+        if (cancelled || (binding && !binding.isCurrent())) return;
+        if (!scope.allows(environmentId, projection.thread.projectId)) {
+          setUnavailable(hydrationKey);
+          return;
+        }
         const changedAt =
           appAtomRegistry.get(readModelStateAtom).environmentSnapshots?.[environmentId]
             ?.olderSettled?.changes[`thread:${threadId}`] ?? 0;
@@ -445,24 +468,60 @@ function ChatThreadRouteView() {
     return () => {
       cancelled = true;
     };
-  }, [environmentId, threadId, threadsHydrated, routeThreadExists, hydrationAttempt, hydrationKey]);
+  }, [
+    environmentId,
+    threadId,
+    threadsHydrated,
+    routeThreadExists,
+    ownerConnected,
+    hydrationAttempt,
+    hydrationKey,
+    denied,
+    scope,
+  ]);
+
+  if (denied || (!routeThreadExists && unavailable === hydrationKey)) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm">
+        <p role="status">This conversation is outside the current profile.</p>
+        {!isConversationPopout && (
+          <Button variant="outline" onClick={() => void navigate({ to: "/", replace: true })}>
+            Back to workspace
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   if (!threadsHydrated || !routeThreadExists) {
     const error = hydrationError?.key === hydrationKey ? hydrationError.message : null;
+    const retry = () => {
+      if (ownerConnected) {
+        setHydrationAttempt((value) => value + 1);
+        return;
+      }
+      setHydrationError(null);
+      void connectEnvironmentApi(environmentId).catch((cause: unknown) => {
+        setHydrationError({
+          key: hydrationKey,
+          message: cause instanceof Error ? cause.message : String(cause),
+        });
+      });
+    };
     return (
       <div
         className="flex flex-1 items-center justify-center p-6 text-sm"
         role={error ? "alert" : "status"}
       >
         {error ? (
-          <div>
-            <p>Could not load this conversation: {error}</p>
-            <button type="button" onClick={() => setHydrationAttempt((value) => value + 1)}>
-              Retry
-            </button>
-            <button type="button" onClick={() => void navigate({ to: "/" })}>
-              Back to tasks
-            </button>
+          <div className="max-w-sm space-y-3 text-center">
+            <p className="wrap-anywhere">{error}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={retry}>{ownerConnected ? "Retry" : "Reconnect"}</Button>
+              <Button variant="outline" onClick={() => void navigate({ to: "/" })}>
+                Back to tasks
+              </Button>
+            </div>
           </div>
         ) : (
           "Loading conversation…"

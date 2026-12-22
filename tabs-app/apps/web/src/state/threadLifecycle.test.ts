@@ -43,7 +43,15 @@ describe("thread lifecycle classification", () => {
     expect(lifecycle.lastTransition?.reason).toBe("Woke on schedule");
   });
 
-  it("returns settled work to active when newer thread activity arrives", () => {
+  it("respects explicit lifecycle state even when a rename changes updatedAt", () => {
+    const settledAt = "2026-09-01T12:00:00.000Z";
+    const renamedAt = "2026-09-01T12:01:00.000Z";
+    expect(isSettled({ settledAt, settledOverride: "settled" }, renamedAt)).toBe(true);
+    expect(isSettled({ settledAt, settledOverride: "active" }, settledAt)).toBe(false);
+    expect(isSettled({ settledAt: null, settledOverride: null }, renamedAt)).toBe(false);
+  });
+
+  it("returns legacy settled work to active when newer thread activity arrives", () => {
     expect(
       isSettled(entry({ settledAt: "2026-09-01T12:00:00.000Z" }), "2026-09-01T11:59:00.000Z"),
     ).toBe(true);

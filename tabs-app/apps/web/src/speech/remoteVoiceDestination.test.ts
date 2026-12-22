@@ -11,8 +11,21 @@ import {
 } from "@tabs/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import {
+  createCustomerProfile,
+  deleteCustomerProfile,
+  PERSONAL_PROFILE_ID,
+  ProfileMachineError,
+  switchCustomerProfile,
+} from "../connection/customerProfiles";
 import { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
-import { chooseRemoteVoiceDestination, type RemoteVoiceModel } from "./remoteVoiceDestination";
+import {
+  chooseRemoteVoiceDestination,
+  prepareRemoteVoiceApproval,
+  readRemoteVoiceDestination,
+  readVoiceDestinationRevision,
+  type RemoteVoiceModel,
+} from "./remoteVoiceDestination";
 
 const mocks = vi.hoisted(() => ({
   bind: vi.fn(),
@@ -174,6 +187,49 @@ afterEach(() => {
   onDisconnect.clear();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("keeps an excluded grant private without changing or rerouting microphone access", async () => {
+  const profile = createCustomerProfile({ name: "Client", machineIds: [], localProjectIds: [] });
+  const controller = new AbortController();
+  try {
+    grant();
+    const approval = prepareRemoteVoiceApproval({ environmentId, label, model: openRouterModel });
+    switchCustomerProfile(profile.id);
+    expect(readRemoteVoiceDestination()).toBeNull();
+    expect(readVoiceDestinationRevision()).not.toContain(label);
+    expect(() => grant()).toThrow(ProfileMachineError);
+    await expect(prepare(controller.signal)).rejects.toMatchObject({ code: "unavailable" });
+    expect(mocks.bind).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    switchCustomerProfile(PERSONAL_PROFILE_ID);
+    expect(approval()).toBe(false);
+    expect(readRemoteVoiceDestination()).toMatchObject({ environmentId, label });
+  } finally {
+    controller.abort();
+    deleteCustomerProfile(profile.id);
+  }
+});
+
+it("invalidates captured audio and retries even after switching back to the original profile", async () => {
+  const profile = createCustomerProfile({ name: "Client", machineIds: [], localProjectIds: [] });
+  const controller = new AbortController();
+  const cancel = vi.fn();
+  try {
+    grant();
+    const transcription = await prepare(controller.signal, cancel);
+    switchCustomerProfile(profile.id);
+    switchCustomerProfile(PERSONAL_PROFILE_ID);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(transcription.canRetry?.()).toBe(false);
+    await expect(transcription.transcribe(audioUrl, controller)).rejects.toMatchObject({
+      code: "cancelled",
+    });
+    expect(audioRequest()).toBeUndefined();
+  } finally {
+    controller.abort();
+    deleteCustomerProfile(profile.id);
+  }
 });
 
 it("sends audio only to the chosen environment and its exact OpenRouter model", async () => {

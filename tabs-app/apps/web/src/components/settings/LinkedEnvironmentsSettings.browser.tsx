@@ -5,12 +5,15 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { LinkedEnvironmentsSettings } from "~/components/settings/LinkedEnvironmentsSettings";
+import { LinkedEnvironments } from "./remoteMachines/hostParts";
+import type { HostAccess } from "./remoteMachines/useHostAccess";
 
-const { link, manual, list, notify } = vi.hoisted(() => ({
+const { link, manual, list, notify, openThreads } = vi.hoisted(() => ({
   link: vi.fn(),
   manual: vi.fn(),
   list: vi.fn(async () => ({ canManage: true, links: [] })),
   notify: vi.fn(),
+  openThreads: vi.fn(),
 }));
 
 vi.mock("~/connection/peerLinkSettings", () => ({
@@ -22,12 +25,13 @@ vi.mock("~/connection/peerLinks", () => ({
   createPeerLinkInvite: vi.fn(),
   linkPeerEnvironment: manual,
   listPeerLinks: list,
-  openLinkedThread: vi.fn(),
+  openLinkedThread: openThreads,
   unlinkPeerEnvironment: vi.fn(),
 }));
-vi.mock("~/connection/environmentApiRegistry", async () => {
+vi.mock("~/connection/environmentApiRegistry", async (original) => {
   const Atom = await import("effect/unstable/reactivity/Atom");
   return {
+    ...(await original<typeof import("~/connection/environmentApiRegistry")>()),
     remoteEnvironmentConfigsAtom: Atom.make(
       new Map([
         [
@@ -68,6 +72,87 @@ afterEach(() => {
   manual.mockReset();
   list.mockClear();
   notify.mockReset();
+  openThreads.mockReset();
+});
+
+function hostFixture() {
+  return {
+    linkedSupported: true,
+    linkedEnabled: true,
+    linkedBusy: null,
+    setLinkedEnabled: vi.fn(),
+    linked: {
+      canManage: true,
+      links: [
+        {
+          environmentId: "build",
+          label: "Build server",
+          access: "read",
+          urls: ["https://build.example"],
+          status: "reachable",
+        },
+      ],
+    },
+    refreshLinked: vi.fn(),
+    createInvite: vi.fn(),
+  } as unknown as HostAccess;
+}
+
+it("redeems a one-way code in Remote Machines and opens the linked machine's threads", async () => {
+  const host = hostFixture();
+  manual.mockResolvedValueOnce({ label: "Work" });
+  const view = await render(<LinkedEnvironments host={host} />);
+  try {
+    await page.getByRole("button", { name: "View threads on Build server" }).click();
+    expect(openThreads).toHaveBeenCalledExactlyOnceWith({ environmentId: "build" });
+    await page.getByRole("button", { name: "Link environment" }).click();
+    const submit = page.getByRole("button", { name: "Link", exact: true });
+    await page.getByLabelText("Pairing code", { exact: true }).fill("one-use-code");
+    const address = page.getByLabelText("Environment address");
+    await address.fill("http://work.example/");
+    await expect.element(submit).toBeDisabled();
+    await address.fill("https://work.example/");
+    await expect.element(submit).toBeEnabled();
+    expect(page.getByRole("checkbox").elements()).toHaveLength(0);
+    await submit.click();
+    await expect
+      .poll(() => manual.mock.calls)
+      .toEqual([[{ access: "read", pairingCode: "one-use-code", url: "https://work.example" }]]);
+    await expect.poll(() => host.refreshLinked).toHaveBeenCalledTimes(1);
+    expect(link).not.toHaveBeenCalled();
+    expect(host.createInvite).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("keeps operating links separate from desktop pairing and respects the host switch", async () => {
+  const host = hostFixture();
+  manual.mockResolvedValueOnce({ label: "Work" });
+  const view = await render(<LinkedEnvironments host={{ ...host, linkedEnabled: false }} />);
+  try {
+    const redeem = page.getByRole("button", { name: "Link environment" });
+    await expect.element(redeem).toBeDisabled();
+    await expect
+      .element(page.getByRole("button", { name: "View threads on Build server" }))
+      .toBeDisabled();
+    await view.rerender(<LinkedEnvironments host={host} />);
+    await page.getByRole("button", { name: "Code to run new threads" }).click();
+    expect(host.createInvite).toHaveBeenCalledExactlyOnceWith("operate", false);
+    await redeem.click();
+    await page.getByLabelText("Environment address").fill("https://work.example");
+    await page.getByLabelText("Pairing code", { exact: true }).fill("run-code");
+    await page.getByRole("combobox", { name: "Access" }).click();
+    await page.getByRole("option", { name: "Run and answer threads" }).click();
+    expect(page.getByRole("checkbox").elements()).toHaveLength(0);
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    await expect
+      .poll(() => manual.mock.calls)
+      .toEqual([[{ access: "operate", pairingCode: "run-code", url: "https://work.example" }]]);
+    expect(link).not.toHaveBeenCalled();
+  } finally {
+    await view.unmount();
+  }
 });
 
 async function chooseWorkServer() {

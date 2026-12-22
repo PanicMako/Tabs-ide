@@ -2,13 +2,112 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildThreadTree,
+  groupSidebarThreads,
   markActiveThreadPath,
   resolveAdjacentThreadId,
+  sidebarTaskView,
   splitSidebarHelpers,
 } from "./threadTree";
 
 const t = (id: string, parent: string | null = null) => ({ id, parentThreadId: parent });
 const none = new Set<string>();
+
+describe("Agents sidebar groups", () => {
+  const now = Date.parse("2026-12-20T14:00:00Z");
+  const earlier = "2026-12-20T13:00:00Z";
+  const later = "2026-12-20T15:00:00Z";
+  const thread = (id: string, parent?: string) => ({
+    ...t(id, parent),
+    title: id,
+    createdAt: earlier,
+    archivedAt: null,
+  });
+
+  it("counts each family once in the lead's section and keeps its children together", () => {
+    const grouped = groupSidebarThreads(
+      [
+        thread("active"),
+        { ...thread("nested", "active"), settledAt: earlier },
+        { ...thread("snoozed"), snoozedUntil: later, settledAt: earlier },
+        thread("nested too", "snoozed"),
+        { ...thread("wrapped"), settledAt: earlier, settledOverride: "settled", updatedAt: later },
+        { ...thread("later", "wrapped"), snoozedUntil: later },
+        { ...thread("woke"), snoozedUntil: earlier },
+        { ...thread("reopened"), settledAt: earlier, updatedAt: later },
+        { ...thread("archive"), archivedAt: earlier },
+        { ...thread("archived child", "archive"), archivedAt: earlier },
+      ],
+      now,
+    );
+    expect(grouped.roots.active.map((row) => row.id)).toEqual(["active", "woke", "reopened"]);
+    expect(grouped.roots.snoozed.map((row) => row.id)).toEqual(["snoozed"]);
+    expect(grouped.roots.settled.map((row) => row.id)).toEqual(["wrapped"]);
+    expect(grouped.roots.archived.map((row) => row.id)).toEqual(["archive"]);
+    const rows = buildThreadTree(
+      [{ name: "settled", threads: grouped.roots.settled }],
+      grouped.current.listed,
+      none,
+    );
+    expect(rows.map((row) => row.thread.id)).toEqual(["wrapped", "later"]);
+  });
+
+  it("omits hidden conversations from lists, search and counts while keeping helper activity", () => {
+    const grouped = groupSidebarThreads(
+      [
+        thread("visible"),
+        { ...thread("side", "visible"), isSideChat: true },
+        { ...thread("teammate"), isTeammate: true },
+        { ...thread("old side"), isSideChat: true, archivedAt: earlier },
+        { ...thread("helper", "visible"), isSubagent: true },
+        { ...thread("Overmind · plan", "visible"), isSubagent: true },
+      ],
+      now,
+    );
+    expect(grouped.current.listed.map((row) => row.id)).toEqual(["visible", "Overmind · plan"]);
+    expect(grouped.current.helpersByParent.get("visible")?.map((row) => row.id)).toEqual([
+      "helper",
+    ]);
+    expect(grouped.roots.active.map((row) => row.id)).toEqual(["visible"]);
+    expect(grouped.archived.listed).toEqual([]);
+    expect(grouped.roots.archived).toEqual([]);
+  });
+
+  it("keeps an orphan visible and counts a cycle only once", () => {
+    const grouped = groupSidebarThreads(
+      [thread("x", "y"), thread("y", "x"), thread("orphan", "missing")],
+      now,
+    );
+    expect(grouped.roots.active.map((row) => row.id).toSorted()).toEqual(["orphan", "x"]);
+  });
+
+  it("shows project folders only in Active, even when switching from the rail or search", () => {
+    const defaults = {
+      view: "current" as const,
+      showSettledView: false,
+      showSnoozedView: false,
+      foldersEnabled: true,
+      collapsed: false,
+      searching: false,
+    };
+    expect(sidebarTaskView(defaults)).toEqual({ activeTaskView: true, projectFolderLayout: true });
+    for (const override of [
+      { showSettledView: true },
+      { showSnoozedView: true },
+      { view: "archived" as const },
+    ]) {
+      expect(sidebarTaskView({ ...defaults, ...override })).toEqual({
+        activeTaskView: false,
+        projectFolderLayout: false,
+      });
+    }
+    for (const override of [{ collapsed: true }, { searching: true }, { foldersEnabled: false }]) {
+      expect(sidebarTaskView({ ...defaults, ...override })).toEqual({
+        activeTaskView: true,
+        projectFolderLayout: false,
+      });
+    }
+  });
+});
 
 describe("buildThreadTree", () => {
   it("draws a child under its parent even when they sit in different sections", () => {

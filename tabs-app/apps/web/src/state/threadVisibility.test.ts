@@ -34,6 +34,7 @@ vi.mock("../connection/manualConnections", () => ({
 vi.mock("../wsTransport", () => ({
   WsTransport: class {
     onOpen = fake.onOpen;
+    onClose = vi.fn();
     dispose = fake.dispose;
     getOpenConnectionGeneration = () => 1;
   },

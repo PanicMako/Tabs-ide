@@ -8,9 +8,10 @@ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { resolveProviderInstanceDisplayName } from "@tabs/client-runtime/state/provider-instance-display";
 import {
   buildThreadTree,
+  groupSidebarThreads,
   markActiveThreadPath,
   resolveAdjacentThreadId,
-  splitSidebarHelpers,
+  sidebarTaskView,
 } from "../lib/threadTree";
 import {
   WorkspaceToolActions,
@@ -35,7 +36,7 @@ import { releaseWorkspaceTool } from "../releaseWorkspaceTool";
 import { BrowserStartupState } from "./BrowserStartupState";
 import { TemporaryClipboard } from "./quick-actions/TemporaryClipboard";
 import { SessionSearchPanel } from "./session-search/SessionSearchPanel";
-import { openSessionSearch } from "./session-search/sessionSearchStore";
+import { openSessionSearch, useSessionSearchStore } from "./session-search/sessionSearchStore";
 import { useTeammatesUiStore } from "./teammates/teammatesStore";
 import { QuickActionsHost } from "./quick-actions/QuickActions";
 import {
@@ -55,8 +56,10 @@ import { createScopedComposerDraftActions, scopedComposerThreadId } from "../sta
 import { resolveProviderIcon } from "./providerIcons";
 import { InstalledExtensionToolIcon } from "./InstalledExtensionToolIcon";
 import { AgentBackground } from "./AgentBackground";
+import { CustomerProfileSwitcher } from "./CustomerProfileSwitcher";
 import { resolveRouteThread } from "../resolveRouteThread";
 import { useDraftThread } from "../state/composerDrafts";
+import { projectScopeAtom } from "../state/customerProfiles";
 import { rememberedThreadTarget } from "../hooks/useActiveProjectTarget";
 import { interfaceStudyAccent } from "../lib/interfaceStudy";
 import { useSettingsLabsStore } from "../stores/settingsLabsStore";
@@ -169,7 +172,13 @@ import {
   clearActiveAgentDrag,
 } from "./agents/agentDragPayload";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import {
+  useLocation,
+  useNavigate,
+  useParams,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import {
   activateProjectSurface,
   activateProjectThenVerify,
@@ -233,6 +242,7 @@ import {
   SearchIcon,
   ServerIcon,
   SettingsIcon,
+  Share2Icon,
   SlidersHorizontalIcon,
   SmartphoneIcon,
   TabletIcon,
@@ -470,6 +480,7 @@ import {
   workspaceShellAtom,
   useProjectWorkspaceSettings,
   useWorkspaceShellState,
+  useRetainedWorkspaceProjects,
 } from "../state/workspaceShell";
 import { selectThreadTerminalState } from "../state/terminalTransitions";
 import { getThreadTerminalState, terminalActions, useThreadTerminalState } from "../state/terminal";
@@ -573,8 +584,8 @@ import { useT } from "../i18n/I18nProvider";
 
 /** Horizontal step per nesting level in the thread list; the tree guides are drawn against it. */
 const THREAD_TREE_INDENT_PX = 20;
-const CollapsedProjectFolders = Schema.Array(Schema.String);
-const EMPTY_COLLAPSED_PROJECT_FOLDERS: readonly string[] = [];
+const CollapsedSidebarIds = Schema.Array(Schema.String);
+const EMPTY_COLLAPSED_SIDEBAR_IDS: readonly string[] = [];
 /** Vertical centre of a row's title (py-2 plus half a 20px line), where its branch meets it. */
 const THREAD_TREE_TITLE_CENTER_PX = 18;
 /** The list's row gap (space-y-0.5), which each guide bridges upward. */
@@ -1630,6 +1641,9 @@ export function ProjectTabs(props: {
         </button>
       </div>
 
+      <div className="no-drag mb-1 ms-auto empty:hidden">
+        <CustomerProfileSwitcher />
+      </div>
       {props.showSettings ? (
         <div
           data-slot="workspace-tab-actions"
@@ -1962,7 +1976,7 @@ const threadLastWorkedFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-function AgentsThreadList(props: {
+export function AgentsThreadList(props: {
   active: boolean;
   project: Project;
   threads: ReadonlyArray<Thread>;
@@ -2048,7 +2062,7 @@ function AgentsThreadList(props: {
     setThreadPendingDelete(null);
     setSelectedCheckoutId(undefined);
   };
-  const [threadToShare, setThreadToShare] = useState<Thread | null>(null);
+  const [shareThreadId, setShareThreadId] = useState<Thread["id"] | null>(null);
   const [threadToPromote, setThreadToPromote] = useState<Thread | null>(null);
   const t = useT();
   const newThreadTooltip = newThreadShortcutLabel
@@ -2087,6 +2101,9 @@ function AgentsThreadList(props: {
     enabled: !projectIsLocal,
   });
   const projectConfig = projectIsLocal ? serverConfig : remoteConfig.data;
+  const remoteMachineLabel = projectIsLocal
+    ? null
+    : projectConfig?.environment.label.trim() || props.project.environmentId || t("Remote machine");
   const scratchRoot =
     projectConfig?.canCreateProjectFromThread === true ? projectConfig.scratchWorkspaceRoot : null;
   const promoteThread = useMutation({
@@ -2099,8 +2116,14 @@ function AgentsThreadList(props: {
       toastManager.add({ type: "success", title: "Project created" });
     },
   });
-  const peerLinkSharingAvailable =
+  const deviceSharingAvailable =
     serverConfig?.environment.capabilities.peerLinks === true && projectIsLocal;
+  const threadToShare =
+    deviceSharingAvailable && shareThreadId
+      ? props.threads.find(
+          (thread) => thread.id === shareThreadId && isPrimaryEnvironment(thread.environmentId),
+        )
+      : undefined;
   const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
   const workingShelfEnabled = useSettings((settings) => settings.sidebarWorkingShelfEnabled);
   const [workingShelfOpen, setWorkingShelfOpen] = useLocalStorage(
@@ -2111,8 +2134,8 @@ function AgentsThreadList(props: {
   const multilineFolderRows = useSettings((settings) => settings.boringSidebarMultilineRows);
   const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
     "tabs:collapsed-agent-project-folders:v1",
-    EMPTY_COLLAPSED_PROJECT_FOLDERS,
-    CollapsedProjectFolders,
+    EMPTY_COLLAPSED_SIDEBAR_IDS,
+    CollapsedSidebarIds,
   );
   const projectKey = projectUiStateKey(props.project.environmentId, props.project.id);
   const folderCollapsed = collapsedFolders.includes(projectKey);
@@ -2122,34 +2145,27 @@ function AgentsThreadList(props: {
   const [showSettledView, setShowSettledView] = useState(false);
   const [showSnoozedView, setShowSnoozedView] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
-  const [collapsedParents, setCollapsedParents] = useState<ReadonlySet<string>>(() => {
-    try {
-      const raw = window.localStorage.getItem("tabs:collapsed-thread-parents:v1");
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      return new Set(Array.isArray(parsed) ? parsed.filter((v) => typeof v === "string") : []);
-    } catch {
-      return new Set();
-    }
-  });
-  const toggleParentCollapsed = useCallback((id: string) => {
-    setCollapsedParents((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        window.localStorage.setItem("tabs:collapsed-thread-parents:v1", JSON.stringify([...next]));
-      } catch {
-        // Collapse state is a convenience; it still works for this session.
-      }
-      return next;
-    });
-  }, []);
+  // Keep existing local folds. Remote installations can reuse the same thread ids.
+  const [collapsedParentIds, setCollapsedParentIds] = useLocalStorage(
+    projectIsLocal
+      ? "tabs:collapsed-thread-parents:v1"
+      : `tabs:collapsed-thread-parents:v1:${projectKey}`,
+    EMPTY_COLLAPSED_SIDEBAR_IDS,
+    CollapsedSidebarIds,
+  );
+  const collapsedParents = useMemo(() => new Set(collapsedParentIds), [collapsedParentIds]);
+  const toggleParentCollapsed = (id: string) =>
+    setCollapsedParentIds((current) =>
+      current.includes(id) ? current.filter((key) => key !== id) : [...current, id],
+    );
   const olderHistory = useOlderSettledThreads(props.project.environmentId, props.project.id);
   const [selectedSearchThread, setSelectedSearchThread] = useState<ThreadId | null>(null);
   const searchListId = useId();
   const [openThreadMenuId, setOpenThreadMenuId] = useState<ThreadId | null>(null);
   const [draggedPinnedThreadId, setDraggedPinnedThreadId] = useState<ThreadId | null>(null);
-  const [renamingThreadId, setRenamingThreadId] = useState<ThreadId | null>(null);
+  const [renamingThread, setRenamingThread] = useState<Pick<Thread, "id" | "environmentId"> | null>(
+    null,
+  );
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingInputRef = useRef<HTMLInputElement | null>(null);
   const renamingCommittedRef = useRef(false);
@@ -2157,26 +2173,26 @@ function AgentsThreadList(props: {
 
   useLayoutEffect(() => {
     const input = renamingInputRef.current;
-    if (!renamingThreadId || !input) {
+    if (!renamingThread || !input) {
       canBlurCommitRef.current = false;
       return;
     }
     input.focus({ preventScroll: true });
     input.select();
     canBlurCommitRef.current = true;
-  }, [renamingThreadId]);
+  }, [renamingThread]);
 
   const startRename = useCallback((thread: Thread) => {
     canBlurCommitRef.current = false;
     renamingCommittedRef.current = false;
-    setRenamingThreadId(thread.id);
+    setRenamingThread({ id: thread.id, environmentId: thread.environmentId });
     setRenamingTitle(thread.title);
   }, []);
 
   const cancelRename = useCallback(() => {
     canBlurCommitRef.current = false;
     renamingCommittedRef.current = false;
-    setRenamingThreadId(null);
+    setRenamingThread(null);
     renamingInputRef.current = null;
   }, []);
 
@@ -2184,8 +2200,9 @@ function AgentsThreadList(props: {
     async (thread: Thread, newTitle: string, originalTitle: string) => {
       const threadId = thread.id;
       const finishRename = () => {
-        setRenamingThreadId((current) => {
-          if (current !== threadId) return current;
+        setRenamingThread((current) => {
+          if (current?.id !== threadId || current.environmentId !== thread.environmentId)
+            return current;
           renamingInputRef.current = null;
           canBlurCommitRef.current = false;
           return null;
@@ -2208,7 +2225,9 @@ function AgentsThreadList(props: {
       appAtomRegistry.update(readModelStateAtom, (state) => ({
         ...state,
         threads: state.threads.map((t) =>
-          t.id === threadId ? { ...t, title: normalized.title } : t,
+          t.id === threadId && t.environmentId === thread.environmentId
+            ? { ...t, title: normalized.title }
+            : t,
         ),
       }));
 
@@ -2225,7 +2244,11 @@ function AgentsThreadList(props: {
         appAtomRegistry.update(readModelStateAtom, (state) => ({
           ...state,
           threads: state.threads.map((t) =>
-            t.id === threadId ? { ...t, title: previousTitle } : t,
+            t.id === threadId &&
+            t.environmentId === thread.environmentId &&
+            t.title === normalized.title
+              ? { ...t, title: previousTitle }
+              : t,
           ),
         }));
         toastManager.add({
@@ -2259,8 +2282,9 @@ function AgentsThreadList(props: {
             : { type: "thread.pin", commandId, threadId: thread.id },
         );
       } else if (action === "settle") {
+        const settled = isSettled(thread, thread.updatedAt ?? thread.createdAt);
         if (
-          !thread.settledAt &&
+          !settled &&
           (thread.activeRunId ||
             thread.session?.status === "running" ||
             thread.latestTurn?.state === "running")
@@ -2281,7 +2305,7 @@ function AgentsThreadList(props: {
           }
         }
         await api.orchestration.dispatchCommand(
-          thread.settledAt
+          settled
             ? {
                 type: "thread.unsettle",
                 commandId,
@@ -2412,16 +2436,21 @@ function AgentsThreadList(props: {
     props.onCreateThread();
   };
 
-  const activeThreads = useMemo(
-    () => props.threads.filter((thread) => thread.archivedAt === null),
-    [props.threads],
+  const sidebarGroups = useMemo(
+    () => groupSidebarThreads(props.threads, lifecycleNow),
+    [props.threads, lifecycleNow],
   );
-  const archivedThreads = props.threads.filter((thread) => thread.archivedAt !== null);
+  const { roots } = sidebarGroups;
+  const { listed: sidebarThreadPool, helpersByParent: sidebarHelpers } = sidebarGroups[view];
   const normalizedThreadSearch = threadSearch.trim().toLocaleLowerCase();
-  const projectFolderLayout =
-    boringSidebarEnabled && !collapsed && view === "current" && !normalizedThreadSearch;
-  const activeTaskView =
-    view === "current" && (projectFolderLayout || (!showSettledView && !showSnoozedView));
+  const { projectFolderLayout, activeTaskView } = sidebarTaskView({
+    view,
+    showSettledView,
+    showSnoozedView,
+    foldersEnabled: boringSidebarEnabled,
+    collapsed,
+    searching: Boolean(normalizedThreadSearch),
+  });
   const showWorkingShelf =
     activeTaskView &&
     workingShelfEnabled &&
@@ -2446,12 +2475,10 @@ function AgentsThreadList(props: {
       props.project.cwd,
     ].some((value) => value?.toLocaleLowerCase().includes(normalizedThreadSearch));
   };
-  const searchedActiveThreads = activeThreads.filter(matchesThreadSearch);
-  const searchedArchivedThreads = archivedThreads.filter(matchesThreadSearch);
   const titleHits = new Map<ThreadId, string>();
   if (normalizedThreadSearch) {
-    for (const thread of view === "archived" ? searchedArchivedThreads : searchedActiveThreads) {
-      titleHits.set(thread.id, thread.title);
+    for (const thread of sidebarThreadPool) {
+      if (matchesThreadSearch(thread)) titleHits.set(thread.id, thread.title);
     }
     for (const { match } of historySearch.titles) titleHits.set(match.threadId, match.title);
   }
@@ -2482,21 +2509,14 @@ function AgentsThreadList(props: {
   };
   const threadSections = useMemo(() => {
     if (view === "archived") {
-      return [{ name: "archived" as const, threads: searchedArchivedThreads }];
+      return [{ name: "archived" as const, threads: roots.archived }];
     }
 
     const pinned: Thread[] = [];
     const active: Thread[] = [];
     const working: Thread[] = [];
-    const snoozed: Thread[] = [];
-    const settled: Thread[] = [];
-    for (const thread of searchedActiveThreads) {
-      const entry = thread;
-      if (isSnoozed(entry, lifecycleNow)) {
-        snoozed.push(thread);
-      } else if (isSettled(entry, thread.updatedAt ?? thread.createdAt)) {
-        settled.push(thread);
-      } else if (entry.pinnedAt) {
+    for (const thread of roots.active) {
+      if (thread.pinnedAt) {
         pinned.push(thread);
       } else if (
         showWorkingShelf &&
@@ -2546,12 +2566,12 @@ function AgentsThreadList(props: {
         Date.parse(right.sidebarWork?.lastSentAt ?? right.createdAt) -
         Date.parse(left.sidebarWork?.lastSentAt ?? left.createdAt),
     );
-    snoozed.sort((left, right) => {
+    const snoozed = roots.snoozed.toSorted((left, right) => {
       const leftWake = Date.parse(left.snoozedUntil ?? "");
       const rightWake = Date.parse(right.snoozedUntil ?? "");
       return leftWake - rightWake;
     });
-    settled.sort((left, right) => eventTime(right) - eventTime(left));
+    const settled = roots.settled.toSorted((left, right) => eventTime(right) - eventTime(left));
     if (projectFolderLayout) {
       return [
         { name: "pinned" as const, threads: pinned },
@@ -2572,68 +2592,38 @@ function AgentsThreadList(props: {
       { name: "working" as const, threads: working },
     ];
   }, [
-    lifecycleNow,
     projectFolderLayout,
-    searchedActiveThreads,
-    searchedArchivedThreads,
+    roots,
     showSettledView,
     showSnoozedView,
     showWorkingShelf,
     sidebarWorkingThreads,
     view,
   ]);
-  // Plain sub-agents are helpers of the thread that started them, reached from
-  // its Agents pane; only Overmind tasks show up as nested threads here.
-  const sidebarThreadPool = view === "archived" ? searchedArchivedThreads : searchedActiveThreads;
-  const { listed: listedSidebarThreads, helpersByParent: sidebarHelpers } = useMemo(
-    () => splitSidebarHelpers(sidebarThreadPool),
-    [sidebarThreadPool],
-  );
   const visibleThreads = useMemo(() => {
     const seenSections = new Set<string>();
-    const listedIds = new Set(listedSidebarThreads.map((thread) => thread.id));
-    return buildThreadTree(
-      threadSections.map((section) => ({
-        ...section,
-        threads: section.threads.filter((thread) => listedIds.has(thread.id)),
-      })),
-      listedSidebarThreads,
-      collapsedParents,
-    ).map((entry) => {
+    return buildThreadTree(threadSections, sidebarThreadPool, collapsedParents).map((entry) => {
       const first = !seenSections.has(entry.section);
       seenSections.add(entry.section);
       return { ...entry, first };
     });
-  }, [threadSections, listedSidebarThreads, collapsedParents]);
+  }, [threadSections, sidebarThreadPool, collapsedParents]);
   const threadPathMark = useMemo(
     () => markActiveThreadPath(visibleThreads, sidebarThreadPool, props.activeThreadId),
     [visibleThreads, sidebarThreadPool, props.activeThreadId],
   );
-  const loadedSettledCount = activeThreads.filter((thread) =>
-    isSettled(thread, thread.updatedAt ?? thread.createdAt),
-  ).length;
-  const snoozedCount = activeThreads.filter((thread) => isSnoozed(thread, lifecycleNow)).length;
-  const settledCount = loadedSettledCount + olderHistory.unloaded;
-  const actionableCount = useMemo(() => {
-    const { listed } = splitSidebarHelpers(activeThreads);
-    const actionable = listed.filter(
-      (thread) =>
-        !isSnoozed(thread, lifecycleNow) &&
-        !isSettled(thread, thread.updatedAt ?? thread.createdAt),
-    );
-    // The badge counts top-level tasks in Active. Nested threads follow their lead's view.
-    const tree = buildThreadTree([{ name: "active", threads: actionable }], listed, new Set());
-    return tree.filter((entry) => entry.kind === "thread" && entry.depth === 0).length;
-  }, [activeThreads, lifecycleNow]);
-  const searchedSettledCount = searchedActiveThreads.filter((thread) =>
-    isSettled(thread, thread.updatedAt ?? thread.createdAt),
-  ).length;
-  const searchedSnoozedCount = searchedActiveThreads.filter((thread) =>
-    isSnoozed(thread, lifecycleNow),
-  ).length;
-  const searchedActionableCount =
-    searchedActiveThreads.length - searchedSettledCount - searchedSnoozedCount;
-  const searchedArchivedCount = searchedArchivedThreads.length;
+  const snoozedCount = roots.snoozed.length;
+  const settledCount = roots.settled.length + olderHistory.unloaded;
+  const actionableCount = roots.active.length;
+  const searchedSettledCount = normalizedThreadSearch
+    ? roots.settled.filter(matchesThreadSearch).length
+    : 0;
+  const searchedActionableCount = normalizedThreadSearch
+    ? roots.active.filter(matchesThreadSearch).length
+    : 0;
+  const searchedArchivedCount = normalizedThreadSearch
+    ? roots.archived.filter(matchesThreadSearch).length
+    : 0;
   type SidebarItem =
     | { kind: "disclosure"; section: "active" | "working" | "snoozed" | "settled" }
     | (typeof visibleThreads)[number];
@@ -2675,11 +2665,12 @@ function AgentsThreadList(props: {
       : visibleThreads;
 
   const { active, activeThreadId, onSelectThread } = props;
+  const navigationHits = normalizedThreadSearch ? searchHits : null;
   useEffect(() => {
     if (!active) return;
-    const threadIds = sidebarItems.flatMap((item) =>
-      item.kind === "thread" ? [item.thread.id] : [],
-    );
+    const threadIds = navigationHits
+      ? navigationHits.map((hit) => hit.threadId)
+      : sidebarItems.flatMap((item) => (item.kind === "thread" ? [item.thread.id] : []));
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || isCommandPaletteOpen()) {
         return;
@@ -2718,6 +2709,7 @@ function AgentsThreadList(props: {
     active,
     activeThreadId,
     keybindings,
+    navigationHits,
     onSelectThread,
     closeDrawer,
     sidebarItems,
@@ -2856,7 +2848,19 @@ function AgentsThreadList(props: {
                 data-slot="agents-project-breadcrumb"
                 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm"
               >
-                <span className="shrink-0 font-medium text-muted-foreground/80">{t("Agents")}</span>
+                {remoteMachineLabel ? (
+                  <span
+                    className="flex min-w-0 max-w-[48%] items-center gap-1 font-medium text-muted-foreground/80"
+                    title={remoteMachineLabel}
+                  >
+                    <MonitorIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="truncate">{remoteMachineLabel}</span>
+                  </span>
+                ) : (
+                  <span className="shrink-0 font-medium text-muted-foreground/80">
+                    {t("Agents")}
+                  </span>
+                )}
                 <span
                   className="shrink-0 select-none font-normal text-muted-foreground/40"
                   aria-hidden="true"
@@ -2977,7 +2981,7 @@ function AgentsThreadList(props: {
                         aria-label={
                           view === "archived"
                             ? t("Back to open threads")
-                            : t("Archive ({count})", { count: archivedThreads.length })
+                            : t("Archive ({count})", { count: roots.archived.length })
                         }
                         aria-selected={view === "archived"}
                         onClick={() => {
@@ -3004,7 +3008,7 @@ function AgentsThreadList(props: {
                   <TooltipPopup side="bottom" align="end">
                     {view === "archived"
                       ? t("Return to threads")
-                      : t("Archive ({count})", { count: archivedThreads.length })}
+                      : t("Archive ({count})", { count: roots.archived.length })}
                   </TooltipPopup>
                 </Tooltip>
               </div>
@@ -3214,7 +3218,7 @@ function AgentsThreadList(props: {
                 </div>
               )}
             {(view === "archived"
-              ? archivedThreads.length === 0
+              ? roots.archived.length === 0
               : showSnoozedView
                 ? snoozedCount === 0
                 : showSettledView
@@ -3357,9 +3361,12 @@ function AgentsThreadList(props: {
                 };
               }
               const isArchived = thread.archivedAt !== null;
-              const isRenaming = renamingThreadId === thread.id;
+              const isRenaming =
+                renamingThread?.id === thread.id &&
+                renamingThread.environmentId === thread.environmentId;
               const lifecycleEntry = thread;
               const threadIsSnoozed = isSnoozed(lifecycleEntry, lifecycleNow);
+              const threadIsSettled = isSettled(thread, thread.updatedAt ?? thread.createdAt);
               const attention = deriveThreadAttention(thread);
               const wakeLabel =
                 lifecycleEntry.snoozedUntil == null
@@ -3369,22 +3376,25 @@ function AgentsThreadList(props: {
               const lastWorkedLabel = Number.isNaN(lastWorkedDate.getTime())
                 ? "Unknown"
                 : threadLastWorkedFormat.format(lastWorkedDate);
-              const accessibleState =
-                section === "settled"
-                  ? "settled"
-                  : section === "snoozed"
-                    ? `snoozed until ${wakeLabel ?? "later"}`
+              // Nested threads follow the lead's position but keep their own state and actions.
+              const accessibleState = isArchived
+                ? "archived"
+                : threadIsSnoozed
+                  ? `snoozed until ${wakeLabel ?? "later"}`
+                  : threadIsSettled
+                    ? "settled"
                     : attention?.spin
                       ? "working"
                       : attention
                         ? "needs attention"
-                        : section === "pinned"
+                        : lifecycleEntry.pinnedAt
                           ? "pinned"
                           : "active";
               const accessibleRowLabel = [
                 thread.title,
                 accessibleState,
                 props.project.name,
+                remoteMachineLabel,
                 folderMetadata?.branch,
                 folderMetadata?.pr,
                 folderMetadata?.agent,
@@ -3443,8 +3453,10 @@ function AgentsThreadList(props: {
                     <MonitorIcon aria-hidden="true" className="size-3.5 shrink-0" />
                     <span className="truncate">{thread.worktreePath ?? props.project.cwd}</span>
                   </p>
-                  <p className="text-muted-foreground/70">Local workspace · {thread.runtimeMode}</p>
-                  {section === "snoozed" && wakeLabel && (
+                  <p className="truncate text-muted-foreground/70">
+                    {remoteMachineLabel ?? t("Local workspace")} · {thread.runtimeMode}
+                  </p>
+                  {threadIsSnoozed && wakeLabel && (
                     <div className="flex items-center gap-2 rounded-[calc(var(--radius-surface)-12px)] border border-blue-500/25 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-700 dark:text-blue-300">
                       <Clock3Icon aria-hidden="true" className="size-3.5 shrink-0" />
                       <span>Wakes automatically at {wakeLabel}</span>
@@ -3942,9 +3954,7 @@ function AgentsThreadList(props: {
                                     <button
                                       type="button"
                                       aria-label={
-                                        section === "settled"
-                                          ? t("Reopen thread")
-                                          : t("Mark thread done")
+                                        threadIsSettled ? t("Reopen thread") : t("Mark thread done")
                                       }
                                       className="flex h-full items-center gap-1.5 px-2 text-[11px] font-semibold text-foreground/90 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
@@ -3952,12 +3962,10 @@ function AgentsThreadList(props: {
                                   }
                                 >
                                   <CircleCheckIcon className="size-3.5 shrink-0" />
-                                  <span>
-                                    {section === "settled" ? t("Reopen") : t("Mark done")}
-                                  </span>
+                                  <span>{threadIsSettled ? t("Reopen") : t("Mark done")}</span>
                                 </TooltipTrigger>
                                 <TooltipPopup side="top">
-                                  {section === "settled" ? t("Reopen") : t("Mark as done")}
+                                  {threadIsSettled ? t("Reopen") : t("Mark as done")}
                                 </TooltipPopup>
                               </Tooltip>
                               <Tooltip>
@@ -4049,7 +4057,7 @@ function AgentsThreadList(props: {
                                       </MenuItem>
                                     </>
                                   )}
-                                  {section === "settled" ? (
+                                  {threadIsSettled ? (
                                     <MenuItem
                                       onClick={() => void dispatchLifecycle(thread, "settle")}
                                     >
@@ -4141,11 +4149,13 @@ function AgentsThreadList(props: {
                                   {t("Copy conversation link")}
                                 </MenuItem>
                               )}
-                              {peerLinkSharingAvailable && (
-                                <MenuItem onClick={() => setThreadToShare(thread)}>
-                                  Share with linked environments…
-                                </MenuItem>
-                              )}
+                              {deviceSharingAvailable &&
+                                isPrimaryEnvironment(thread.environmentId) && (
+                                  <MenuItem onClick={() => setShareThreadId(thread.id)}>
+                                    <Share2Icon aria-hidden="true" className="size-3.5" />
+                                    {t("Share with device…")}
+                                  </MenuItem>
+                                )}
                               {scratchRoot &&
                                 props.project.cwd === scratchRoot &&
                                 thread.worktreePath &&
@@ -4277,7 +4287,8 @@ function AgentsThreadList(props: {
         <PeerThreadShareDialog
           threadId={threadToShare.id}
           title={threadToShare.title}
-          onClose={() => setThreadToShare(null)}
+          runtimeMode={threadToShare.runtimeMode}
+          onClose={() => setShareThreadId(null)}
         />
       )}
       <AlertDialog
@@ -12671,6 +12682,7 @@ export function WorkspaceShell(props: {
   useDesktopIconThemeSync();
   useAutoRefreshModelsOnStartup();
   const navigate = useNavigate();
+  const router = useRouter();
   const location = useLocation();
   // Keep track of where the user is, so Settings' Back returns there in one step.
   useEffect(() => {
@@ -12705,6 +12717,17 @@ export function WorkspaceShell(props: {
   const tagVisibleThreads = useAtomValue(tagVisibleThreadsAtom);
   const { handleNewThread } = useHandleNewThread();
   const workspaceState = useWorkspaceShellState();
+  const retainedProjectIds = useRetainedWorkspaceProjects();
+  const projectScope = useAtomValue(projectScopeAtom);
+  const sessionSearchRoots = useMemo(
+    () =>
+      projectScope.profile.localProjectIds === null
+        ? undefined
+        : projects
+            .filter((project) => projectScope.isLocal(project.environmentId))
+            .map((project) => project.cwd),
+    [projectScope, projects],
+  );
   const {
     syncProjects,
     openProject,
@@ -12839,15 +12862,31 @@ export function WorkspaceShell(props: {
   ]);
 
   const activeThread = resolveRouteThread(threads, routeThreadId, routeEnvironmentId);
-  const routeDraft = useDraftThread(
+  const candidateDraft = useDraftThread(
     routeThreadId,
     routeEnvironmentId ? EnvironmentId.makeUnsafe(routeEnvironmentId) : null,
   );
-  const routeProjectId =
-    activeThread?.projectId ??
-    routeDraft?.projectId ??
-    workspaceState.session.activeProjectId ??
-    null;
+  const routeDraft =
+    candidateDraft && projectScope.allows(routeEnvironmentId ?? undefined, candidateDraft.projectId)
+      ? candidateDraft
+      : null;
+  // A pending or excluded deep link has no known owning project. Never remember
+  // it under the selected tab of the incoming profile.
+  const routeProjectId = activeThread?.projectId ?? routeDraft?.projectId ?? null;
+  const previousProfileId = useRef(projectScope.profile.id);
+  const leavingThread = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (previousProfileId.current !== projectScope.profile.id) {
+      previousProfileId.current = projectScope.profile.id;
+      useSessionSearchStore.getState().closePanel();
+      if (routeThreadId) {
+        leavingThread.current = location.pathname;
+        void navigate({ to: "/", replace: true });
+      }
+    } else if (leavingThread.current !== location.pathname) {
+      leavingThread.current = null;
+    }
+  }, [projectScope.profile.id, location.pathname, navigate, routeThreadId]);
 
   const routerState = useRouterState({
     select: (s) => ({
@@ -12858,7 +12897,7 @@ export function WorkspaceShell(props: {
   });
 
   useEffect(() => {
-    if (!routeThreadId || !routeProjectId || activePendingTabId) {
+    if (!routeThreadId || !routeProjectId || activePendingTabId || leavingThread.current) {
       return;
     }
     // If the router is pending navigation, or if requested location does not match resolved location,
@@ -13030,20 +13069,20 @@ export function WorkspaceShell(props: {
   useCodeHostPrewarm(
     isT3Project ? null : activeProject,
     activeProjectTools.some((tool) => tool.kind === "code"),
-    workspaceState.session.openProjectIds,
+    retainedProjectIds,
   );
 
   useEffect(() => {
     const bridge = window.desktopBridge;
     if (!bridge) return;
-    void bridge.syncCodeSessions(workspaceState.session.openProjectIds).catch(() => undefined);
-  }, [workspaceState.session.openProjectIds]);
+    void bridge.syncCodeSessions(retainedProjectIds).catch(() => undefined);
+  }, [retainedProjectIds]);
 
   useEffect(() => {
     const bridge = window.desktopBridge;
     if (!bridge) return;
-    void bridge.syncBrowserSessions(workspaceState.session.openProjectIds).catch(() => undefined);
-  }, [workspaceState.session.openProjectIds]);
+    void bridge.syncBrowserSessions(retainedProjectIds).catch(() => undefined);
+  }, [retainedProjectIds]);
 
   // The editor and browser are native windows drawn above the page. Hide them before the next
   // paint, not after it: a passive effect ran only once the incoming tool had rendered and
@@ -13067,8 +13106,11 @@ export function WorkspaceShell(props: {
 
   const verifyProjectExists = useCallback(
     async (projectId: ProjectId): Promise<boolean> => {
-      const project = projects.find((p) => p.id === projectId);
+      const matches = projects.filter((p) => p.id === projectId);
+      const project = matches[0];
       if (!project) return false;
+      // The same ID on two machines cannot say which one was meant, so nothing is removed.
+      if (matches.length > 1) return true;
       if (environmentKind(project.environmentId) === "t3") return true;
       try {
         const api = await environmentApi(project.environmentId);
@@ -13162,9 +13204,10 @@ export function WorkspaceShell(props: {
           stayOnSettings: location.pathname === "/settings",
         },
         verifyProjectExists,
+        () => router.state.location.pathname,
       );
     },
-    [location.pathname, navigate, projects, threads, verifyProjectExists],
+    [location.pathname, navigate, projects, router, threads, verifyProjectExists],
   );
 
   const keybindings = useKeybindings();
@@ -13523,7 +13566,12 @@ export function WorkspaceShell(props: {
         await navigate({ to: "/" });
         return;
       }
-      const targetThreadId = resolveProjectAgentThreadId(projectId, threads, rememberedThreadId);
+      const targetThreadId = resolveProjectAgentThreadId(
+        projectId,
+        threads,
+        rememberedThreadId,
+        targetProject?.environmentId,
+      );
       if (targetThreadId && targetProject?.environmentId) {
         await navigate({
           to: "/$environmentId/$threadId",
@@ -13673,6 +13721,7 @@ export function WorkspaceShell(props: {
           activeProject.id,
           threads,
           rememberedThreadId,
+          activeProject.environmentId,
         );
         if (nextThreadId && activeProject.environmentId) {
           const environmentId = activeProject.environmentId;
@@ -14793,6 +14842,7 @@ export function WorkspaceShell(props: {
               activeProject.id,
               threads,
               workspaceState.session.rememberedThreadIdByProjectId[activeProject.id] ?? null,
+              activeProject.environmentId,
             );
           let threadId = resolveDockThread();
           if (!threadId) {
@@ -16434,6 +16484,8 @@ export function WorkspaceShell(props: {
         )}
         <LinkedThreadsHost />
         <SessionSearchPanel
+          key={projectScope.profile.id}
+          projectRoots={sessionSearchRoots}
           runInTerminal={
             activeProject ? (command) => runQuickAction("scratch-terminal", command) : undefined
           }

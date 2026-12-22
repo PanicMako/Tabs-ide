@@ -12,6 +12,7 @@ import {
 } from "@tabs/shared/threadPullRequests";
 import { type ReactNode } from "react";
 import { type Project, type Thread } from "../types";
+import { projectUiStateKey } from "../state/scopedStateStore";
 
 // Keep legacy host choices enabled by default when an environment has no visibility overrides.
 export const LEGACY_PROJECT_CLONE_PROVIDERS = [
@@ -46,6 +47,8 @@ export const ADDON_ICON_CLASS = "size-4";
 export interface CommandPaletteItem {
   readonly kind: "action" | "submenu";
   readonly value: string;
+  /** A shortcut on the home screen can also have a regular project or thread search result. */
+  readonly searchResultValue?: string;
   readonly searchTerms: ReadonlyArray<string>;
   readonly title: ReactNode;
   readonly description?: ReactNode;
@@ -79,6 +82,7 @@ export interface CommandPaletteGroup {
 }
 
 export interface CommandPaletteView {
+  readonly value?: string;
   readonly addProjectSources?: true;
   readonly addonIcon: ReactNode;
   readonly groups: ReadonlyArray<CommandPaletteGroup>;
@@ -156,8 +160,7 @@ export function resolveCommandPaletteWorkspaceContext(input: {
   const project =
     input.projects.find(
       (candidate) =>
-        candidate.id === thread?.projectId &&
-        (input.environmentId === null || candidate.environmentId === input.environmentId),
+        candidate.id === thread?.projectId && candidate.environmentId === thread?.environmentId,
     ) ?? null;
   return { project, thread };
 }
@@ -199,6 +202,33 @@ export function normalizeSearchText(value: string): string {
 }
 
 export type CommandPaletteProject = Project & { readonly displayName?: string };
+
+/**
+ * Only an explicit null means "All machines". The owner may still be unknown while
+ * the workspace loads, or the chosen machine may have disconnected since opening.
+ * Neither case should send the query to another machine.
+ */
+export function resolveThreadSearchScope<T extends string>(
+  connected: readonly T[],
+  primary: string | null,
+  selection: string | null | undefined,
+) {
+  const environmentIds = connected.filter((id) => selection === null || id === selection);
+  const selected = new Set<string>(environmentIds);
+  return {
+    environmentIds,
+    includes: (environmentId: string | undefined) => {
+      // Before configuration arrives, local shell data is still searchable in memory.
+      if (connected.length === 0 && primary === null) {
+        return selection == null || selection === environmentId;
+      }
+      if (environmentId === undefined || environmentId === "primary") {
+        return primary === null ? selection == null : selected.has(primary);
+      }
+      return selected.has(environmentId);
+    },
+  };
+}
 
 export function resolveEnvironmentLabel(
   environmentId: string | undefined,
@@ -332,7 +362,8 @@ export function sortThreads(
 export function buildThreadActionItems(input: {
   threads: ReadonlyArray<Thread>;
   activeThreadId?: Thread["id"];
-  projectTitleById: ReadonlyMap<string, string>;
+  activeEnvironmentId?: string | null;
+  projects: ReadonlyArray<Pick<Project, "id" | "name" | "environmentId">>;
   sortOrder: SidebarThreadSortOrder;
   icon: ReactNode;
   locationByEnvironmentId?: ReadonlyMap<string, { readonly label: string }>;
@@ -361,8 +392,16 @@ export function buildThreadActionItems(input: {
     threadCountsByTitle.set(t.title, (threadCountsByTitle.get(t.title) ?? 0) + 1);
   }
 
+  const projectTitles = new Map(
+    input.projects.map((project) => [
+      projectUiStateKey(project.environmentId, project.id),
+      project.name,
+    ]),
+  );
   return visibleThreads.map((thread) => {
-    const projectTitle = input.projectTitleById.get(thread.projectId);
+    const projectTitle = projectTitles.get(
+      projectUiStateKey(thread.environmentId, thread.projectId),
+    );
     const envId = thread.environmentId ?? "local";
     const envLabel = resolveEnvironmentLabel(thread.environmentId, input.locationByEnvironmentId);
     const isAmbiguous =
@@ -392,7 +431,10 @@ export function buildThreadActionItems(input: {
     if (isAmbiguous) {
       descriptionParts.push(envLabel);
     }
-    if (thread.id === input.activeThreadId) {
+    if (
+      thread.id === input.activeThreadId &&
+      (thread.environmentId ?? null) === (input.activeEnvironmentId ?? null)
+    ) {
       descriptionParts.push("Current thread");
     }
 
@@ -490,8 +532,9 @@ export function filterCommandPaletteGroups(input: {
   projectSearchItems: ReadonlyArray<CommandPaletteActionItem>;
   threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
 }): CommandPaletteGroup[] {
-  const isActionsFilter = input.query.startsWith(">");
-  const searchQuery = isActionsFilter ? input.query.slice(1) : input.query;
+  const trimmedQuery = input.query.trimStart();
+  const isActionsFilter = trimmedQuery.startsWith(">");
+  const searchQuery = isActionsFilter ? trimmedQuery.slice(1) : trimmedQuery;
   const normalizedQuery = normalizeSearchText(searchQuery);
 
   if (normalizedQuery.length === 0) {
@@ -526,7 +569,7 @@ export function filterCommandPaletteGroups(input: {
     }
   }
 
-  return searchableGroups.flatMap((group) => {
+  const matches = searchableGroups.flatMap((group) => {
     const items = group.items
       .flatMap((item, index) => {
         const haystack = normalizeSearchText(item.searchTerms.join(" "));
@@ -550,6 +593,16 @@ export function filterCommandPaletteGroups(input: {
     }
 
     return [{ value: group.value, label: group.label, items }];
+  });
+  if (input.isInSubmenu || isActionsFilter) return matches;
+  // Retain shortcuts for searches like "running" and "only on", but avoid
+  // showing the same conversation or project twice when its title matches.
+  const matchedValues = new Set(matches.flatMap((group) => group.items.map((item) => item.value)));
+  return matches.flatMap((group) => {
+    const items = group.items.filter(
+      (item) => !item.searchResultValue || !matchedValues.has(item.searchResultValue),
+    );
+    return items.length > 0 ? [{ ...group, items }] : [];
   });
 }
 

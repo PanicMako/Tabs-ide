@@ -7,6 +7,12 @@ import {
   PEER_LINK_INVITE_PATH,
 } from "@tabs/contracts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createCustomerProfile,
+  deleteCustomerProfile,
+  ProfileMachineError,
+  switchCustomerProfile,
+} from "~/connection/customerProfiles";
 import { connectedPeerOrigins, linkConnectedPeerEnvironment } from "~/connection/peerLinkSettings";
 
 const { bind, config, httpAccess } = vi.hoisted(() => ({
@@ -42,7 +48,16 @@ const descriptor = (environmentId: string) => ({
   orchestrationProtocolVersion: 2,
 });
 const fetch = vi.fn<typeof globalThis.fetch>();
-beforeAll(() => vi.stubGlobal("fetch", fetch));
+beforeAll(() => {
+  vi.stubGlobal("fetch", fetch);
+  const values = new Map<string, string>();
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    },
+  });
+});
 beforeEach(() => {
   bind.mockReset();
   config.mockReset();
@@ -65,6 +80,7 @@ describe("linking from a connected owner", () => {
       | typeof AuthAccessWriteScope,
     wrongIdentity = false,
     disconnectAfterInvite = false,
+    afterInvite = () => {},
     expiredInvite = false,
     reverseFailure = false,
     backExists = false,
@@ -126,6 +142,7 @@ describe("linking from a connected owner", () => {
         });
       }
       if (url.pathname === PEER_LINK_INVITE_PATH) {
+        afterInvite();
         if (!primary && disconnectAfterInvite) {
           connected = false;
           onDisconnect?.();
@@ -216,6 +233,43 @@ describe("linking from a connected owner", () => {
       expect(unsubscribe).toHaveBeenCalledOnce();
     },
   );
+
+  it("requires Personal before contacting the linked owner, even for an allowed machine", async () => {
+    const profile = createCustomerProfile({
+      name: "Client",
+      machineIds: [destination],
+      localProjectIds: [],
+    });
+    try {
+      setup();
+      switchCustomerProfile(profile.id);
+      await expect(linkConnectedPeerEnvironment(input)).rejects.toBeInstanceOf(ProfileMachineError);
+      expect(bind).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      deleteCustomerProfile(profile.id);
+    }
+  });
+
+  it("does not redeem the owner's invite after a profile switch", async () => {
+    const profile = createCustomerProfile({
+      name: "Client",
+      machineIds: [destination],
+      localProjectIds: [],
+    });
+    try {
+      const { operations, unsubscribe } = setup({
+        afterInvite: () => switchCustomerProfile(profile.id),
+      });
+      await expect(linkConnectedPeerEnvironment(reverse)).rejects.toBeInstanceOf(
+        ProfileMachineError,
+      );
+      expect(operations.some(({ host }) => host === "local.example")).toBe(false);
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    } finally {
+      deleteCustomerProfile(profile.id);
+    }
+  });
 
   it("preserves the forward link when the reverse request fails", async () => {
     setup({ reverseFailure: true });

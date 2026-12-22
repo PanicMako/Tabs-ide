@@ -1,3 +1,4 @@
+import { PERSONAL_PROFILE_ID, type CustomerProfiles } from "./connection/customerProfiles";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 import { projectToolBinding } from "./lib/projectToolIdentity";
 import { rememberClosedProject } from "./lib/closedProjects";
@@ -339,6 +340,7 @@ export function migrateWorkspaceShellPersistedState(
 
   // 1. Session recovery
   const session = sanitizeSessionState(raw.session);
+  const workspaces = recoverProfileWorkspaces(raw.profileWorkspaces);
 
   // 2. Project settings by project ID
   const projectSettingsByProjectId: Record<ProjectId, ProjectWorkspaceSettingsType> = {};
@@ -475,6 +477,7 @@ export function migrateWorkspaceShellPersistedState(
 
   return {
     session,
+    ...(workspaces ? { profileWorkspaces: workspaces } : {}),
     projectSettingsByProjectId,
     browserStateByProjectId,
     browserStateBySessionKey,
@@ -521,7 +524,71 @@ export interface ProjectServerToolState {
   logQueryByProcessId: Record<string, string>;
 }
 
+interface ProfileWorkspaces {
+  readonly activeId: string;
+  readonly inactive: Readonly<Record<string, ProjectWorkspaceSessionStateType>>;
+}
+
+function recoverProfileWorkspaces(value: unknown): ProfileWorkspaces | undefined {
+  if (!value || typeof value !== "object") return;
+  const { activeId, inactive } = value as Record<string, unknown>;
+  if (typeof activeId !== "string" || !inactive || typeof inactive !== "object") return;
+  return {
+    activeId,
+    inactive: Object.fromEntries(
+      Object.entries(inactive)
+        .filter(
+          ([key]) =>
+            key !== activeId && (key === PERSONAL_PROFILE_ID || key.startsWith("customer-")),
+        )
+        .map(([key, entry]) => [key, sanitizeSessionState(entry)]),
+    ),
+  };
+}
+
+/** Switch only the tab strip and thread pointers. Tool state stays with its owning project. */
+export function workspaceForCustomer(
+  state: WorkspaceShellPersistedState,
+  profiles: CustomerProfiles,
+): Pick<WorkspaceShellPersistedState, "session" | "profileWorkspaces"> | null {
+  const previous = state.profileWorkspaces?.activeId ?? PERSONAL_PROFILE_ID;
+  const next = profiles.activeId;
+  const inactive = { ...state.profileWorkspaces?.inactive };
+  if (next !== previous) inactive[previous] = state.session;
+  const session =
+    next === previous ? state.session : (inactive[next] ?? decodeProjectWorkspaceSessionState({}));
+  delete inactive[next];
+  let changed = previous !== next;
+  if (!profiles.damaged) {
+    const known = new Set(profiles.profiles.map((profile) => profile.id));
+    for (const id of Object.keys(inactive)) {
+      if (!known.has(id)) {
+        delete inactive[id];
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return null;
+  return { session, profileWorkspaces: { activeId: next, inactive } };
+}
+
+/** Native hosts dispose any open project omitted from their sync call. Switching
+ * customers must hide those views without closing editors with unsaved work. */
+export function retainedWorkspaceProjects(
+  openProjectIds: readonly ProjectId[],
+  workspaces: ProfileWorkspaces | undefined,
+): readonly ProjectId[] {
+  if (!workspaces) return openProjectIds;
+  return [
+    ...new Set([
+      ...openProjectIds,
+      ...Object.values(workspaces.inactive).flatMap((session) => session.openProjectIds),
+    ]),
+  ];
+}
+
 export interface WorkspaceShellPersistedState {
+  profileWorkspaces?: ProfileWorkspaces;
   session: ProjectWorkspaceSessionStateType;
   projectSettingsByProjectId: Record<ProjectId, ProjectWorkspaceSettingsType>;
   browserStateByProjectId: Record<ProjectId, ProjectBrowserToolState>;
@@ -940,6 +1007,7 @@ export function syncWorkspaceShellState(
 ): WorkspaceShellPersistedState {
   const projectsById = new Map(projects.map((project) => [project.id, project]));
   let nextState = createDefaultWorkspaceShellPersistedState();
+  if (input.profileWorkspaces) nextState.profileWorkspaces = input.profileWorkspaces;
   // Projects missing from this list are kept, not discarded. With several
   // environments (local, remote, relay) the first snapshot to arrive can hold
   // only some of them; pruning here used to close those tabs and delete their
@@ -1676,6 +1744,7 @@ export const useWorkspaceShellStore = create<WorkspaceShellStore>()(
         return migrateWorkspaceShellPersistedState(persistedState, version);
       },
       partialize: (state) => ({
+        ...(state.profileWorkspaces ? { profileWorkspaces: state.profileWorkspaces } : {}),
         session: state.session,
         projectSettingsByProjectId: state.projectSettingsByProjectId,
         browserStateByProjectId: state.browserStateByProjectId,

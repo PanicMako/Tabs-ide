@@ -232,7 +232,7 @@ import { AppleSpeechManager } from "./speech/AppleSpeech";
 import { registerAppleSpeechIpcHandlers } from "./ipc/appleSpeech";
 import type { DesktopCaptureOptions } from "@tabs/contracts";
 import { CodeControlChannel } from "./codeControlChannel";
-import { getTailscaleStatus } from "./tailscale";
+import { createDesktopTailscaleServe } from "./tailscaleServe";
 import {
   CODE_CHROME_COMMANDS,
   DEFAULT_CODE_CHROME_STATE,
@@ -695,6 +695,9 @@ let restartAttempt = 0;
 let backendStartupError: string | null = dataRecoveryStartupError;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let isQuitting = false;
+const desktopServe = createDesktopTailscaleServe(() =>
+  !isQuitting && !backendStartupError && backendProcess?.connected ? backendPort : null,
+);
 let isQuittingConfirmed = false;
 let isQuitConfirmationOpen = false;
 let tabsDataResetPending = false;
@@ -2975,6 +2978,7 @@ function startBackend(): void {
 
   child.on("error", (error) => {
     if (backendProcess === child) {
+      void desktopServe.stop();
       backendProcess = null;
     }
     closeBackendSession(`pid=${child.pid ?? "unknown"} error=${error.message}`);
@@ -2983,6 +2987,7 @@ function startBackend(): void {
 
   child.on("exit", (code, signal) => {
     if (backendProcess === child) {
+      void desktopServe.stop();
       backendProcess = null;
     }
     closeBackendSession(
@@ -2996,6 +3001,7 @@ function startBackend(): void {
 }
 
 function stopBackend(): void {
+  void desktopServe.stop();
   if (restartTimer) {
     clearTimeout(restartTimer);
     restartTimer = null;
@@ -3085,6 +3091,7 @@ async function stopBackendProcessAndWait(
 }
 
 async function stopBackendAndWaitForExit(timeoutMs = 5_000): Promise<void> {
+  void desktopServe.stop();
   if (restartTimer) {
     clearTimeout(restartTimer);
     restartTimer = null;
@@ -3937,8 +3944,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.removeHandler("get-tailscale-status");
-  handleTabsIpc("get-tailscale-status", async () => {
-    return getTailscaleStatus();
+  handleTabsIpc("get-tailscale-status", () => desktopServe.getStatus());
+
+  ipcMain.removeHandler("set-tailscale-serve-enabled");
+  handleTabsIpc("set-tailscale-serve-enabled", (event, enabled: unknown) => {
+    if (event.sender !== mainWindow?.webContents || typeof enabled !== "boolean") {
+      throw new Error("Invalid private access request.");
+    }
+    return desktopServe.setEnabled(enabled);
   });
 
   ipcMain.removeHandler(PICK_FOLDER_CHANNEL);
@@ -6487,6 +6500,7 @@ app.on("before-quit", (event) => {
   isCleaningUp = true;
   event.preventDefault(); // Hold the quit to perform async cleanup
   isQuitting = true;
+  void desktopServe.stop();
   // Commit the renderer's localStorage (open project tabs, onboarding flag) right
   // away. The later flush only runs if the long async cleanup finishes, so a
   // hang, crash or forced exit in between used to lose the latest session.

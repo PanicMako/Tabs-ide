@@ -20,6 +20,8 @@ export const SessionSearchQueryInput = Schema.Struct({
   agents: Schema.optionalKey(Schema.Array(SessionSearchAgent)),
   /** Substring match against the session's working directory. */
   cwd: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1000))),
+  /** Exact working directories to include before ranking. An empty set matches nothing. */
+  projectRoots: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(4096)))),
   /** Inclusive lower bound, epoch milliseconds. */
   since: Schema.optionalKey(Schema.Number),
   /** Inclusive upper bound, epoch milliseconds. */

@@ -5,7 +5,7 @@ import {
   getPeerThreadSnapshot,
   PeerThreadAccessError,
   streamPeerThread,
-  type PeerThreadTarget,
+  type ReadableThreadTarget,
 } from "../../connection/peerLinks";
 
 type Snapshot = typeof PeerThreadSnapshot.Type;
@@ -19,7 +19,7 @@ export type LinkedThreadReadState =
 export const loadingLinkedThread = { phase: "loading", snapshot: null } as const;
 
 export function readLinkedThread(
-  target: PeerThreadTarget,
+  target: ReadableThreadTarget,
   publish: (state: LinkedThreadReadState) => void,
   dependencies = { snapshot: getPeerThreadSnapshot, stream: streamPeerThread },
 ) {
@@ -130,7 +130,13 @@ export function readLinkedThread(
         deny(error);
         return;
       }
-      set({ phase: "recovering", snapshot: state.snapshot, error });
+      // A phone stream can end because this specific thread was unshared.
+      // Hide its last copy immediately until the server confirms the grant again.
+      set({
+        phase: "recovering",
+        snapshot: "sharedPhone" in target ? null : state.snapshot,
+        error,
+      });
       timer = setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 15_000);
     }

@@ -14,8 +14,12 @@ function sameRelease(driver: string, installed: string | null, offered: string):
   return !!installed && normalize(installed) === normalize(offered);
 }
 
-function selectedAccount(providers: readonly ServerProvider[], item: ProviderUpdateItem) {
-  const matches = providers.filter((provider) => provider.instanceId === item.instanceId);
+function selectedAccount(
+  providers: readonly ServerProvider[],
+  item: ProviderUpdateItem,
+  instanceId = item.instanceId,
+) {
+  const matches = providers.filter((provider) => provider.instanceId === instanceId);
   const provider = matches[0];
   return matches.length === 1 &&
     provider?.driver === item.driver &&
@@ -121,6 +125,20 @@ export async function runReviewedProviderUpdate(
     if (status !== "succeeded" || !active || !sameRelease(driver, active.version, to)) {
       throw new ReviewedUpdateError(
         "This machine did not confirm the requested version is active.",
+      );
+    }
+    // Accounts sharing this installation were reviewed together, so each one must come back working.
+    const everyAccountWorks = item.instanceIds.every((id) => {
+      const account = selectedAccount(result.providers, item, id);
+      return (
+        !!account &&
+        sameRelease(driver, account.version, to) &&
+        !(account.status === "error" && account.auth.status !== "unauthenticated")
+      );
+    });
+    if (!everyAccountWorks) {
+      throw new ReviewedUpdateError(
+        "The update did not reach every account sharing this installation. Check provider settings.",
       );
     }
   } catch (error) {

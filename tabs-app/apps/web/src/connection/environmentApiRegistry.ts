@@ -4,9 +4,16 @@ import { Atom } from "@tabs/client-runtime/state";
 
 import { hiddenThreadTags } from "../lib/threadVisibility";
 import { appAtomRegistry } from "../state/atomRegistry";
+import { environmentTagPreferencesAtom } from "../state/environmentTags";
 import { createWsNativeApi } from "../wsNativeApi";
 import { WsTransport } from "../wsTransport";
 import { ensureNativeApi } from "../nativeApi";
+import {
+  machineAllowed,
+  ProfileMachineError,
+  requireMachineAllowed,
+  subscribeCustomerProfiles,
+} from "./customerProfiles";
 import { resolveManualConnectionSocket, t3EnvironmentLabel } from "./manualConnections";
 import { rememberEnvironmentKind } from "./environmentKind";
 import {
@@ -15,6 +22,7 @@ import {
 } from "./sshEnvironmentCompatibility";
 
 export { environmentKind, useEnvironmentKind } from "./environmentKind";
+export { environmentTagPreferencesAtom };
 
 interface EnvironmentApiEntry {
   readonly api: NativeApi;
@@ -31,7 +39,11 @@ export type EnvironmentApiRegistryEvent =
       readonly api: NativeApi;
       readonly primary: boolean;
     }
-  | { readonly type: "disconnected"; readonly environmentId: EnvironmentId };
+  | {
+      readonly type: "disconnected";
+      readonly environmentId: EnvironmentId;
+      readonly layout?: "forget";
+    };
 
 export const remoteEnvironmentConfigsAtom = Atom.make<ReadonlyMap<string, ServerConfig>>(
   new Map(),
@@ -78,23 +90,29 @@ export function applyRemoteSettingsFields(
   fields: Partial<ServerConfig["settings"]>,
 ) {
   const entry = entries.get(environmentId);
-  if (!entry?.transport || entry.config.settings !== expected) return;
+  if (!entry?.transport || !isVerifiedEntry(entry) || entry.config.settings !== expected) return;
   entry.config = { ...entry.config, settings: { ...expected, ...fields } };
   publishRemoteConfig(environmentId, entry.config);
 }
 
 const entries = new Map<string, EnvironmentApiEntry>();
+const connecting = new Map<string, { controller: AbortController; result: Promise<NativeApi> }>();
+// Clearing a machine's shell can make a still-mounted route try to hydrate its thread again.
+// Only an explicit Connect should undo a user's Disconnect.
+const disconnected = new Set<string>();
+// A profile change can suspend a live connection without forgetting it or its layout.
+const suspended = new Set<string>();
 
 function isVerifiedEntry(entry: EnvironmentApiEntry): boolean {
-  return entry.t3Hostname === undefined || entry.verifiedGeneration != null;
+  return (
+    entry.transport === null ||
+    (machineAllowed(entry.config.environment.environmentId) &&
+      entry.verifiedGeneration != null &&
+      entry.transport.getOpenConnectionGeneration() === entry.verifiedGeneration)
+  );
 }
 const listeners = new Set<(event: EnvironmentApiRegistryEvent) => void>();
 let primaryEnvironmentId: string | null = null;
-
-export const environmentTagPreferencesAtom = Atom.make<{
-  readonly primaryEnvironmentId: string | null;
-  readonly remoteTags: ReadonlyMap<string, ReadonlyArray<string>>;
-}>({ primaryEnvironmentId: null, remoteTags: new Map() }).pipe(Atom.keepAlive);
 
 function setPrimaryEnvironmentId(environmentId: string | null) {
   primaryEnvironmentId = environmentId;
@@ -149,18 +167,56 @@ export async function initializePrimaryEnvironmentApi(): Promise<EnvironmentId> 
 }
 
 export async function connectEnvironmentApi(environmentId: string): Promise<NativeApi> {
+  if (environmentId !== primaryEnvironmentId) requireMachineAllowed(environmentId);
   const existing = entries.get(environmentId);
   if (existing && isVerifiedEntry(existing)) return existing.api;
+  const pending = connecting.get(environmentId);
+  if (pending) return pending.result;
   if (existing) disconnectEnvironmentApi(environmentId);
+  disconnected.delete(environmentId);
   setConnectionError(environmentId, null);
+  const controller = new AbortController();
+  const result = connectRemoteEnvironment(environmentId, controller);
+  connecting.set(environmentId, { controller, result });
+  return result;
+}
+
+async function connectRemoteEnvironment(
+  environmentId: string,
+  controller: AbortController,
+): Promise<NativeApi> {
+  try {
+    const api = await openRemoteEnvironment(environmentId, controller.signal);
+    controller.signal.throwIfAborted();
+    return api;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    setConnectionError(
+      environmentId,
+      error instanceof Error ? error.message : "Could not connect to this machine.",
+    );
+    throw error;
+  } finally {
+    if (connecting.get(environmentId)?.controller === controller) {
+      connecting.delete(environmentId);
+      suspended.delete(environmentId);
+    }
+  }
+}
+
+async function openRemoteEnvironment(
+  environmentId: string,
+  signal: AbortSignal,
+): Promise<NativeApi> {
   const connection = await resolveManualConnectionSocket(environmentId);
+  signal.throwIfAborted();
   const { environmentKind, sshHostname } = connection;
-  const failT3Reconnect = (error: unknown) => {
-    if (environmentKind !== "t3" || entries.get(environmentId)?.transport !== transport) return;
+  const failReconnect = (error: unknown) => {
+    if (entries.get(environmentId)?.transport !== transport) return;
     disconnectEnvironmentApi(environmentId);
     setConnectionError(
       environmentId,
-      error instanceof Error ? error.message : "Could not reconnect to T3 Code.",
+      error instanceof Error ? error.message : "Could not reconnect to this machine.",
     );
   };
   const refreshUrl = async (): Promise<string> => {
@@ -173,7 +229,8 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
       }
       return refreshed.socketUrl;
     } catch (error) {
-      failT3Reconnect(error);
+      // Tabs retries temporary ticket failures using the transport's backoff.
+      if (environmentKind === "t3") failReconnect(error);
       throw error;
     }
   };
@@ -199,7 +256,7 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
     environmentId,
     environmentKind,
     refreshUrl,
-    onHandshakeError: failT3Reconnect,
+    onHandshakeError: failReconnect,
     protocol: "rpc",
   });
   // A stream can deliver the first limits before getConfig verifies this
@@ -226,7 +283,6 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
   };
   let streamedSettings: ServerConfig["settings"] | undefined;
   let settingsRevision = 0;
-  let identityVerified = false;
   const api = createWsNativeApi({
     transport,
     singleton: false,
@@ -237,26 +293,32 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
       streamedSettings = settings;
       settingsRevision++;
       const current = entries.get(environmentId);
-      if (current?.transport !== transport || !identityVerified) return;
+      if (current?.transport !== transport || !isVerifiedEntry(current)) return;
       current.config = { ...current.config, settings };
       publishRemoteConfig(environmentId, current.config);
     },
   });
-  const config = await api.server
-    .getConfig()
-    .then(verifyConfig)
-    .catch((error: unknown) => {
-      transport.dispose();
-      throw error;
-    });
+  const cancel = () => transport.dispose();
+  signal.addEventListener("abort", cancel, { once: true });
+  let config: ServerConfig;
+  try {
+    config = await api.server.getConfig();
+    signal.throwIfAborted();
+    verifyConfig(config);
+  } catch (error) {
+    if (!signal.aborted) transport.dispose();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
   const verifiedGeneration = transport.getOpenConnectionGeneration();
-  if (environmentKind === "t3" && verifiedGeneration === null) {
+  if (verifiedGeneration === null) {
     transport.dispose();
     throw new Error(
-      "The T3 Code connection closed while verifying the server. Try connecting again.",
+      `The ${environmentKind === "t3" ? "T3 Code" : "Tabs"} connection closed while verifying the server. Try connecting again.`,
     );
   }
-  const entry = {
+  const entry: EnvironmentApiEntry = {
     api,
     transport,
     ...(environmentKind === "t3" && sshHostname !== undefined ? { t3Hostname: sshHostname } : {}),
@@ -267,79 +329,92 @@ export async function connectEnvironmentApi(environmentId: string): Promise<Nati
       ...takeUsage(verifiedGeneration),
     },
   };
-  identityVerified = true;
   rememberEnvironmentKind(environmentId, environmentKind);
   entries.set(environmentId, entry);
-  if (environmentKind === "t3") publishConnectedT3Labels();
-  publishRemoteConfig(environmentId, entry.config);
+  const publishVerifiedConnection = () => {
+    if (environmentKind === "t3") publishConnectedT3Labels();
+    publishRemoteConfig(environmentId, entry.config);
+    emit({
+      type: "connected",
+      environmentId: entry.config.environment.environmentId,
+      api,
+      primary: false,
+    });
+    if (environmentKind === "tabs") {
+      const generation = entry.verifiedGeneration;
+      void import("../stores/messageQueueStore")
+        .then(({ reconcileAllPendingCancellations }) => {
+          if (
+            entries.get(environmentId) !== entry ||
+            generation !== transport.getOpenConnectionGeneration()
+          )
+            return;
+          return reconcileAllPendingCancellations(api, undefined, environmentId);
+        })
+        .catch((error) => console.error("Environment queue cancellation recovery failed", error));
+    }
+  };
   let stillRegistering = true;
   let reconnectRevision = 0;
   transport.onOpen(() => {
     if (!stillRegistering) {
-      identityVerified = false;
+      if (entries.get(environmentId) !== entry) return;
       const reconnect = ++reconnectRevision;
       const generation = transport.getOpenConnectionGeneration();
+      if (generation === null) return;
+      const isCurrent = () =>
+        entries.get(environmentId) === entry &&
+        reconnect === reconnectRevision &&
+        generation === transport.getOpenConnectionGeneration();
       const requestedAt = settingsRevision;
       // Policy is loaded at server startup. Refresh the entry if this transport reconnects
       // to a restarted server, and ignore results from a superseded connection.
       void api.server
         .getConfig()
         .then((refreshed) => {
-          if (
-            entries.get(environmentId) !== entry ||
-            reconnect !== reconnectRevision ||
-            generation !== transport.getOpenConnectionGeneration()
-          ) {
-            return;
-          }
+          if (!isCurrent()) return;
           verifyConfig(refreshed);
           const settings =
             requestedAt !== settingsRevision && streamedSettings !== undefined
               ? streamedSettings
               : refreshed.settings;
-          identityVerified = true;
           entry.verifiedGeneration = generation;
           entry.config = { ...refreshed, settings, ...takeUsage(generation) };
-          if (environmentKind === "t3") publishConnectedT3Labels();
-          publishRemoteConfig(environmentId, entry.config);
-          emit({
-            type: "connected",
-            environmentId: refreshed.environment.environmentId,
-            api,
-            primary: false,
-          });
+          publishVerifiedConnection();
         })
         .catch((error) => {
-          failT3Reconnect(error);
-          console.warn("Could not refresh environment configuration", error);
+          if (isCurrent()) failReconnect(error);
         });
     }
-    if (environmentKind === "tabs") {
-      void import("../stores/messageQueueStore")
-        .then(({ reconcileAllPendingCancellations }) =>
-          reconcileAllPendingCancellations(api, undefined, environmentId),
-        )
-        .catch((error) => console.error("Environment queue cancellation recovery failed", error));
-    }
   });
-  if (environmentKind === "t3") {
-    transport.onClose(() => {
-      if (entries.get(environmentId) !== entry || !isVerifiedEntry(entry)) return;
-      entry.verifiedGeneration = null;
-      identityVerified = false;
-      publishRemoteConfig(environmentId, null);
-      publishConnectedT3Labels();
-      emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
-    });
-  }
+  transport.onClose(() => {
+    if (entries.get(environmentId) !== entry) return;
+    reconnectRevision++;
+    if (entry.verifiedGeneration === null) return;
+    entry.verifiedGeneration = null;
+    publishRemoteConfig(environmentId, null);
+    if (environmentKind === "t3") publishConnectedT3Labels();
+    emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
+  });
   stillRegistering = false;
-  emit({ type: "connected", environmentId: environmentId as EnvironmentId, api, primary: false });
+  publishVerifiedConnection();
   return api;
 }
 
 export async function environmentApi(environmentId?: string | null): Promise<NativeApi> {
   const target = environmentId ?? primaryEnvironmentId ?? (await initializePrimaryEnvironmentApi());
-  return entries.get(target)?.api ?? connectEnvironmentApi(target);
+  if (target !== primaryEnvironmentId) requireMachineAllowed(target);
+  const entry = entries.get(target);
+  if (entry) {
+    if (isVerifiedEntry(entry)) return entry.api;
+    throw new Error("This machine is reconnecting. Try again when it is connected.");
+  }
+  if (disconnected.has(target)) {
+    throw new Error(
+      "This machine is disconnected. Select Connect in Remote Machines to use it again.",
+    );
+  }
+  return connectEnvironmentApi(target);
 }
 
 export function connectedEnvironmentApi(environmentId: string): NativeApi | null {
@@ -352,8 +427,7 @@ export function bindConnectedRemoteEnvironment(environmentId: EnvironmentId) {
   const entry = entries.get(environmentId);
   const transport = entry?.transport;
   const generation = entry?.verifiedGeneration;
-  if (!transport || generation == null || transport.getOpenConnectionGeneration() !== generation)
-    return null;
+  if (!transport || !isVerifiedEntry(entry)) return null;
   return {
     isCurrent: () =>
       entries.get(environmentId) === entry &&
@@ -387,13 +461,43 @@ export function isPrimaryEnvironment(environmentId?: string): boolean {
   );
 }
 
-export function disconnectEnvironmentApi(environmentId: string): void {
+export function disconnectEnvironmentApi(environmentId: string, layout?: "forget"): void {
   if (environmentId === primaryEnvironmentId) return;
+  suspended.delete(environmentId);
+  disconnected.add(environmentId);
+  closeRemoteEnvironment(environmentId, new Error("The machine was disconnected."), layout);
+}
+
+function closeRemoteEnvironment(environmentId: string, reason: Error, layout?: "forget") {
+  const pending = connecting.get(environmentId);
+  connecting.delete(environmentId);
+  pending?.controller.abort(reason);
   const entry = entries.get(environmentId);
   entries.delete(environmentId);
   entry?.transport?.dispose();
   setConnectionError(environmentId, null);
   if (entry?.t3Hostname !== undefined) publishConnectedT3Labels();
   publishRemoteConfig(environmentId, null);
-  emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
+  emit({
+    type: "disconnected",
+    environmentId: environmentId as EnvironmentId,
+    ...(layout ? { layout } : {}),
+  });
 }
+
+const unsubscribeProfiles = subscribeCustomerProfiles(() => {
+  for (const id of new Set([...entries.keys(), ...connecting.keys()])) {
+    if (id === primaryEnvironmentId || machineAllowed(id)) continue;
+    if (entries.has(id)) suspended.add(id);
+    closeRemoteEnvironment(id, new ProfileMachineError());
+  }
+  for (const id of appAtomRegistry.get(remoteEnvironmentConnectionErrorsAtom).keys()) {
+    if (!machineAllowed(id)) setConnectionError(id, null);
+  }
+  for (const id of suspended) {
+    if (!machineAllowed(id) || connecting.has(id)) continue;
+    // A failed restore is surfaced in remoteEnvironmentConnectionErrorsAtom just like Connect.
+    void connectEnvironmentApi(id).catch(() => undefined);
+  }
+});
+import.meta.hot?.dispose(unsubscribeProfiles);
