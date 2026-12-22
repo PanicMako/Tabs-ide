@@ -2,12 +2,12 @@
 
 Open **Permissions** next to the model in the composer. In a narrow chat, open the **builds** or **plans** menu and look under **Access**. The setting belongs to this thread on this machine.
 
-| Mode | What to expect |
-| --- | --- |
-| Supervised | The agent asks before commands and changes. Some read-only actions can proceed. |
-| Auto-accept edits | Edits can proceed automatically. Commands can still need approval. |
-| Auto | The provider reviews routine actions. You decide requests it leaves open. |
-| Full access | Commands and changes can proceed without prompts, subject to provider and administrator restrictions. |
+| Mode              | What to expect                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| Supervised        | The agent asks before commands and changes. Some read-only actions can proceed.                       |
+| Auto-accept edits | Edits can proceed automatically. Commands can still need approval.                                    |
+| Auto              | The provider reviews routine actions. You decide requests it leaves open.                             |
+| Full access       | Commands and changes can proceed without prompts, subject to provider and administrator restrictions. |
 
 With **Auto-accept edits**, Tabs checks each file an ACP agent names in its request and earlier updates for that tool. A change within this thread’s folders can proceed. Tabs asks you to review an outside file, an unclear destination or a link that leaves the workspace. A stricter sandbox can deny the operation. Antigravity can read files attached to the chat, but cannot write back to the attachment store.
 

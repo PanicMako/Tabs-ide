@@ -85,11 +85,11 @@ in the composer to continue.
 
 In **Edit settings** or **Edit**, choose **Sign-in method** and save.
 
-| Method | What you need |
-| --- | --- |
-| Google account | Personal Google sign-in in the browser |
-| Gemini Enterprise | Google sign-in, a GCP project and a location |
-| Gemini API key | A key or a vault reference |
+| Method                     | What you need                                                             |
+| -------------------------- | ------------------------------------------------------------------------- |
+| Google account             | Personal Google sign-in in the browser                                    |
+| Gemini Enterprise          | Google sign-in, a GCP project and a location                              |
+| Gemini API key             | A key or a vault reference                                                |
 | Agent Platform (Vertex AI) | A key, or a GCP project and location with Application Default Credentials |
 
 Use **Connect Google account** for browser sign-in. API keys and Agent
