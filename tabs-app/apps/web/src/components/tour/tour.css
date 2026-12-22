@@ -11,6 +11,11 @@
   color: var(--foreground);
 }
 
+/* The tour is a body portal outside the startup curtain's stacking context. */
+body:has(.startup-curtain) > .tour-root {
+  visibility: hidden;
+}
+
 /* Keep the chat header and Send accessible while the checklist is open. An
    anchor follows a growing editor without tracking keystrokes in JavaScript. */
 body:has(> .tour-root) .workspace-content-host {
@@ -32,6 +37,29 @@ body:has(> .tour-root[data-tool="agents"]) .chat-workspace-body .composer {
 
 @container chat-workspace (width < 760px) {
   body:has(> .tour-root[data-tool="agents"] > [data-docked]) .chat-empty-greeting {
+    visibility: hidden;
+  }
+}
+
+/* In a short conversation, the greeting and progress button share a line. */
+body:has(> .tour-root[data-tool="agents"] > .tour-checklist-pill) .chat-empty-greeting {
+  container: tour-greeting / size;
+}
+
+@container tour-greeting (height < 120px) {
+  .chat-empty-greeting > h2 {
+    align-self: stretch;
+    margin-right: 152px;
+    font-size: clamp(16px, 4cqi, 22px);
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@container tour-greeting (width < 300px) or (height < 32px) {
+  .chat-empty-greeting > h2 {
     visibility: hidden;
   }
 }

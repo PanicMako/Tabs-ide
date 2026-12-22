@@ -3520,6 +3520,19 @@ html
   max-width: 52px;
 }
 
+/* An overlay panel should not leave half a decorative greeting beside it. */
+[data-agents-workspace]:has(> .agents-tab[data-overlay="shown"]) .chat-empty-greeting {
+  visibility: hidden;
+}
+
+/* This workspace has its own keyboard-accessible rail. The generic mobile
+   trigger controls the application sidebar outside the project workspace. */
+[data-agents-workspace]:has(> .agents-tab:not([data-overlay="hidden"]))
+  .chat-thread-header-title
+  [data-slot="sidebar-trigger"] {
+  display: none;
+}
+
 /* Text fields never light up blue. The shared field components and many one-off fields focus
    with `border-ring` and `ring-ring`; inside a field the ring token is neutral, so focus reads as
    a slightly stronger edge instead of a coloured box. Buttons keep the theme's ring. */

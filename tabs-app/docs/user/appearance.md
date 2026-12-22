@@ -27,6 +27,14 @@ minimize or progress button focused, use **Alt + arrow keys** to move it or
 The checklist can temporarily shrink to a progress button when there is little
 room above the message box. Select the button to see the steps again.
 
+## Sidebar at high zoom
+
+When the conversation and thread list no longer fit side by side, Agents
+keeps a narrow strip of icons. Use **Expand sidebar** to open the list.
+Choose a thread or press **Escape** to return to chat. If you have a search
+in progress, the first **Escape** clears it. Widening the window restores
+the sidebar layout you chose.
+
 ## Motion
 
 **Settings → General → Panel animations** sets how long panels take to move, with a live preview.

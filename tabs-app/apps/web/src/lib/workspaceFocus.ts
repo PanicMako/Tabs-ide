@@ -8,7 +8,11 @@ interface FocusArea {
 
 /** In the order Tab-less navigation visits them: left to right, then down to the message box. */
 export const FOCUS_AREAS: ReadonlyArray<FocusArea> = [
-  { id: "sidebar", selector: '[data-sidebar="sidebar"]' },
+  {
+    id: "sidebar",
+    selector:
+      '.agents-tab, [data-sidebar="sidebar"]:not([data-side="right"], [data-side="right"] *)',
+  },
   { id: "conversation", selector: '[data-chat-messages="true"]' },
   { id: "composer", selector: '[data-chat-composer-form="true"]' },
   { id: "panel", selector: "[data-companion-design]" },
@@ -30,7 +34,12 @@ export function nextFocusArea(
 }
 
 function isShown(element: Element): boolean {
-  return element instanceof HTMLElement && element.getClientRects().length > 0;
+  return (
+    element instanceof HTMLElement &&
+    !element.closest('[inert], [aria-hidden="true"]') &&
+    element.getClientRects().length > 0 &&
+    getComputedStyle(element).visibility === "visible"
+  );
 }
 
 const lastFocused = new Map<FocusAreaId, HTMLElement>();

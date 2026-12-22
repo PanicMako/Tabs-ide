@@ -31,16 +31,21 @@ const CONTAIN_PROPS = "contain";
 export function useAgentsSidebarMotion(
   ref: RefObject<HTMLElement | null>,
   collapsed: boolean,
+  docked = true,
 ): void {
   const { active, seconds, profile } = useSurfaceMotionSettings();
-  const previous = useRef(collapsed);
+  const previous = useRef({ collapsed, docked });
   /** The sidebar's on-screen width when an unfinished motion was interrupted. */
   const liveWidth = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || previous.current === collapsed) return;
-    previous.current = collapsed;
+    const before = previous.current;
+    previous.current = { collapsed, docked };
+    if (!element || !docked || !before.docked || before.collapsed === collapsed) {
+      liveWidth.current = null;
+      return;
+    }
     const interruptedAt = liveWidth.current;
     liveWidth.current = null;
     if (!active) return;
@@ -98,5 +103,5 @@ export function useAgentsSidebarMotion(
       if (content.length) gsap.set(content, { clearProps: MOTION_CLEAR_PROPS });
       release();
     };
-  }, [active, collapsed, profile, ref, seconds]);
+  }, [active, collapsed, docked, profile, ref, seconds]);
 }

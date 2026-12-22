@@ -54,6 +54,7 @@ import { environmentApi } from "../connection/environmentApiRegistry";
 import { makeAppModelSelection, typedOptionsToSelections } from "../modelSelection";
 import { initializeComposerDraftsState } from "../state/composerDrafts";
 import { initializeWorkspaceShellState } from "../state/workspaceShell";
+import { useGuidedTourStore } from "../stores/guidedTourStore";
 import { useRightPanelStore } from "../stores/rightPanelStore";
 import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 import { useCompanionSurfaceStore } from "../stores/companionSurfaceStore";
@@ -4879,6 +4880,89 @@ describe("ChatView browser behavior (full app)", () => {
     await expect.element(page.getByRole("region", { name: "Choose a surface" })).toHaveFocus();
     await expect.element(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
   });
+
+  it.each([
+    [560, 413],
+    [659, 486],
+  ] as const)(
+    "keeps the workspace usable at %i × %i with the tour running",
+    async (width, height) => {
+      const tour = useGuidedTourStore.getState();
+      useGuidedTourStore.setState({
+        isStarted: true,
+        isDismissed: false,
+        isCollapsed: false,
+        completedTasks: [],
+      });
+      try {
+        await using _mounted = await mountChatView({
+          viewport: { name: "high zoom", width, height },
+          snapshot: createEmptyThreadSnapshot(),
+        });
+        const expand = page.getByRole("button", { name: "Expand sidebar", exact: true });
+        const collapse = page.getByRole("button", { name: "Collapse sidebar", exact: true });
+        const editor = await waitForComposerEditor();
+        await expect.element(expand).toBeVisible();
+        await expect.poll(() => document.querySelector(".startup-curtain")).toBeNull();
+        await userEvent.click(editor);
+        await userEvent.keyboard("Review the current project");
+        const send = await waitForSendButton();
+        await expect.element(send).toBeEnabled();
+        const checklist = await waitForElement(
+          () => document.querySelector<HTMLElement>(".tour-surface"),
+          "Missing Workspace Tour",
+        );
+        const expectReachable = (target: Element) => {
+          const rect = target.getBoundingClientRect();
+          expect(rect.left).toBeGreaterThanOrEqual(0);
+          expect(rect.right).toBeLessThanOrEqual(width);
+          expect(rect.top).toBeGreaterThanOrEqual(0);
+          expect(rect.bottom).toBeLessThanOrEqual(height);
+          expect(
+            target.contains(
+              document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+            ),
+          ).toBe(true);
+        };
+        await waitForLayout();
+        await page.screenshot({
+          path: `__screenshots__/workspace-actions/compact-chat-${width}.png`,
+        });
+        expectReachable(expand.element());
+        expectReachable(editor);
+        expectReachable(send);
+        expectReachable(checklist);
+        expect(checklist.getBoundingClientRect().bottom).toBeLessThan(
+          editor.getBoundingClientRect().top,
+        );
+        const greeting = document
+          .querySelector(".chat-empty-greeting > h2")!
+          .getBoundingClientRect();
+        const pill = checklist.getBoundingClientRect();
+        expect(greeting.bottom <= pill.top || greeting.right <= pill.left).toBe(true);
+        const composer = editor.closest('[data-chat-composer-card="true"]')!;
+        const before = composer.getBoundingClientRect();
+        await expand.click();
+        await expect.element(collapse).toHaveFocus();
+        await waitForLayout();
+        await page.screenshot({
+          path: `__screenshots__/workspace-actions/compact-drawer-${width}.png`,
+        });
+        expectReachable(collapse.element());
+        expectReachable(document.querySelector('[data-slot="agents-project-breadcrumb"]')!);
+        expect(composer.getBoundingClientRect().width).toBe(before.width);
+        await userEvent.keyboard("{Escape}");
+        await expect.element(expand).toHaveFocus();
+        expect(editor.textContent).toContain("Review the current project");
+        expectReachable(send);
+        await page.viewport(1050, 750);
+        await expect.element(collapse).toBeVisible();
+        expect(localStorage.getItem("tabs.agentsSidebarCollapsed")).toBeNull();
+      } finally {
+        useGuidedTourStore.setState(tour);
+      }
+    },
+  );
 
   it("uses compact workspace actions with the sidebar open and widens only when collapsed", async () => {
     const mounted = await mountChatView({

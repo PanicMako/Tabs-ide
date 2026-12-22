@@ -477,7 +477,6 @@ import { AgentPhysicalInputIndicator } from "./chat/AgentPhysicalInputIndicator"
 import { NotificationHistoryPanel } from "./NotificationHistoryPanel";
 import { resolveTabActivityIndicator } from "../lib/tabActivityIndicator";
 import { WorkspaceProjectFavicon } from "./ProjectFavicon";
-import { useWorkspaceAppearanceStore } from "../stores/workspaceAppearanceStore";
 import { isSnoozed, isSettled } from "../state/threadLifecycle";
 import { resolveSnoozePresets } from "../state/snoozePresets";
 import { planPinnedMove, planPinnedReorder, sortPinnedThreads } from "../state/pinnedThreadOrder";
@@ -540,7 +539,7 @@ import { DockUfoIcon } from "./DockUfoIcon";
 import { BrowserPlanetIcon } from "./BrowserPlanetIcon";
 import { AssistantBubbleIcon } from "./AssistantBubbleIcon";
 import { SidebarSquircleIcon } from "./SidebarSquircleIcon";
-import { useAgentsSidebarMotion } from "./useAgentsSidebarMotion";
+import { useAgentsSidebarLayout } from "./useAgentsSidebarLayout";
 import { useSidebarWorkingThreads } from "./useSidebarWorkingThreads";
 import { NewThreadComposeIcon } from "./NewThreadComposeIcon";
 import { CodeHeaderBar } from "./code/CodeHeaderBar";
@@ -1872,8 +1871,6 @@ export function ProjectToolBar(props: {
   );
 }
 
-const AGENTS_SIDEBAR_COLLAPSED_KEY = "tabs.agentsSidebarCollapsed";
-
 /** Hides the native editor or browser window being left, ahead of the React switch. */
 function hideNativeSurfacesFor(leaving: string | undefined, next: string): void {
   const bridge = window.desktopBridge;
@@ -2432,14 +2429,6 @@ function AgentsThreadList(props: {
     [setAgentsState],
   );
 
-  const [alwaysMinAgents, setAlwaysMinAgents] = useState<boolean>(() => {
-    try {
-      return window.localStorage?.getItem("tabs.alwaysMinimizeAgentsSidebar") === "true";
-    } catch {
-      return false;
-    }
-  });
-
   const [alwaysMinGit, setAlwaysMinGit] = useState<boolean>(() => {
     try {
       return window.localStorage?.getItem("tabs.alwaysMinimizeGitSidebar") === "true";
@@ -2448,55 +2437,28 @@ function AgentsThreadList(props: {
     }
   });
 
-  // Overlay mode (Settings → General → Agents sidebar): no rail; the full sidebar slides over
-  // the chat while the pointer is at the left edge or inside it.
-  const overlayMode = useWorkspaceAppearanceStore((s) => s.agentsSidebarMode) === "overlay";
-  const [overlayShown, setOverlayShown] = useState(false);
-  const overlayHideTimer = useRef<number | null>(null);
-  const showOverlay = useCallback(() => {
-    if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
-    overlayHideTimer.current = null;
-    setOverlayShown(true);
-  }, []);
-  const hideOverlaySoon = () => {
-    if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
-    overlayHideTimer.current = window.setTimeout(() => {
-      overlayHideTimer.current = null;
-      setOverlayShown(false);
-    }, 220);
+  const {
+    workspaceRef,
+    sidebarRef,
+    hover: overlayMode,
+    collapsed,
+    drawer,
+    show: showOverlay,
+    hideSoon: hideOverlaySoon,
+    close: closeDrawer,
+    toggle: toggleCollapsed,
+  } = useAgentsSidebarLayout(props.active, props.children != null);
+  const selectThread = (
+    threadId: ThreadId,
+    find?: ReturnType<typeof threadFindNavigationState>,
+  ) => {
+    closeDrawer();
+    props.onSelectThread(threadId, find);
   };
-  useEffect(
-    () => () => {
-      if (overlayHideTimer.current !== null) window.clearTimeout(overlayHideTimer.current);
-    },
-    [],
-  );
-  // Persistent collapse state
-  const [dockedCollapsed, setCollapsed] = useState<boolean>(() => {
-    try {
-      if (window.localStorage?.getItem("tabs.alwaysMinimizeAgentsSidebar") === "true") {
-        return true;
-      }
-      return window.localStorage?.getItem(AGENTS_SIDEBAR_COLLAPSED_KEY) === "true";
-    } catch {
-      return false;
-    }
-  });
-  // The overlay always shows the full sidebar; the rail exists only when docked.
-  const collapsed = overlayMode ? false : dockedCollapsed;
-  const sidebarRef = useRef<HTMLDivElement | null>(null);
-  useAgentsSidebarMotion(sidebarRef, collapsed);
-  const toggleCollapsed = useCallback(() => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage?.setItem(AGENTS_SIDEBAR_COLLAPSED_KEY, String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
+  const createThread = () => {
+    closeDrawer();
+    props.onCreateThread();
+  };
 
   const activeThreads = useMemo(
     () => props.threads.filter((thread) => thread.archivedAt === null),
@@ -2564,7 +2526,7 @@ function AgentsThreadList(props: {
       : undefined;
     setThreadSearch("");
     setSelectedSearchThread(null);
-    props.onSelectThread(hit.threadId, find);
+    selectThread(hit.threadId, find);
   };
   const threadSections = useMemo(() => {
     if (view === "archived") {
@@ -2776,25 +2738,7 @@ function AgentsThreadList(props: {
       if (command === "sidebar.toggle" && !isEditableTarget(target)) {
         event.preventDefault();
         event.stopPropagation();
-        const focusInside = sidebarRef.current?.contains(target);
-        if (overlayMode) {
-          if (overlayShown) {
-            if (focusInside) focusWorkspaceArea(1);
-            setOverlayShown(false);
-          } else {
-            showOverlay();
-            window.requestAnimationFrame(() =>
-              sidebarRef.current?.querySelector("button")?.focus(),
-            );
-          }
-        } else {
-          toggleCollapsed();
-          if (focusInside) {
-            window.requestAnimationFrame(() =>
-              sidebarRef.current?.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(),
-            );
-          }
-        }
+        toggleCollapsed();
         return;
       }
       const direction = threadTraversalDirectionFromCommand(command);
@@ -2807,6 +2751,7 @@ function AgentsThreadList(props: {
       if (!threadId || threadId === activeThreadId) return;
       event.preventDefault();
       event.stopPropagation();
+      closeDrawer();
       onSelectThread(threadId);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -2816,16 +2761,18 @@ function AgentsThreadList(props: {
     activeThreadId,
     keybindings,
     onSelectThread,
-    overlayMode,
-    overlayShown,
-    showOverlay,
+    closeDrawer,
     sidebarItems,
     toggleCollapsed,
   ]);
 
   return (
-    <div data-agents-workspace className="relative flex h-full min-h-0 min-w-0 flex-1">
-      {overlayMode && !overlayShown ? (
+    <div
+      ref={workspaceRef}
+      data-agents-workspace
+      className="relative flex h-full min-h-0 min-w-0 flex-1"
+    >
+      {overlayMode && !drawer ? (
         // An invisible strip along the left edge: reaching it brings the sidebar over the chat.
         <div
           aria-hidden="true"
@@ -2839,15 +2786,28 @@ function AgentsThreadList(props: {
         ref={sidebarRef}
         className={cn(
           "agents-tab flex shrink-0 flex-col overflow-hidden",
-          overlayMode
+          overlayMode || drawer
             ? cn(
-                "absolute inset-y-0 left-0 z-30 w-72 border-e border-border bg-card shadow-lg transition-transform duration-200 ease-out motion-reduce:transition-none",
-                overlayShown ? "translate-x-0" : "-translate-x-full shadow-none",
+                "absolute inset-y-0 left-0 z-40 w-72 border-e border-border bg-card shadow-lg transition-transform duration-200 ease-out motion-reduce:transition-none",
+                drawer ? "translate-x-0" : "-translate-x-full shadow-none",
               )
             : cn("bg-card/30", collapsed ? "w-[52px]" : "w-72"),
         )}
         data-collapsed={collapsed ? "true" : "false"}
-        data-overlay={overlayMode ? (overlayShown ? "shown" : "hidden") : undefined}
+        data-overlay={drawer ? "shown" : overlayMode ? "hidden" : undefined}
+        onKeyDown={(event) => {
+          if (
+            !drawer ||
+            event.key !== "Escape" ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            !event.currentTarget.contains(event.target as Node)
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          toggleCollapsed();
+        }}
         {...(overlayMode
           ? {
               onPointerEnter: showOverlay,
@@ -2858,7 +2818,7 @@ function AgentsThreadList(props: {
                   hideOverlaySoon();
                 }
               },
-              inert: !overlayShown,
+              inert: !drawer,
             }
           : {})}
       >
@@ -2874,6 +2834,7 @@ function AgentsThreadList(props: {
                       type="button"
                       aria-label={t("Expand sidebar")}
                       data-sidebar-toggle
+                      aria-expanded={false}
                       onClick={toggleCollapsed}
                       className="group relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
@@ -2896,7 +2857,7 @@ function AgentsThreadList(props: {
                     <button
                       type="button"
                       aria-label={t("New thread")}
-                      onClick={props.onCreateThread}
+                      onClick={createThread}
                       className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-muted/20 text-muted-foreground/60 transition-colors hover:bg-accent hover:text-foreground"
                     />
                   }
@@ -2913,13 +2874,15 @@ function AgentsThreadList(props: {
           // Expanded header
           <div className="shrink-0 px-3 pb-2 pt-2">
             <div className="mb-3 flex h-8 min-w-0 items-center gap-2">
-              <Tooltip>
+              {/* Let Escape close the drawer directly when its toggle receives focus. */}
+              <Tooltip disabled={drawer}>
                 <TooltipTrigger
                   render={
                     <button
                       type="button"
                       aria-label={t("Collapse sidebar")}
                       data-sidebar-toggle
+                      aria-expanded
                       onClick={toggleCollapsed}
                       className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none"
                     />
@@ -2955,7 +2918,7 @@ function AgentsThreadList(props: {
             <button
               type="button"
               data-workspace-action="new-thread"
-              onClick={props.onCreateThread}
+              onClick={createThread}
               aria-label={t("New thread")}
               title={newThreadTooltip}
               className="new-thread-action group relative flex min-h-10 w-full min-w-0 items-center p-[2.5px] transition-transform active:scale-[0.985]"
@@ -3115,9 +3078,12 @@ function AgentsThreadList(props: {
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing) return;
                   if (event.key === "Escape") {
+                    if (!threadSearch && drawer) return;
+                    event.preventDefault();
+                    event.stopPropagation();
                     setThreadSearch("");
                     setSelectedSearchThread(null);
-                    event.currentTarget.blur();
+                    if (!drawer) event.currentTarget.blur();
                   } else if (
                     searchHits.length > 0 &&
                     (event.key === "ArrowDown" || event.key === "ArrowUp")
@@ -3628,7 +3594,7 @@ function AgentsThreadList(props: {
                                   props.onOpenThreadToSide?.(thread.id);
                                   return;
                                 }
-                                props.onSelectThread(thread.id);
+                                selectThread(thread.id);
                               }}
                               className={cn(
                                 "relative flex size-9 items-center justify-center rounded-lg transition-colors",
@@ -3778,7 +3744,7 @@ function AgentsThreadList(props: {
                                       props.onOpenThreadToSide?.(thread.id);
                                       return;
                                     }
-                                    props.onSelectThread(thread.id);
+                                    selectThread(thread.id);
                                   }}
                                   onDoubleClick={(event) => {
                                     event.preventDefault();
@@ -4337,7 +4303,12 @@ function AgentsThreadList(props: {
       {/* ── Main content ── */}
       <div
         data-wallpaper-shell="chat-area"
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+        onPointerDownCapture={drawer ? closeDrawer : undefined}
+        onFocusCapture={drawer ? closeDrawer : undefined}
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
+          drawer && !overlayMode && "ml-[52px]",
+        )}
       >
         <AgentBackground threadId={props.activeThreadId} projectId={props.project.id}>
           {props.children}
