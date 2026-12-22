@@ -40,7 +40,8 @@ vi.mock("../../lib/sourceControlReactQuery", () => ({
     isFetching: false,
   }),
 }));
-vi.mock("../../state/scopedStateStore", () => ({
+vi.mock("../../state/scopedStateStore", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/scopedStateStore")>()),
   useSettingsViewState: () => [{}, vi.fn()],
 }));
 
