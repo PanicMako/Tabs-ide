@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http";
-import { version } from "../../../package.json" with { type: "json" };
+import packageJson from "../../../package.json" with { type: "json" };
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import {
@@ -144,7 +144,7 @@ export const makeAnalyticsService = Effect.gen(function* () {
             $process_person_profile: false,
             platform,
             arch,
-            tabsVersion: version,
+            tabsVersion: packageJson.version,
             clientType,
           },
           timestamp: marker.capturedAt,

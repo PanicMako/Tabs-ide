@@ -8,6 +8,7 @@ import * as HttpServer from "effect/unstable/http/HttpServer";
 import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
 
+import packageJson from "../../../package.json" with { type: "json" };
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ServerConfig } from "../../config.ts";
 import { getTelemetryIdentifier } from "../Identify.ts";
@@ -43,6 +44,7 @@ interface RecordedBatchBody {
     readonly properties?: {
       readonly attachmentCount?: number;
       readonly clientType?: string;
+      readonly tabsVersion?: string;
     };
   }>;
 }
@@ -176,6 +178,7 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
           "tabsVersion",
         ]);
         assert.equal(event.properties?.clientType, "cli-web-client");
+        assert.equal(event.properties?.tabsVersion, packageJson.version);
       }
       assert.equal(JSON.stringify(capturedRequests).includes("private"), false);
     }),
