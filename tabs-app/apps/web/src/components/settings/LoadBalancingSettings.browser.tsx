@@ -15,7 +15,8 @@ vi.mock("~/hooks/useSettings", async (importOriginal) => ({
     select({ loadBalancingEnabled: fixture.enabled, loadBalancingWeights: { remote: 20 } }),
   useUpdateSettings: () => ({ updateSettings: fixture.update }),
 }));
-vi.mock("~/connection/environmentApiRegistry", () => ({
+vi.mock("~/connection/environmentApiRegistry", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/connection/environmentApiRegistry")>()),
   connectedEnvironmentIds: () => fixture.ids,
   environmentConfig: (id: string) => ({
     environment: { label: id === "local" ? "This Mac" : "Mac mini" },
