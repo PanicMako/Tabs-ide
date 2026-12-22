@@ -172,17 +172,25 @@ it("keeps the released editor content and webview corners inside the embedded wo
   );
   const workbench = view.container.querySelector<HTMLElement>(".monaco-workbench")!;
   workbench.style.setProperty("--vscode-editorArea-cornerRadius", "8px");
+  // Code clips content inside the snapped frame stroke. Webviews cover the full frame.
+  workbench.style.setProperty("--vscode-strokeThickness", "1px");
+  const frame = workbench.querySelector(".part.editor")!;
   const content = workbench.querySelector(".editor > .content")!;
   const webview = workbench.querySelector(".webview-overlay-content")!;
 
   try {
     root.classList.remove("tabs-embedded-workbench");
-    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("8px");
+    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("7px");
     expect(getComputedStyle(webview).borderRadius).toBe("8px");
 
     root.classList.add("tabs-embedded-workbench");
     expect(getComputedStyle(content).borderTopLeftRadius).toBe("9px");
-    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("36px");
+    expect(getComputedStyle(frame).borderBottomLeftRadius).toBe("36px");
+    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("35px");
+    expect(getComputedStyle(webview).borderRadius).toBe("36px");
+
+    workbench.style.setProperty("--window-device-pixel-ratio", "1.25");
+    expect(getComputedStyle(content).borderBottomLeftRadius).toBe("35.2px");
     expect(getComputedStyle(webview).borderRadius).toBe("36px");
 
     workbench.classList.add("modern-ui-compact");

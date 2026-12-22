@@ -33,6 +33,13 @@ html.tabs-embedded-workbench .monaco-workbench :is(.quick-input-widget, .suggest
 	border-radius: var(--vscode-cornerRadius-medium) !important;
 }
 
+html.tabs-embedded-workbench .monaco-workbench .chat-input-notification-widget.tabs-copilot-setup {
+	border-radius: 12px;
+}
+html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-action-button {
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
 /* Compact surfaces own compact tokens, including their nested inputs and rows.
 	Panel-sized inherited tokens otherwise turn short controls into capsules. */
 html.tabs-embedded-workbench :is(.quick-input-widget, .suggest-widget, .suggest-details, .parameter-hints-widget, .find-widget, .rename-box, .colorpicker-widget, .debug-hover-widget, .debug-toolbar, .monaco-menu-container, .monaco-menu, .monaco-select-box-dropdown-container, .monaco-hover, .monaco-dialog-box, .notifications-center, .notification-toast) {

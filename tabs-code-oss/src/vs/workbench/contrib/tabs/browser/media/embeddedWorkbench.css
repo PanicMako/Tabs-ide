@@ -344,7 +344,6 @@ html.tabs-embedded-workbench .monaco-workbench .chat-input-notification-widget.t
 	margin-bottom: var(--vscode-spacing-size80);
 	padding: var(--vscode-spacing-size80) var(--vscode-spacing-size120);
 	border: var(--vscode-strokeThickness) solid var(--vscode-contrastBorder, var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 16%, transparent)));
-	border-radius: 12px;
 	background-color: var(--vscode-sideBar-background, var(--vscode-input-background));
 }
 
@@ -363,7 +362,6 @@ html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-n
 
 html.tabs-embedded-workbench .monaco-workbench .tabs-copilot-setup .chat-input-notification-action-button {
 	max-width: 100%;
-	border-radius: var(--vscode-cornerRadius-small);
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
