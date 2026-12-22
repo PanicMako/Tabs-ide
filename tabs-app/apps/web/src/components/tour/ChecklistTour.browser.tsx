@@ -164,6 +164,17 @@ it("scrolls the task list on a short window while keeping both controls reachabl
   expectHitTarget(minimize.element());
   expectHitTarget(page.getByRole("button", { name: "End tour" }).element());
   await expectBottomRight(dock.element());
+
+  // The list resizes after focus moves when the viewport or desktop zoom changes.
+  await page.viewport(292, 330);
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+  await expect.element(show).toHaveFocus();
+  expectHitTarget(show.element());
+  expectHitTarget(minimize.element());
+  expectHitTarget(page.getByRole("button", { name: "End tour" }).element());
+  await expectBottomRight(dock.element());
 });
 
 it("keeps focus on the checklist when minimizing and restoring by keyboard", async () => {

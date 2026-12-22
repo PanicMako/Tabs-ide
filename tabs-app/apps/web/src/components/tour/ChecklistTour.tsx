@@ -346,6 +346,13 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
     if (!list || !row || mirrored !== undefined) return;
     const reveal = () => {
       if (list.scrollHeight <= list.clientHeight) return;
+      const focused = document.activeElement;
+      // A resize can arrive after Tab has already revealed the action at the
+      // bottom of a tall row. Keep that control visible instead of jumping back.
+      if (focused && row.contains(focused) && row.offsetHeight > list.clientHeight) {
+        focused.scrollIntoView({ block: "nearest", behavior: "instant" });
+        return;
+      }
       row.scrollIntoView({
         block: row.offsetHeight > list.clientHeight ? "start" : "nearest",
         behavior: "instant",
