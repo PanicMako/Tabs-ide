@@ -236,8 +236,13 @@ it.each(["all", "single", "selected"])(
     const previous = appAtomRegistry.get(serverConfigAtom);
     const primary = machine("local", "Studio", "a", true);
     const other = machine("remote", "Office", "a");
+    // Like the server, reply with every account on the host.
     const confirmed = (host: ServerConfig) => ({
-      providers: [{ ...host.providers[0], version: "1.0.3", updateState: { status: "succeeded" } }],
+      providers: host.providers.map((provider) => ({
+        ...provider,
+        version: "1.0.3",
+        updateState: { status: "succeeded" },
+      })),
     });
     appAtomRegistry.set(serverConfigAtom, primary);
     remotes.push(other);
