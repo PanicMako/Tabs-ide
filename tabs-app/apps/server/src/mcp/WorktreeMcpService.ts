@@ -19,6 +19,7 @@ import * as Path from "effect/Path";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { bindPreparedWorkspace } from "../orchestration-v2/workspaceBinding.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -323,31 +324,29 @@ const make = Effect.gen(function* () {
               `Thread '${scope.thread.threadId}' was archived while the worktree was being created; the handoff was rolled back.`,
             );
           }
-          yield* threadManagement
-            .dispatch({
-              type: "thread.metadata.update",
-              commandId: ids.commandId,
-              threadId: scope.thread.threadId,
-              branch: worktree.worktree.refName,
-              worktreePath,
-              expectedWorktreePath: null,
-            })
-            .pipe(
-              Effect.catchCause((cause) =>
-                // Interrupt-only causes propagate unchanged: whether the
-                // dispatch committed is unknown, so neither a typed failure
-                // nor a rollback would be correct. Failures and defects
-                // (including mixed causes) map to a typed operation_failed.
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause as Cause.Cause<never>)
-                  : Effect.fail(
-                      failure(
-                        "operation_failed",
-                        `Unable to re-point the thread at the worktree: ${errorMessage(Cause.squash(cause))}`,
-                      ),
+          yield* bindPreparedWorkspace(threadManagement, {
+            type: "thread.metadata.update",
+            commandId: ids.commandId,
+            threadId: scope.thread.threadId,
+            branch: worktree.worktree.refName,
+            worktreePath,
+            expectedWorktreePath: null,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              // Interrupt-only causes propagate unchanged: whether the
+              // dispatch committed is unknown, so neither a typed failure
+              // nor a rollback would be correct. Failures and defects
+              // (including mixed causes) map to a typed operation_failed.
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.failCause(cause as Cause.Cause<never>)
+                : Effect.fail(
+                    failure(
+                      "operation_failed",
+                      `Unable to re-point the thread at the worktree: ${errorMessage(Cause.squash(cause))}`,
                     ),
-              ),
-            );
+                  ),
+            ),
+          );
         }).pipe(
           // onError: the worktree was already created, so any failure between
           // here and the committed binding (recheck read, recheck race,

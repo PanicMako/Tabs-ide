@@ -47,6 +47,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Start reviews from the fetched remote revision and new worktrees from the chosen branch even when a local branch or tag has the same name.
 - Keep Git branch names, review comparisons and tracking status accurate when names overlap. A stale branch selection can no longer restore a file with the same name.
 - Tabs protects a checkout while another thread is working there. A new message can also rebuild a missing managed worktree on its saved branch, with setup retried when necessary.
+- Selecting a branch or a linked worktree keeps the current turn running. Git also keeps a refused branch name in the form for retry.
 
 ## [v2.16.0] - 2026-12-19
 

@@ -146,6 +146,7 @@ import {
   readyQueuedRunsInDeliveryOrder,
 } from "./QueuedRunOrder.ts";
 import { RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import { WorkspaceBinding } from "./workspaceBinding.ts";
 import { ManagedPolicy } from "../policy/ManagedPolicy.ts";
 import { runtimeModeLimitReason } from "../policy/runtimeModeLimit.ts";
 import { ComputerUse } from "../computerUse/ComputerUseService.ts";
@@ -2900,6 +2901,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} worktree changed before the metadata update could be applied.`,
       });
+    }
+    // Decide under the thread dispatch lock, before changing its binding or
+    // releasing a live provider. A client-supplied expected path checks for
+    // stale picks, but cannot authorize taking an active turn out of its cwd.
+    if (
+      command.type === "thread.metadata.update" &&
+      command.worktreePath !== undefined &&
+      command.worktreePath !== thread.worktreePath &&
+      (yield* WorkspaceBinding) !== command
+    ) {
+      const shell = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (!shell || shell.activityRunStatus != null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Wait for the current turn to finish or stop it before switching worktrees.",
+        });
+      }
     }
     if (
       (command.type === "thread.metadata.update" &&

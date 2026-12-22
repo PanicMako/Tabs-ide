@@ -9,6 +9,7 @@ import {
   useDraftThread,
 } from "../state/composerDrafts";
 import { setThreadBranchInAtoms } from "../state/readModel";
+import { appAtomRegistry } from "../state/atomRegistry";
 import { projectsAtom, threadsAtom } from "../state/threads";
 import {
   resolveDraftEnvModeAfterBranchChange,
@@ -16,7 +17,7 @@ import {
 } from "../components/BranchToolbar.logic";
 import { toastManager } from "../components/ui/toast";
 
-/** The card and composer share thread ownership, run interruption and workspace metadata writes. */
+/** The card and composer share the same guard and machine-scoped workspace update. */
 export function useThreadWorkspaceContext(threadId: ThreadId, environmentId?: EnvironmentId) {
   const threads = useAtomValue(threadsAtom);
   const projects = useAtomValue(projectsAtom);
@@ -39,8 +40,9 @@ export function useThreadWorkspaceContext(threadId: ThreadId, environmentId?: En
       (environmentId === undefined || project.environmentId === environmentId),
   );
   const activeThreadId = serverThread?.id ?? (draftThread ? threadId : undefined);
-  const activeThreadBranch = serverThread?.branch ?? draftThread?.branch ?? null;
-  const activeWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
+  const workspace = serverThread ?? draftThread;
+  const activeThreadBranch = workspace?.branch ?? null;
+  const activeWorktreePath = workspace?.worktreePath ?? null;
   const branchCwd = activeWorktreePath ?? activeProject?.cwd ?? null;
   const hasServerThread = serverThread !== undefined;
   const effectiveEnvMode = resolveEffectiveEnvMode({
@@ -50,27 +52,37 @@ export function useThreadWorkspaceContext(threadId: ThreadId, environmentId?: En
   });
 
   const prepareBranchChange = useCallback(async () => {
-    if (!serverThread?.activeRunId || !activeThreadId) return true;
-    try {
-      const api = await environmentApi(activeProject?.environmentId);
-      await api.orchestration.dispatchCommand({
-        type: "run.interrupt",
-        commandId: newCommandId(),
-        threadId: activeThreadId,
-        runId: serverThread.activeRunId,
-        holdQueue: true,
-        reason: "Branch or worktree switched",
-      });
-      return true;
-    } catch (error) {
+    // The menu may have stayed open across a new turn, a move or a profile switch.
+    const current = appAtomRegistry
+      .get(threadsAtom)
+      .find(
+        (thread) =>
+          thread.id === activeThreadId && thread.environmentId === activeProject?.environmentId,
+      );
+    if (
+      !activeProject ||
+      !activeThreadId ||
+      (hasServerThread && !current) ||
+      (current &&
+        (current.projectId !== activeProject.id || current.worktreePath !== activeWorktreePath))
+    ) {
       toastManager.add({
-        type: "error",
-        title: "Cannot switch branch or worktree",
-        description: error instanceof Error ? error.message : "Failed to stop the active run.",
+        type: "warning",
+        title: "This workspace has changed",
+        description: "Reopen the branch picker to use the current checkout.",
       });
       return false;
     }
-  }, [serverThread?.activeRunId, activeThreadId, activeProject?.environmentId]);
+    if (current?.activeRunId || current?.sidebarWork?.running) {
+      toastManager.add({
+        type: "warning",
+        title: "This thread is still working",
+        description: "Wait for the turn to finish or stop it before changing the checkout.",
+      });
+      return false;
+    }
+    return true;
+  }, [activeProject, activeThreadId, activeWorktreePath, hasServerThread]);
 
   const setThreadBranch = useCallback(
     async (branch: string | null, worktreePath: string | null) => {
@@ -82,6 +94,7 @@ export function useThreadWorkspaceContext(threadId: ThreadId, environmentId?: En
             type: "thread.metadata.update",
             commandId: newCommandId(),
             threadId: activeThreadId,
+            expectedWorktreePath: activeWorktreePath,
             branch,
             worktreePath,
           });
@@ -116,7 +129,6 @@ export function useThreadWorkspaceContext(threadId: ThreadId, environmentId?: En
       effectiveEnvMode,
       environmentId,
       hasServerThread,
-      serverThread?.activeRunId,
       setDraftThreadContext,
       setThreadBranchAction,
       threadId,

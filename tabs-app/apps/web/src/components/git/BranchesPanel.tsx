@@ -176,9 +176,10 @@ export function BranchesPanel({
 
   const createBranch = useCallback(
     async (name: string) => {
-      if (!api) return;
       try {
+        if (!api) throw new Error("Reconnect to this machine and try again.");
         await api.vcs.createRef({ cwd, refName: name, switchRef: true });
+        setForm(null);
         await invalidateGitQueries(queryClient);
         toastManager.add({ type: "success", title: `Created and switched to ${name}` });
       } catch (error) {
@@ -189,7 +190,7 @@ export function BranchesPanel({
         });
       }
     },
-    [api, cwd, queryClient],
+    [api, cwd, queryClient, setForm],
   );
 
   const renameBranch = useCallback(
@@ -334,10 +335,7 @@ export function BranchesPanel({
           <InlineForm
             placeholder="new-branch-name"
             submitLabel="Create"
-            onSubmit={async (name) => {
-              await createBranch(name);
-              setForm(null);
-            }}
+            onSubmit={createBranch}
             onCancel={() => setForm(null)}
           />
         </div>

@@ -74,6 +74,7 @@ import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { bindPreparedWorkspace } from "./workspaceBinding.ts";
 
 const layerPlatformTest = Layer.merge(
   NodeServices.layer,
@@ -3564,6 +3565,176 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.lengthOf(projection.runs, admits ? 2 : 1);
         assert.equal(projection.runs[0]?.status, status);
         if (admits) assert.equal(projection.runs[1]?.restartContinuationOfRunId, original.id);
+      }),
+  );
+
+  const startCheckoutTurn = (
+    key: string,
+    worktreePath: string | null,
+    start: "start_immediately" | "defer_start",
+  ) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = ThreadId.make(key);
+      const projectId = ProjectId.make(`${key}-project`);
+      const workspaceRoot = `/tmp/${key}-workspace`;
+      yield* seedProject({
+        projectId,
+        title: "Checkout test",
+        workspaceRoot,
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      yield* threads.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-create`),
+        threadId,
+        projectId,
+        title: "Active work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "original",
+        worktreePath,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${key}-message`),
+        threadId,
+        messageId: MessageId.make(`${key}-message`),
+        text: "Keep working here.",
+        attachments: [],
+        dispatchMode:
+          start === "defer_start" ? { type: "defer_start" } : { type: "start_immediately" },
+      });
+      return { threadId, threads, workspaceRoot };
+    });
+
+  it.effect.each(["preparing", "starting", "running", "waiting"] as const)(
+    "keeps the checkout and session attached during a %s run",
+    (status) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const key = `runtime-checkout-${status}`;
+        const path = `/tmp/${key}-linked`;
+        const worktreePath = status === "starting" || status === "waiting" ? null : path;
+        const { threadId, workspaceRoot } = yield* startCheckoutTurn(
+          key,
+          worktreePath,
+          "start_immediately",
+        );
+        const initial = yield* orchestrator.getThreadProjection(threadId);
+        const run = initial.runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make(`${key}-activity`),
+          events: [
+            {
+              id: EventId.make(`${key}-run`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status },
+            },
+            {
+              id: EventId.make(`${key}-session`),
+              type: "provider-session.attached",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: initial.providerThreads[0]!.providerSessionId!,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                status: "running",
+                cwd: worktreePath ?? workspaceRoot,
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+            },
+          ],
+        });
+        // A branch rename or refresh can arrive without changing the checkout.
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`${key}-refresh`),
+          threadId,
+          expectedWorktreePath: worktreePath,
+          worktreePath,
+          branch: "renamed",
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.thread.branch, "renamed");
+        assert.equal(before.runs[0]?.status, status);
+        assert.equal(before.providerSessions[0]?.status, "running");
+        const sequence = yield* orchestrator.getThreadEventSequence(threadId);
+        // A matching precondition only guards against stale picks. It cannot authorize a move.
+        for (const conditional of [true, false]) {
+          const error = yield* orchestrator
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`${key}-move-${conditional}`),
+              threadId,
+              ...(conditional ? { expectedWorktreePath: worktreePath } : {}),
+              worktreePath: worktreePath === null ? path : null,
+              branch: "other",
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
+        }
+        assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(after.thread, before.thread);
+        assert.deepEqual(after.runs, before.runs);
+        assert.deepEqual(after.providerSessions, before.providerSessions);
+      }),
+  );
+
+  it.effect(
+    "allows server provisioning to bind a preparing turn without overriding a stale path",
+    () =>
+      Effect.gen(function* () {
+        const { threads, threadId } = yield* startCheckoutTurn(
+          "runtime-preparing-binding",
+          null,
+          "defer_start",
+        );
+        const move = {
+          type: "thread.metadata.update" as const,
+          threadId,
+          expectedWorktreePath: null,
+          branch: "new-worktree",
+          worktreePath: "/tmp/runtime-prepared-checkout",
+        };
+        const rejected = yield* threads
+          .dispatch({
+            ...move,
+            commandId: CommandId.make("runtime-binding-client"),
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+        yield* bindPreparedWorkspace(threads, {
+          ...move,
+          commandId: CommandId.make("runtime-binding-provision"),
+        });
+        const stale = yield* bindPreparedWorkspace(threads, {
+          ...move,
+          commandId: CommandId.make("runtime-binding-stale"),
+          worktreePath: "/tmp/runtime-obsolete-checkout",
+        }).pipe(Effect.flip);
+        assert.instanceOf(stale, Orchestrator.OrchestratorDispatchError);
+        const bound = yield* threads.getThreadProjection(threadId);
+        assert.equal(bound.thread.worktreePath, move.worktreePath);
+        assert.equal(bound.thread.branch, move.branch);
+        assert.equal(bound.runs[0]?.status, "preparing");
       }),
   );
 

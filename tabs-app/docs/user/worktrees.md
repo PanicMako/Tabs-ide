@@ -27,6 +27,11 @@ when it opened the project through a subfolder or a symlink. Finish that
 turn or start in a separate worktree. A blocked switch leaves your current
 branch in place and creates no new branch.
 
+When this thread is working, wait for the reply or choose **Stop** before
+selecting another branch or worktree. The picker leaves the turn running.
+If you create a branch in **Git → Branches** and the switch is blocked,
+the name stays in the form so you can retry.
+
 ## Returning to a removed worktree
 
 Send a new message in the original thread to recreate a missing managed

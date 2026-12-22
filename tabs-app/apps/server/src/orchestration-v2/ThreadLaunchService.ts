@@ -51,6 +51,7 @@ import type * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "./ProviderFailure.ts";
 import { randomUuidV4 } from "./RandomUuid.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { bindPreparedWorkspace } from "./workspaceBinding.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { listWorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 
@@ -502,15 +503,13 @@ const make = Effect.gen(function* () {
       // A reused worktree is already recorded, and rewriting it could undo
       // the first attempt's branch rename.
       if (reused === undefined) {
-        yield* threads
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`${input.commandId}:workspace`),
-            threadId,
-            branch,
-            worktreePath,
-          })
-          .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+        yield* bindPreparedWorkspace(threads, {
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`${input.commandId}:workspace`),
+          threadId,
+          branch,
+          worktreePath,
+        }).pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       workspaceRecorded = true;
 
@@ -543,6 +542,7 @@ const make = Effect.gen(function* () {
               commandId: CommandId.make(`${input.commandId}:branch-rename`),
               threadId,
               branch: renamed.branch,
+              expectedWorktreePath: worktreeCwd,
               worktreePath: worktreeCwd,
             }),
           ),
@@ -693,15 +693,14 @@ const make = Effect.gen(function* () {
             });
             yield* removeWorkspace.pipe(
               Effect.andThen(
-                threads
-                  .dispatch({
-                    type: "thread.metadata.update",
-                    commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
-                    threadId,
-                    worktreePath: null,
-                    branch: null,
-                  })
-                  .pipe(Effect.ignore),
+                bindPreparedWorkspace(threads, {
+                  type: "thread.metadata.update",
+                  commandId: CommandId.make(`${input.commandId}:cancel-workspace`),
+                  threadId,
+                  expectedWorktreePath: removedPath,
+                  worktreePath: null,
+                  branch: null,
+                }).pipe(Effect.ignore),
               ),
               Effect.catchCause((removeCause) =>
                 Effect.logWarning("Failed to remove an abandoned thread worktree", {

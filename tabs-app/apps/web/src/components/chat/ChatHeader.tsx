@@ -310,10 +310,10 @@ function BranchSelectorControl({
   const pullMutation = useMutation({
     mutationFn: async () => {
       if (!gitCwd) throw new Error("Git pull is unavailable.");
-      if (!(await workspaceContext.prepareBranchChange()))
-        throw new Error("The active run could not be stopped.");
+      if (!(await workspaceContext.prepareBranchChange())) return false;
       const api = await environmentApi(environmentId);
-      return api.git.pull({ cwd: gitCwd });
+      await api.git.pull({ cwd: gitCwd });
+      return true;
     },
     onSettled: () => invalidateGitQueries(queryClient),
   });
@@ -345,7 +345,8 @@ function BranchSelectorControl({
 
   const handlePull = useCallback(() => {
     pullMutation.mutate(undefined, {
-      onSuccess: () => {
+      onSuccess: (pulled) => {
+        if (!pulled) return;
         toastManager.add({ type: "success", title: "Pulled latest changes from upstream" });
       },
       onError: (err) => {

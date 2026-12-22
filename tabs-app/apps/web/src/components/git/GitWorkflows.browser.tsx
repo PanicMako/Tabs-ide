@@ -15,6 +15,8 @@ import { projectsAtom } from "../../state/threads";
 import type { Project } from "../../types";
 import { useScopedStateStore } from "../../state/scopedStateStore";
 import { gitStatusQueryOptions } from "../../lib/gitReactQuery";
+import { toastManager } from "../ui/toast";
+import { BranchesPanel } from "./BranchesPanel";
 import { ChangesPanel, FileRow } from "./ChangesPanel";
 import { GitEnvironmentGate } from "./GitEnvironmentGate";
 import { GitApiProvider } from "./gitApiContext";
@@ -99,6 +101,53 @@ describe("Git workflow interaction states", () => {
     await page.getByRole("button", { name: "Initialize repository" }).click();
     expect(initialize).toHaveBeenCalledOnce();
     await unmount();
+  });
+
+  it("keeps a refused branch name for retry on the same machine", async () => {
+    const detail = "Another thread is still working in this checkout.";
+    const notify = vi.spyOn(toastManager, "add").mockReturnValue("branch-status");
+    const createRef = vi.fn().mockRejectedValueOnce({ detail }).mockResolvedValueOnce({
+      refName: "feature/search",
+    });
+    const api = { vcs: { createRef } } as unknown as NativeApi;
+    const client = new QueryClient();
+    const cwd = "/remote/workspace";
+    const active = { name: "main", current: true, isDefault: true, worktreePath: cwd };
+    await using _ = await mount(
+      <QueryClientProvider client={client}>
+        <GitApiProvider api={api} scopeKey="remote-environment:/remote/workspace">
+          <BranchesPanel
+            cwd={cwd}
+            activeBranch={active}
+            allBranches={[active]}
+            aheadCount={0}
+            behindCount={0}
+            isDetached={false}
+            onOpenNewBranch={vi.fn()}
+            onOpenNewWorktree={vi.fn()}
+          />
+        </GitApiProvider>
+      </QueryClientProvider>,
+    );
+    const newBranch = page.getByRole("button", { name: "New branch" });
+    await newBranch.click();
+    const name = page.getByPlaceholder("new-branch-name");
+    await name.fill("feature/search");
+    await userEvent.keyboard("{Enter}");
+    const input = { cwd, refName: "feature/search", switchRef: true };
+    await expect.poll(() => notify.mock.calls.length).toBe(1);
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", description: detail }),
+    );
+    expect(createRef).toHaveBeenCalledExactlyOnceWith(input);
+    await expect.element(name).toHaveValue("feature/search");
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect.element(newBranch).toBeVisible();
+    expect(createRef).toHaveBeenCalledTimes(2);
+    expect(createRef).toHaveBeenNthCalledWith(2, input);
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ type: "success" }));
+    expect(environmentApi).not.toHaveBeenCalled();
+    client.clear();
   });
 
   it("requires explicit confirmation for destructive operations", async () => {
