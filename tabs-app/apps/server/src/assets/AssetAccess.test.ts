@@ -133,6 +133,11 @@ const layerTest = Layer.mergeAll(
   ServerSecretStore.layer.pipe(Layer.provide(layerConfig)),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
+function assetToken({ relativeUrl }: { readonly relativeUrl: string }): string {
+  const suffix = relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
+  return suffix.slice(0, suffix.indexOf("/"));
+}
+
 describe("AssetAccess", () => {
   it.effect("loads private media immediately after login and reuses the found credential", () => {
     let lookups = 0;
@@ -675,6 +680,260 @@ describe("AssetAccess", () => {
         ),
       ).toBeNull();
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  for (const [entry, draft] of [
+    ["image.png", false],
+    ["report.pdf", false],
+    ["page.xhtml", false],
+    ["music.mp3", true],
+    ["video.mp4", true],
+    ["sheet.xlsx", true],
+  ] as const) {
+    it.effect.skipIf(!symlinksSupported)(
+      `checks linked ${entry} targets at issuance and again after a change`,
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+          const target = path.join(root, "real-" + entry);
+          const link = path.join(root, entry);
+          const notes = path.join(root, "notes.txt");
+          yield* fs.writeFileString(notes, "plain text");
+          yield* fs.writeFileString(target, "preview");
+          yield* fs.symlink(target, link);
+          const issue = issueAssetUrl({
+            resource: draft
+              ? { _tag: "draft-workspace-file", cwd: root, path: entry }
+              : { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: entry },
+            workspaceRoot: root,
+          });
+          const token = assetToken(yield* issue);
+          expect(yield* resolveAsset(token, entry)).toMatchObject({ kind: "file", path: target });
+          yield* fs.remove(link);
+          yield* fs.symlink(notes, link);
+          expect(yield* resolveAsset(token, entry)).toBeNull();
+          expect(yield* issue.pipe(Effect.flip)).toBeInstanceOf(AssetPreviewTypeValidationError);
+        }).pipe(Effect.provide(layerTest)),
+    );
+  }
+
+  it.effect("only HTML pages can load sibling files, including relative video and audio", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const clips = ["clips/video.mp4", "clips/teaser.webm", "clips/song.mp3"];
+      const docs = ["report.pdf", "report.xhtml"];
+      yield* fs.makeDirectory(path.join(root, "clips"));
+      for (const name of ["report.htm", "other.css", ...clips, ...docs]) {
+        yield* fs.writeFileString(path.join(root, name), "fixture");
+      }
+      for (const draft of [false, true]) {
+        const tokenFor = (name: string) =>
+          issueAssetUrl({
+            resource: draft
+              ? { _tag: "draft-workspace-file", cwd: root, path: name }
+              : { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: name },
+            workspaceRoot: root,
+          }).pipe(Effect.map(assetToken));
+        const html = yield* tokenFor("report.htm");
+        for (const name of clips) {
+          expect(yield* resolveAsset(html, name), name).toMatchObject({
+            path: path.join(root, name),
+          });
+        }
+        for (const name of docs) {
+          const token = yield* tokenFor(name);
+          expect(yield* resolveAsset(token, name)).toMatchObject({ path: path.join(root, name) });
+          expect(yield* resolveAsset(token, "other.css"), name).toBeNull();
+          expect(yield* resolveAsset(token, "report.htm"), name).toBeNull();
+        }
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "keeps an image link from changing into a draft document",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const image = path.join(root, "logo.png");
+        const sheet = path.join(root, "sheet.xlsx");
+        const link = path.join(root, "preview.png");
+        yield* fs.writeFile(image, screenshotPng);
+        yield* fs.writeFileString(sheet, "workbook");
+        yield* fs.symlink(image, link);
+        const issue = issueAssetUrl({
+          resource: { _tag: "draft-workspace-file", cwd: root, path: "preview.png" },
+        });
+        const token = assetToken(yield* issue);
+        yield* fs.remove(link);
+        yield* fs.symlink(sheet, link);
+        expect(yield* resolveAsset(token, "preview.png")).toBeNull();
+        expect(yield* issue.pipe(Effect.flip)).toBeInstanceOf(AssetPreviewTypeValidationError);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "keeps the original report folder when its link is redirected",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const original = path.join(root, ".reports");
+        const alternate = path.join(root, "other");
+        const alias = path.join(root, "current");
+        for (const dir of [original, alternate]) {
+          yield* fs.makeDirectory(dir);
+          yield* fs.writeFileString(path.join(dir, "report.html"), "fixture");
+          yield* fs.writeFileString(path.join(dir, "theme.css"), "fixture");
+        }
+        yield* Effect.promise(() => NodeFSP.symlink(original, alias, "junction"));
+        const token = assetToken(
+          yield* issueAssetUrl({
+            resource: { _tag: "draft-workspace-file", cwd: root, path: "current/report.html" },
+          }),
+        );
+        yield* Effect.promise(() => NodeFSP.unlink(alias));
+        yield* Effect.promise(() => NodeFSP.symlink(alternate, alias, "junction"));
+        for (const name of ["report.html", "theme.css"]) {
+          expect(yield* resolveAsset(token, name), name).toMatchObject({
+            path: path.join(original, name),
+          });
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("opens reports in hidden folders without exposing hidden children", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const folder = path.join(root, ".reports");
+      yield* fs.makeDirectory(path.join(folder, ".cache"), { recursive: true });
+      for (const name of ["report.html", "theme.css", ".local.css", ".cache/secret.css"]) {
+        yield* fs.writeFileString(path.join(folder, name), "fixture");
+      }
+      const token = assetToken(
+        yield* issueAssetUrl({
+          resource: { _tag: "draft-workspace-file", cwd: root, path: ".reports/report.html" },
+        }),
+      );
+      for (const name of ["report.html", "theme.css"]) {
+        expect(yield* resolveAsset(token, name)).toMatchObject({ path: path.join(folder, name) });
+      }
+      for (const name of [".local.css", ".cache/secret.css", "%2ecache%2fsecret.css"]) {
+        expect(yield* resolveAsset(token, name), name).toBeNull();
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "limits linked HTML dependencies to visible preview assets below the selected folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const folder = path.join(root, ".reports");
+        yield* fs.makeDirectory(path.join(folder, ".cache"), { recursive: true });
+        yield* fs.makeDirectory(path.join(folder, "img"));
+        yield* fs.makeDirectory(path.join(root, "shared"));
+        for (const name of [
+          ".reports/page.html",
+          ".reports/theme.css",
+          ".reports/img/logo.png",
+          ".reports/notes.txt",
+          ".reports/.local.css",
+          ".reports/.cache/secret.css",
+          "shared/library.js",
+          "shared/main.html",
+        ]) {
+          yield* fs.writeFileString(path.join(root, name), "fixture");
+        }
+        for (const [name, target] of [
+          ["style.css", ".reports/theme.css"],
+          ["hidden.css", ".reports/.local.css"],
+          ["secret.css", ".reports/.cache/secret.css"],
+          ["notes.css", ".reports/notes.txt"],
+          ["library.js", "shared/library.js"],
+          ["linked.html", "shared/main.html"],
+        ] as const) {
+          yield* fs.symlink(path.join(root, target), path.join(folder, name));
+        }
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(path.join(root, "shared"), path.join(folder, "vendor"), "junction"),
+        );
+
+        const tokenFor = (name: string) =>
+          issueAssetUrl({
+            resource: {
+              _tag: "workspace-file",
+              threadId: ThreadId.make("thread-1"),
+              path: path.join(folder, name),
+            },
+            workspaceRoot: root,
+          }).pipe(Effect.map(assetToken));
+
+        const token = yield* tokenFor("page.html");
+        expect(yield* resolveAsset(token, "style.css")).toMatchObject({
+          path: path.join(folder, "theme.css"),
+        });
+        expect(yield* resolveAsset(token, "img/logo.png")).toMatchObject({
+          path: path.join(folder, "img/logo.png"),
+        });
+        for (const name of [
+          "hidden.css",
+          "secret.css",
+          "notes.css",
+          "library.js",
+          "vendor/library.js",
+          "linked.html",
+        ]) {
+          expect(yield* resolveAsset(token, name), name).toBeNull();
+        }
+        // Selecting the linked entry itself allows only that page, plus dependencies beside the link.
+        const linked = yield* tokenFor("linked.html");
+        expect(yield* resolveAsset(linked, "linked.html")).toMatchObject({
+          path: path.join(root, "shared/main.html"),
+        });
+        expect(yield* resolveAsset(linked, "style.css")).toMatchObject({
+          path: path.join(folder, "theme.css"),
+        });
+        expect(yield* resolveAsset(linked, "library.js")).toBeNull();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "requires image targets for linked project icons at issue and read time",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const icon = path.join(root, "logo.svg");
+        const link = path.join(root, "favicon.svg");
+        const page = path.join(root, "report.html");
+        yield* fs.writeFileString(icon, "<svg/>");
+        yield* fs.writeFileString(page, "<h1>Report</h1>");
+        yield* fs.symlink(icon, link);
+        const resource = { _tag: "project-favicon", cwd: root } as const;
+        const token = assetToken(yield* issueAssetUrl({ resource }));
+        expect(yield* resolveAsset(token, "favicon.svg")).toMatchObject({ path: icon });
+        yield* fs.remove(link);
+        yield* fs.symlink(page, link);
+        expect(yield* resolveAsset(token, "favicon.svg")).toBeNull();
+        for (const projectFaviconPath of ["favicon.svg", link]) {
+          expect(
+            yield* issueAssetUrl({ resource, projectFaviconPath }).pipe(Effect.flip),
+          ).toBeInstanceOf(AssetPreviewTypeValidationError);
+        }
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("issues workspace URLs that resolve the entry file and sibling assets", () =>

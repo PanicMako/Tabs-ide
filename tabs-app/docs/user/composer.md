@@ -14,6 +14,11 @@ If you replace a file in a waiting message, the earlier attachment keeps
 its own contents. Retrying the same upload keeps the same preview. Older
 queued files with a recorded filename may open as downloads.
 
+When you open a workspace HTML report, keep its styles, scripts, images,
+audio and video beside the page or in a visible subfolder. A folder such
+as `.reports` can contain the page. Hidden files below it and links to
+other folders stay out of the preview.
+
 ## Switch models or accounts
 
 Open the model name below your draft or type `/model`. Choose an account and a

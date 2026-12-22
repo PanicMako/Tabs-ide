@@ -23,6 +23,9 @@ import {
   audioMimeTypeFromExtension,
   hostPreviewMimeTypeFromExtension,
   isDraftWorkspaceFilePreviewPath,
+  isOfficeDocumentPath,
+  isWorkspaceAudioPreviewPath,
+  isWorkspaceVideoPreviewPath,
   isWorkspaceImagePreviewPath,
   isWorkspacePreviewEntryPath,
   WORKSPACE_BROWSER_PREVIEW_EXTENSIONS,
@@ -89,6 +92,19 @@ const inlinePreviewMimeTypeForExtension = (extension: string) =>
 const PREVIEW_ASSET_EXTENSIONS = new Set([
   ...WORKSPACE_BROWSER_PREVIEW_EXTENSIONS,
   ...WORKSPACE_IMAGE_PREVIEW_EXTENSIONS,
+  // Only web media belongs to the folder grant. Adding a viewer does not expand it.
+  ".m4v",
+  ".mp4",
+  ".ogv",
+  ".webm",
+  ".aac",
+  ".flac",
+  ".m4a",
+  ".mp3",
+  ".oga",
+  ".ogg",
+  ".opus",
+  ".wav",
   ".css",
   ".js",
   ".mjs",
@@ -98,12 +114,42 @@ const PREVIEW_ASSET_EXTENSIONS = new Set([
   ".woff2",
 ]);
 
+const isHtmlPage = (name: string) => /\.html?$/i.test(name);
+
+function isPreviewDependencyPath(name: string, path: Path.Path): boolean {
+  return (
+    name.length > 0 &&
+    !name.includes("\0") &&
+    !path.isAbsolute(name) &&
+    !name.split(/[\\/]/).some((part) => part.startsWith(".")) &&
+    PREVIEW_ASSET_EXTENSIONS.has(path.extname(name).toLowerCase())
+  );
+}
+
+function matchesPreviewType(requested: string, target: string): boolean {
+  if (isWorkspaceImagePreviewPath(requested)) return isWorkspaceImagePreviewPath(target);
+  if (isWorkspaceVideoPreviewPath(requested)) return isWorkspaceVideoPreviewPath(target);
+  if (isWorkspaceAudioPreviewPath(requested)) return isWorkspaceAudioPreviewPath(target);
+  if (isOfficeDocumentPath(requested)) return isOfficeDocumentPath(target);
+  if (isHtmlPage(requested)) return isHtmlPage(target);
+  return (
+    (requested.toLowerCase().endsWith(".pdf") && target.toLowerCase().endsWith(".pdf")) ||
+    (requested.toLowerCase().endsWith(".xhtml") && target.toLowerCase().endsWith(".xhtml"))
+  );
+}
+
+function escapesRoot(relative: string, path: Path.Path): boolean {
+  return relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+}
+
 const AssetClaimsSchema = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("workspace-file"),
     workspaceRoot: Schema.String,
     baseRelativePath: Schema.String,
+    // Older URLs grant no exception for a linked page outside this folder.
+    entryFileName: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -266,8 +312,14 @@ const resolveCanonicalFile = Effect.fn("AssetAccess.resolveCanonicalFile")(funct
   return Option.isSome(info) && info.value.type === "File" ? canonicalFile.value : null;
 });
 
+interface WorkspaceFileRequest {
+  readonly workspaceRoot: string;
+  readonly relativePath: string;
+  readonly previewFolder?: { readonly baseRelativePath: string; readonly isEntry: boolean };
+}
+
 const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWorkspaceFile")(
-  function* (input: { readonly workspaceRoot: string; readonly relativePath: string }) {
+  function* (input: WorkspaceFileRequest) {
     const fileSystem = yield* FileSystem.FileSystem;
     const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
     const resolved = yield* workspacePaths.resolveRelativePathWithinRoot(input).pipe(
@@ -286,17 +338,25 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
 
     const path = yield* Path.Path;
     const relative = path.relative(canonicalRoot.value, canonicalFile.value);
-    if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    if (!relative || escapesRoot(relative, path)) return null;
+    if (input.previewFolder) {
+      const { baseRelativePath, isEntry } = input.previewFolder;
+      // Compare against the physical folder recorded when the user opened the page.
+      // A link to the entry may leave that folder. A link loaded by that page may not.
+      const base = path.join(canonicalRoot.value, baseRelativePath);
+      const belowBase = path.relative(base, canonicalFile.value);
+      const outside = escapesRoot(belowBase, path);
+      if (outside && !isEntry) return null;
+      if (isEntry && !isHtmlPage(canonicalFile.value)) return null;
+      if (!isPreviewDependencyPath(outside ? relative : belowBase, path)) return null;
+    }
 
     const info = yield* optionOnNotFound(fileSystem.stat(canonicalFile.value));
     return Option.isSome(info) && info.value.type === "File" ? canonicalFile.value : null;
   },
 );
 
-const resolveCanonicalWorkspaceFileForRequest = (input: {
-  readonly workspaceRoot: string;
-  readonly relativePath: string;
-}) =>
+const resolveCanonicalWorkspaceFileForRequest = (input: WorkspaceFileRequest) =>
   resolveCanonicalWorkspaceFile(input).pipe(
     Effect.tapError((cause) =>
       Effect.logError("Failed to resolve canonical asset path.", {
@@ -446,6 +506,9 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
         resource: input.resource,
       });
     }
+    if (!matchesPreviewType(resolved.relativePath, canonicalFile)) {
+      return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+    }
     const canonicalWorkspaceRoot = yield* fileSystem.realPath(input.workspaceRoot).pipe(
       Effect.mapError(
         (cause) =>
@@ -460,23 +523,51 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
     )
       ? yield* readImageDimensionsFromHeader(canonicalFile)
       : null;
+    const fileName = path.basename(resolved.relativePath);
+    if (!isHtmlPage(resolved.relativePath)) {
+      return {
+        claims: {
+          version: 1 as const,
+          kind: "workspace-file-exact" as const,
+          workspaceRoot: canonicalWorkspaceRoot,
+          relativePath: resolved.relativePath,
+          expiresAt: input.expiresAt,
+        },
+        fileName,
+        imageDimensions,
+      };
+    }
+    const base = yield* fileSystem
+      .realPath(path.dirname(resolved.absolutePath))
+      .pipe(
+        Effect.mapError(
+          (cause) => new AssetWorkspaceResolutionError({ resource: input.resource, cause }),
+        ),
+      );
+    const baseRelativePath = path.relative(canonicalWorkspaceRoot, base) || ".";
+    const relativeTarget = path.relative(base, canonicalFile);
+    if (
+      escapesRoot(baseRelativePath, path) ||
+      !isPreviewDependencyPath(fileName, path) ||
+      !isPreviewDependencyPath(
+        escapesRoot(relativeTarget, path)
+          ? path.relative(canonicalWorkspaceRoot, canonicalFile)
+          : relativeTarget,
+        path,
+      )
+    ) {
+      return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+    }
     return {
-      claims: isWorkspaceImagePreviewPath(resolved.relativePath)
-        ? {
-            version: 1 as const,
-            kind: "workspace-file-exact" as const,
-            workspaceRoot: canonicalWorkspaceRoot,
-            relativePath: resolved.relativePath,
-            expiresAt: input.expiresAt,
-          }
-        : {
-            version: 1 as const,
-            kind: "workspace-file" as const,
-            workspaceRoot: canonicalWorkspaceRoot,
-            baseRelativePath: path.dirname(resolved.relativePath),
-            expiresAt: input.expiresAt,
-          },
-      fileName: path.basename(resolved.relativePath),
+      claims: {
+        version: 1 as const,
+        kind: "workspace-file" as const,
+        workspaceRoot: canonicalWorkspaceRoot,
+        baseRelativePath,
+        entryFileName: fileName,
+        expiresAt: input.expiresAt,
+      },
+      fileName,
       imageDimensions,
     };
   },
@@ -608,19 +699,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         resource: input.resource,
         expiresAt,
       });
-      // A page can pull in its sibling files, so it gets a folder claim. Video, audio and Office
-      // files stand alone: the token opens exactly that one file.
-      claims =
-        isWorkspacePreviewEntryPath(input.resource.path) ||
-        finalized.claims.kind === "workspace-file-exact"
-          ? finalized.claims
-          : {
-              version: 1,
-              kind: "workspace-file-exact",
-              workspaceRoot: finalized.claims.workspaceRoot,
-              relativePath: path.join(finalized.claims.baseRelativePath, finalized.fileName),
-              expiresAt,
-            };
+      claims = finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
       break;
@@ -743,6 +822,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             ),
           )
         : null;
+      if (canonicalFaviconPath && !isWorkspaceImagePreviewPath(canonicalFaviconPath)) {
+        return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
+      }
       if (sourceFaviconPath && !canonicalFaviconPath) {
         return yield* new AssetProjectFaviconNotFoundError({
           resource: input.resource,
@@ -924,7 +1006,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       workspaceRoot: claims.workspaceRoot,
       relativePath: claims.relativePath,
     });
-    return faviconPath ? ({ kind: "file", path: faviconPath } satisfies ResolvedAsset) : null;
+    return faviconPath && isWorkspaceImagePreviewPath(faviconPath)
+      ? ({ kind: "file", path: faviconPath } satisfies ResolvedAsset)
+      : null;
   }
 
   if (claims.kind === "project-favicon-external") {
@@ -937,7 +1021,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ),
       Effect.orElseSucceed(() => null),
     );
-    return faviconPath === claims.filePath
+    return faviconPath === claims.filePath && isWorkspaceImagePreviewPath(faviconPath)
       ? ({ kind: "file", path: faviconPath } satisfies ResolvedAsset)
       : null;
   }
@@ -1004,24 +1088,20 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       workspaceRoot: claims.workspaceRoot,
       relativePath: claims.relativePath,
     });
-    return exactWorkspaceFile
+    return exactWorkspaceFile && matchesPreviewType(claims.relativePath, exactWorkspaceFile)
       ? ({ kind: "file", path: exactWorkspaceFile } satisfies ResolvedAsset)
       : null;
   }
-  const segments = decodedPath.split(/[\\/]/);
-  if (
-    decodedPath.length === 0 ||
-    decodedPath.includes("\0") ||
-    segments.some((segment) => segment === "." || segment === ".." || segment.startsWith(".")) ||
-    !PREVIEW_ASSET_EXTENSIONS.has(path.extname(decodedPath).toLowerCase())
-  ) {
-    return null;
-  }
+  if (!isPreviewDependencyPath(decodedPath, path)) return null;
   const joinedRelativePath =
     claims.baseRelativePath === "." ? decodedPath : path.join(claims.baseRelativePath, decodedPath);
   const workspaceFile = yield* resolveCanonicalWorkspaceFileForRequest({
     workspaceRoot: claims.workspaceRoot,
     relativePath: joinedRelativePath,
+    previewFolder: {
+      baseRelativePath: claims.baseRelativePath,
+      isEntry: decodedPath === claims.entryFileName,
+    },
   });
   return workspaceFile ? ({ kind: "file", path: workspaceFile } satisfies ResolvedAsset) : null;
 });
@@ -1088,9 +1168,10 @@ export const resolveDraftWorkspaceAsset = Effect.fn("AssetAccess.resolveDraftWor
     const path = yield* Path.Path;
     const decoded = decodeRelativePath(relativePath);
     if (decoded !== path.basename(claims.relativePath)) return null;
-    return yield* resolveCanonicalWorkspaceFileForRequest({
+    const target = yield* resolveCanonicalWorkspaceFileForRequest({
       workspaceRoot: claims.workspaceRoot,
       relativePath: claims.relativePath,
     });
+    return target && matchesPreviewType(claims.relativePath, target) ? target : null;
   },
 );
