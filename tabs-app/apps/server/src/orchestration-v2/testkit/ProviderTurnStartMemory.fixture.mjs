@@ -48,7 +48,7 @@ const dependencies = Layer.mergeAll(
   Layer.mock(Handoff.ContextHandoffServiceV2)({}),
   Id.layer,
   FileSystem.layerNoop({}),
-  Layer.mock(Git.GitWorkflowService)({}),
+  Layer.mock(Git.GitWorkflowService)({ headPath: () => Effect.succeed(null) }),
   Layer.mock(Project.ProjectService)({}),
   Layer.mock(Auth.ProviderAuthService)({}),
   Layer.mock(Projection.ProjectionStoreV2)({

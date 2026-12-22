@@ -7,6 +7,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 
 export const layer = Layer.merge(
   Layer.mock(GitWorkflow.GitWorkflowService)({
+    headPath: () => Effect.succeed(null),
     pruneWorktrees: () => Effect.void,
     createWorktree: () => Effect.succeed({} as never),
   }),

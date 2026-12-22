@@ -200,6 +200,7 @@ function makeDeterministicAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
+        const sessionScope = yield* Effect.scope;
         const events = yield* PubSub.unbounded<ProviderAdapterV2Event>();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
@@ -293,13 +294,11 @@ function makeDeterministicAdapter(input: {
                 },
               ]);
               const terminalGate = input.terminalGate?.(turnInput);
-              if (terminalGate !== undefined) {
-                yield* Deferred.await(terminalGate);
-              } else if (!input.shouldComplete(turnInput)) {
+              if (terminalGate === undefined && !input.shouldComplete(turnInput)) {
                 return;
               }
               const response = input.response(turnInput);
-              yield* publish([
+              const complete = publish([
                 {
                   type: "provider_turn.updated",
                   driver: input.driver,
@@ -358,6 +357,13 @@ function makeDeterministicAdapter(input: {
                   threadDisposition: "reusable",
                 },
               ]);
+              // Accept the turn before waiting for its terminal event. Blocking startTurn
+              // holds the checkout lease that children need to start in the same folder.
+              if (terminalGate === undefined) return yield* complete;
+              yield* Deferred.await(terminalGate).pipe(
+                Effect.andThen(complete),
+                Effect.forkIn(sessionScope),
+              );
             }),
           steerTurn: () => Effect.void,
           interruptTurn: ({ providerThread, providerTurnId }) =>
