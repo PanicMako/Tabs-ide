@@ -172,6 +172,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import { useLocation, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
   activateProjectSurface,
+  activateProjectThenVerify,
   getInFlightSurfaceActivation,
   isPathAlignedWithSurfaceActivation,
   isPathTargetingThread,
@@ -13199,17 +13200,18 @@ export function WorkspaceShell(props: {
 
   const focusProject = useCallback(
     async (projectId: ProjectId) => {
-      const exists = await verifyProjectExists(projectId);
-      if (!exists) return;
-
-      await activateProjectSurface({
-        projectId,
-        projects,
-        threads,
-        navigate,
-        currentPathname: location.pathname,
-        stayOnSettings: location.pathname === "/settings",
-      });
+      if (!projects.some((project) => project.id === projectId)) return;
+      await activateProjectThenVerify(
+        {
+          projectId,
+          projects,
+          threads,
+          navigate,
+          currentPathname: location.pathname,
+          stayOnSettings: location.pathname === "/settings",
+        },
+        verifyProjectExists,
+      );
     },
     [location.pathname, navigate, projects, threads, verifyProjectExists],
   );

@@ -343,3 +343,25 @@ export async function activateProjectSurface(
 
   return surface;
 }
+
+/**
+ * Switches to a project at once, then checks that its folder still exists. The check is a round
+ * trip to the project's machine: waiting for it delayed every switch, and a slow reply to an
+ * earlier click could override a later one.
+ *
+ * `verify` closes a project whose folder is gone and resolves to false.
+ */
+export function activateProjectThenVerify(
+  options: ActivateProjectSurfaceOptions,
+  verify: (projectId: ProjectId) => Promise<boolean>,
+): Promise<ResolvedProjectTargetSurface> {
+  const activation = activateProjectSurface(options);
+  void verify(options.projectId).then(async (exists) => {
+    if (exists) return;
+    // Closing the project moved the workspace to a neighbor or an empty tab; show that.
+    const fallback = useWorkspaceShellStore.getState().session.activeProjectId;
+    if (fallback) await activateProjectSurface({ ...options, projectId: fallback });
+    else await options.navigate({ to: "/" });
+  });
+  return activation;
+}

@@ -19,6 +19,7 @@ import type { Project, Thread } from "../types";
 import type { ProjectWorkspaceSettings } from "@tabs/contracts/settings";
 import {
   activateProjectSurface,
+  activateProjectThenVerify,
   resolveProjectTargetSurface,
   getInFlightSurfaceActivation,
   clearInFlightSurfaceActivation,
@@ -94,6 +95,51 @@ describe("projectSurfaceCoordinator & Per-Project Tool Restoration", () => {
         [projectB.id]: createDefaultProjectWorkspaceSettings(),
       },
     });
+  });
+
+  it("switches without waiting for the folder check, and the latest click wins", async () => {
+    const navigate = vi.fn().mockResolvedValue(undefined);
+    const replies: Array<(exists: boolean) => void> = [];
+    const verify = () => new Promise<boolean>((resolve) => replies.push(resolve));
+
+    const toB = activateProjectThenVerify(
+      { projectId: projectB.id, projects, threads, navigate },
+      verify,
+    );
+    // Nothing has replied yet, and the workspace has already moved.
+    expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(projectB.id);
+    const toA = activateProjectThenVerify(
+      { projectId: projectA.id, projects, threads, navigate },
+      verify,
+    );
+    await Promise.all([toB, toA]);
+
+    // The earlier check answering last must not pull the user back.
+    replies[1]?.(true);
+    replies[0]?.(true);
+    await Promise.resolve();
+    expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(projectA.id);
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the neighboring project when the folder turns out to be gone", async () => {
+    const navigate = vi.fn().mockResolvedValue(undefined);
+
+    await activateProjectThenVerify(
+      { projectId: projectB.id, projects, threads, navigate },
+      async (projectId) => {
+        useWorkspaceShellStore.getState().closeProject(projectId);
+        return false;
+      },
+    );
+
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenLastCalledWith({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: projectA.environmentId, threadId: threadA1.id },
+      }),
+    );
+    expect(useWorkspaceShellStore.getState().session.activeProjectId).toBe(projectA.id);
   });
 
   it("1. A/Agents thread → B/Code → A restores Agents → B restores Code", async () => {
