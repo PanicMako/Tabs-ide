@@ -21,6 +21,8 @@ import {
   activateProjectSurface,
   activateProjectThenVerify,
   resolveProjectTargetSurface,
+  resolveProjectAgentThread,
+  sortProjectThreads,
   getInFlightSurfaceActivation,
   clearInFlightSurfaceActivation,
   isPathAlignedWithSurfaceActivation,
@@ -95,6 +97,59 @@ describe("projectSurfaceCoordinator & Per-Project Tool Restoration", () => {
         [projectB.id]: createDefaultProjectWorkspaceSettings(),
       },
     });
+  });
+
+  it("restores an active remembered thread without ranking the project history", () => {
+    const recent = {
+      ...threadA1,
+      id: ThreadId.makeUnsafe("recent"),
+      updatedAt: "2026-01-01T02:00:00.000Z",
+    };
+    const archived = {
+      ...recent,
+      id: ThreadId.makeUnsafe("archived"),
+      archivedAt: recent.updatedAt,
+    };
+    const history = [archived, threadB1, recent, threadA1];
+    expect(resolveProjectAgentThread(projectA.id, history, threadA1.id)).toBe(threadA1);
+    expect(resolveProjectAgentThread(projectA.id, history, archived.id)).toBe(recent);
+    expect(resolveProjectAgentThread(projectA.id, history, threadB1.id)).toBe(recent);
+    expect(resolveProjectAgentThread(projectA.id, [archived, threadB1], null)).toBeNull();
+  });
+
+  it("reads each update time once when ordering history and keeps the source intact", () => {
+    let reads = 0;
+    const history = Object.freeze(
+      [2, 0, 3, 1].map((hour) => ({
+        ...threadA1,
+        get updatedAt() {
+          reads++;
+          return `2026-01-01T0${hour}:00:00.000Z`;
+        },
+      })),
+    );
+    const ordered = sortProjectThreads(history);
+    expect(reads).toBe(history.length);
+    expect(ordered).toEqual([history[2], history[0], history[3], history[1]]);
+  });
+
+  it("picks the first thread in history order for ties and malformed timestamps", () => {
+    const later = {
+      ...threadA1,
+      id: ThreadId.makeUnsafe("later"),
+      createdAt: "2026-01-01T01:00:00.000Z",
+    };
+    const tied = { ...later, id: ThreadId.makeUnsafe("tied") };
+    const invalid = { ...threadA1, id: ThreadId.makeUnsafe("legacy"), updatedAt: "invalid" };
+    for (const history of [
+      [threadA1, later, tied],
+      [tied, later, threadA1],
+      [invalid, threadA1, later],
+    ]) {
+      expect(resolveProjectAgentThread(projectA.id, history, null)).toBe(
+        sortProjectThreads(history)[0],
+      );
+    }
   });
 
   it("switches without waiting for the folder check, and the latest click wins", async () => {

@@ -12,14 +12,15 @@ import {
  * Sort threads by recency (updatedAt -> createdAt).
  */
 export function sortProjectThreads(threads: ReadonlyArray<Thread>): Thread[] {
-  return threads.toSorted((left, right) => {
-    const rightTime = Date.parse(right.updatedAt ?? right.createdAt);
-    const leftTime = Date.parse(left.updatedAt ?? left.createdAt);
-    if (!Number.isNaN(rightTime) && !Number.isNaN(leftTime) && rightTime !== leftTime) {
-      return rightTime - leftTime;
-    }
-    return right.createdAt.localeCompare(left.createdAt);
-  });
+  if (threads.length < 2) return [...threads];
+  return threads
+    .map((thread) => ({ thread, time: Date.parse(thread.updatedAt ?? thread.createdAt) }))
+    .sort((left, right) => {
+      const byUpdate = right.time - left.time;
+      // Equal or invalid timestamps fall back to creation order.
+      return byUpdate || right.thread.createdAt.localeCompare(left.thread.createdAt);
+    })
+    .map(({ thread }) => thread);
 }
 
 /**
@@ -29,10 +30,29 @@ export function resolveMostRecentThreadForProject(
   projectId: ProjectId,
   threads: ReadonlyArray<Thread>,
 ): Thread | null {
-  const activeThreads = threads.filter(
-    (thread) => thread.projectId === projectId && thread.archivedAt === null,
-  );
-  return sortProjectThreads(activeThreads)[0] ?? null;
+  let latest: Thread | null = null;
+  let latestTime = -Infinity;
+  for (const thread of threads) {
+    if (thread.projectId !== projectId || thread.archivedAt !== null) continue;
+    const time = Date.parse(thread.updatedAt ?? thread.createdAt);
+    if (Number.isNaN(time)) {
+      // Mixed valid and invalid dates use the history list's pairwise fallback.
+      return (
+        sortProjectThreads(
+          threads.filter((item) => item.projectId === projectId && item.archivedAt === null),
+        )[0] ?? null
+      );
+    }
+    if (
+      latest === null ||
+      time > latestTime ||
+      (time === latestTime && thread.createdAt.localeCompare(latest.createdAt) > 0)
+    ) {
+      latest = thread;
+      latestTime = time;
+    }
+  }
+  return latest;
 }
 
 /**
@@ -43,10 +63,12 @@ export function resolveProjectAgentThread(
   threads: ReadonlyArray<Thread>,
   rememberedThreadId: ThreadId | null,
 ): Thread | null {
-  const activeThreads = threads.filter((thread) => thread.archivedAt === null);
   const rememberedThread = rememberedThreadId
-    ? activeThreads.find(
-        (thread) => thread.id === rememberedThreadId && thread.projectId === projectId,
+    ? threads.find(
+        (thread) =>
+          thread.id === rememberedThreadId &&
+          thread.projectId === projectId &&
+          thread.archivedAt === null,
       )
     : null;
   return rememberedThread ?? resolveMostRecentThreadForProject(projectId, threads);

@@ -177,6 +177,9 @@ import {
   isPathAlignedWithSurfaceActivation,
   isPathTargetingThread,
   missingRememberedProjectThread,
+  resolveProjectAgentThread,
+  resolveProjectAgentThreadId,
+  sortProjectThreads,
 } from "../lib/projectSurfaceCoordinator";
 import { markStartupStage } from "../lib/startupReadiness";
 import { PageLoadingState } from "./PageLoadingState";
@@ -1169,17 +1172,6 @@ function resolveServerPresetRuntimeStatus(input: {
   return "idle";
 }
 
-function sortProjectThreads(threads: ReadonlyArray<Thread>): Thread[] {
-  return threads.toSorted((left, right) => {
-    const rightTime = Date.parse(right.updatedAt ?? right.createdAt);
-    const leftTime = Date.parse(left.updatedAt ?? left.createdAt);
-    if (!Number.isNaN(rightTime) && !Number.isNaN(leftTime) && rightTime !== leftTime) {
-      return rightTime - leftTime;
-    }
-    return right.createdAt.localeCompare(left.createdAt);
-  });
-}
-
 function resolveProjectDefaultBrowserUrl(
   _project: Project,
   settings: ProjectWorkspaceSettings,
@@ -1337,47 +1329,6 @@ function resolveProjectById(
           project.id === projectId && (!environmentId || project.environmentId === environmentId),
       ) ?? null)
     : null;
-}
-
-function resolveMostRecentThreadForProject(
-  projectId: ProjectId,
-  threads: ReadonlyArray<Thread>,
-): Thread | null {
-  return sortProjectThreads(threads.filter((thread) => thread.projectId === projectId))[0] ?? null;
-}
-
-function resolveProjectAgentThread(
-  projectId: ProjectId,
-  threads: ReadonlyArray<Thread>,
-  rememberedThreadId: ThreadId | null,
-): Thread | null {
-  // Archived threads are never auto-opened as a project's default thread.
-  const activeThreads = threads.filter((thread) => thread.archivedAt === null);
-  const rememberedThread = rememberedThreadId
-    ? activeThreads.find(
-        (thread) => thread.id === rememberedThreadId && thread.projectId === projectId,
-      )
-    : null;
-  return rememberedThread ?? resolveMostRecentThreadForProject(projectId, activeThreads);
-}
-
-function resolveProjectAgentThreadId(
-  projectId: ProjectId,
-  threads: ReadonlyArray<Thread>,
-  rememberedThreadId: ThreadId | null,
-): ThreadId | null {
-  if (rememberedThreadId) {
-    const draft = composerDraftActions.getDraftThread(rememberedThreadId);
-    if (draft && draft.projectId === projectId) {
-      return rememberedThreadId;
-    }
-  }
-  const projectDraft = composerDraftActions.getDraftThreadByProjectId(projectId);
-  if (projectDraft) {
-    return projectDraft.threadId;
-  }
-  const resolved = resolveProjectAgentThread(projectId, threads, rememberedThreadId);
-  return resolved?.id ?? null;
 }
 
 function TitlebarNotificationBell({ onOpenSettings }: { onOpenSettings?: () => void }) {
