@@ -4,6 +4,14 @@ All notable changes to Tabs IDE will be documented in this file.
 
 ## [Unreleased]
 
+## [v2.17.0] - 2026-12-23
+
+- Organize remote machines and local projects into customer profiles, and switch between them from the tab bar or command palette.
+- Pair a phone to follow explicitly shared threads in a browser, or try the experimental direct connection from T3 Code Mobile.
+- See each account's remaining usage next to it in the model picker.
+- Terminals on macOS use the whole pane again.
+- Project switching no longer waits for a folder check, and the composer keeps Send on screen in small windows.
+- A shared provider update is reported as successful only when every account using it can start.
 - Switch models, subscriptions or providers inside a conversation. Both composer sizes show the account in use. A different account takes over when you send your next message.
 - Switching accounts keeps your full new message, carries the most useful earlier turns and lets the agent look up omitted items. Tabs can start a fresh session when the old one is full and leaves running background work alone.
 - Chat marks account, model and effort changes above the prompt that used them. Earlier replies keep the account that produced them, including in forks.
