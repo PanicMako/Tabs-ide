@@ -81,7 +81,7 @@ export function AppIconStep({
 }) {
   return (
     <SetupCard labelledBy="setup-icon-title" step={2}>
-      <div className="grid grid-cols-1 items-center gap-10 py-3 md:grid-cols-[1fr_1.05fr] md:gap-12 md:py-6">
+      <div className="grid grid-cols-1 items-center gap-10 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-12 md:py-6">
         <div>
           <p className={SETUP_EYEBROW_CLASS}>A familiar face</p>
           <h2
@@ -89,8 +89,7 @@ export function AppIconStep({
             style={{ fontFamily: "var(--font-display, var(--font-sans))" }}
             className="setup-headline text-white"
           >
-            Choose your
-            <br />
+            Choose your <br />
             app icon.
           </h2>
           <p className="setup-supporting-copy mt-6 max-w-xs text-base leading-7 text-white/85">
@@ -120,9 +119,9 @@ export function AppIconStep({
                 <img
                   src={`/onboarding/app-icon-${item.id}.png`}
                   alt=""
-                  className="size-16 rounded-surface shadow-md sm:size-24"
+                  className="aspect-square h-auto w-16 max-w-full rounded-surface shadow-md sm:w-24"
                 />
-                <span className="flex flex-col items-center gap-0.5 text-center">
+                <span className="flex max-w-full flex-col items-center gap-0.5 text-center wrap-anywhere">
                   <span className="text-xs font-semibold">{item.label}</span>
                   <span className="text-[11px] text-white/85">{item.description}</span>
                 </span>
@@ -157,7 +156,7 @@ export function AppearanceStep({
 }) {
   return (
     <SetupCard labelledBy="setup-appearance-title" step={3}>
-      <div className="grid grid-cols-1 items-center gap-10 py-3 md:grid-cols-[1fr_1.05fr] md:gap-12 md:py-6">
+      <div className="grid grid-cols-1 items-center gap-10 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-12 md:py-6">
         <div>
           <p className={SETUP_EYEBROW_CLASS}>Set the mood</p>
           <h2
@@ -165,8 +164,7 @@ export function AppearanceStep({
             style={{ fontFamily: "var(--font-display, var(--font-sans))" }}
             className="setup-headline text-white"
           >
-            Choose your
-            <br />
+            Choose your <br />
             appearance.
           </h2>
           <p className="setup-supporting-copy mt-6 max-w-xs text-base leading-7 text-white/85">
@@ -234,7 +232,7 @@ function ProjectStatusNote({ status }: { readonly status: SetupProjectStatus }) 
     <span
       role={status.kind === "error" ? "alert" : "status"}
       aria-live="polite"
-      className={`inline-flex items-center gap-1.5 text-xs ${status.kind === "error" ? "text-white" : "text-white/85"}`}
+      className={`inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs wrap-anywhere ${status.kind === "error" ? "text-white" : "text-white/85"}`}
     >
       {status.kind === "adding" && (
         <LoaderCircleIcon aria-hidden="true" className="size-3.5 animate-spin" />

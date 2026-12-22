@@ -39,6 +39,12 @@ Activity indicators and recent activity ordering use threads on the
 project’s own machine. A project with the same identifier on a linked
 machine has its own activity.
 
+## First-run setup
+
+Open **Settings → General → Re-run Setup Wizard** to change the icon or
+appearance. On a short screen, scroll the current step to reach the preview
+and next action. The wallpaper, sound and skip controls stay at the top.
+
 ## Motion
 
 **Settings → General → Panel animations** sets how long panels take to move, with a live preview.

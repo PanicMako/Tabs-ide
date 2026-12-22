@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "@tabs/client-runtime/state";
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { closeWelcomeWizard, manualOnboardingActiveAtom } from "../../onboarding/firstRun";
@@ -9,17 +10,25 @@ import {
   transitionFirstRunGateState,
 } from "../../onboarding/firstRun.logic";
 import { readModelStateAtom } from "../../state/readModel";
+import type { AppState } from "../../state/readModelTransitions";
 import {
   isClientSettingsHydrated,
   updateClientSettings,
   useClientSettings,
 } from "../../state/settings";
-import { threadsHydratedAtom } from "../../state/threads";
 import { useGuidedTourStore } from "../../stores/guidedTourStore";
 import { useWorkspaceShellStore } from "../../workspaceShellStore";
 import { WelcomeWizard } from "./WelcomeWizard";
 
 const FIRST_RUN_DECISION_TIMEOUT_MS = 4_000;
+
+// Once setup is complete, the root gate no longer needs to subscribe to
+// incoming thread events. Manual setup and settings resets remain live.
+const settledWorkspaceAtom = Atom.make<AppState>({
+  projects: [],
+  threads: [],
+  threadsHydrated: true,
+});
 
 export interface FirstRunGateProps {
   readonly enabled?: boolean;
@@ -31,21 +40,19 @@ export function FirstRunGate({ enabled = true, children }: FirstRunGateProps) {
   const clientSettings = useClientSettings();
   const onboardingCompletedAt = clientSettings.onboardingCompletedAt;
   const manualOnboardingActive = useAtomValue(manualOnboardingActiveAtom);
-  const threadsHydrated = useAtomValue(threadsHydratedAtom);
-  const readModel = useAtomValue(readModelStateAtom);
-  const hasRestorableSession = useWorkspaceShellStore(
-    (state) => state.session.openProjectIds.length > 0,
+  const settingsHydrated = isClientSettingsHydrated();
+  const settled = !enabled || (settingsHydrated && onboardingCompletedAt !== null);
+  const { projects, threads, threadsHydrated } = useAtomValue(
+    settled ? settledWorkspaceAtom : readModelStateAtom,
   );
-
-  const projects = readModel.projects;
-  const threads = readModel.threads;
+  const hasRestorableSession = useWorkspaceShellStore(
+    (state) => !settled && state.session.openProjectIds.length > 0,
+  );
 
   const workspaceFresh = isFreshFirstRunWorkspace({
     projects,
     threads,
   });
-
-  const settingsHydrated = isClientSettingsHydrated();
 
   const { decision: resolvedDecision } = resolveFirstRunDecision({
     enabled,

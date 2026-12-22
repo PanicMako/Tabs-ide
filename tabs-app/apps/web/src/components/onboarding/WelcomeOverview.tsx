@@ -13,8 +13,7 @@ export function WelcomeOverview({ onNext }: { readonly onNext: () => void }) {
             className="setup-headline setup-welcome-headline text-white"
           >
             <span className="block">
-              Bigger than
-              <br />
+              Bigger than <br />
               an IDE.
             </span>
             <span className="setup-heading-accent block text-[#dce4ff]">One window.</span>

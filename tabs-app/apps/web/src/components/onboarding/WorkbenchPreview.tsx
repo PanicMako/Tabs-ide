@@ -28,7 +28,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
     <div
       data-slot="onboarding-workbench-preview"
       data-preview-mode={mode}
-      className={`overflow-hidden rounded-lg border shadow-xl shadow-black/10 ${light ? "border-black/10 bg-[#faf9f7] text-neutral-800" : "border-white/15 bg-[#202020] text-neutral-200"}`}
+      className={`@container/preview min-w-0 overflow-hidden rounded-lg border shadow-xl shadow-black/10 ${light ? "border-black/10 bg-[#faf9f7] text-neutral-800" : "border-white/15 bg-[#202020] text-neutral-200"}`}
     >
       <div
         role="group"
@@ -46,7 +46,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
               aria-pressed={isActive}
               aria-controls={panelId}
               onClick={() => setProject(name)}
-              className={`relative flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-t-xl rounded-b-none border px-3 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] ${
+              className={`relative flex min-w-0 flex-1 items-center justify-between gap-2.5 rounded-t-xl rounded-b-none border px-3 py-2.5 text-xs font-medium @max-[400px]/preview:justify-center @max-[400px]/preview:px-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] ${
                 isActive
                   ? light
                     ? "-mb-px border-black/10 border-b-white bg-white !text-neutral-900 shadow-sm font-semibold z-10"
@@ -59,14 +59,14 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
               <span className="truncate">{name}</span>
               <XIcon
                 aria-hidden="true"
-                className={`size-3 shrink-0 ${light ? "!text-neutral-400 group-hover:!text-neutral-600" : "!text-white/40"}`}
+                className={`size-3 shrink-0 @max-[400px]/preview:hidden ${light ? "!text-neutral-400 group-hover:!text-neutral-600" : "!text-white/40"}`}
               />
             </button>
           );
         })}
         <PlusIcon
           aria-hidden="true"
-          className={`mb-2.5 ml-1 mr-1 size-4 shrink-0 ${light ? "!text-neutral-500 hover:!text-neutral-800" : "!text-white/60 hover:!text-white"}`}
+          className={`mb-2.5 ml-1 mr-1 size-4 shrink-0 @max-[400px]/preview:hidden ${light ? "!text-neutral-500 hover:!text-neutral-800" : "!text-white/60 hover:!text-white"}`}
         />
       </div>
       <div
@@ -87,6 +87,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
             return (
               <button
                 key={item.name}
+                title={item.name}
                 type="button"
                 aria-pressed={isToolActive}
                 aria-controls={panelId}
@@ -102,7 +103,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
                 }`}
               >
                 <ToolIcon aria-hidden="true" className="size-3.5 stroke-[1.7]" />
-                {item.name}
+                <span className="@max-[400px]/preview:sr-only">{item.name}</span>
               </button>
             );
           })}
@@ -110,7 +111,7 @@ export function WorkbenchPreview({ mode = "light" }: { readonly mode?: "light" |
       </div>
       <div
         id={panelId}
-        className={light ? "bg-white/80" : "bg-black/10"}
+        className={`@max-[384px]/preview:[&_aside]:hidden ${light ? "bg-white/80" : "bg-black/10"}`}
         aria-live="polite"
         aria-atomic="true"
       >

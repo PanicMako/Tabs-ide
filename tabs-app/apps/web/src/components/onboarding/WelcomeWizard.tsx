@@ -328,35 +328,29 @@ function HalftoneDissolveOverlay({ active }: { readonly active: boolean }) {
 interface AnimatedHalftoneProps {
   readonly isLaunching: boolean;
   readonly isSkipping: boolean;
+  readonly reducedMotion: boolean;
 }
 
-function AnimatedHalftoneCanvas({ isLaunching, isSkipping }: AnimatedHalftoneProps) {
+function AnimatedHalftoneCanvas({ isLaunching, isSkipping, reducedMotion }: AnimatedHalftoneProps) {
   const dotRef = useRef<HTMLCanvasElement | null>(null);
   const glowRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const dotCanvas = dotRef.current;
     const glowCanvas = glowRef.current;
-    if (!dotCanvas || !glowCanvas) return;
+    if (!dotCanvas || !glowCanvas || isLaunching || isSkipping) return;
     const dc = dotCanvas.getContext("2d");
     const gc = glowCanvas.getContext("2d");
     if (!dc || !gc) return;
 
     // Dot spacing and frame rate trade a little density for smoothness on modest GPUs.
     // Windows and Linux rasterize this 50k-dot path on the CPU path far more often than macOS.
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const modest =
       /Win|Linux/i.test(navigator.platform) || (navigator.hardwareConcurrency ?? 8) <= 4;
     const GRID = modest ? 9 : 6; // px between dot centers
     const FRAME_MS = modest ? 1000 / 24 : 1000 / 40;
     let W = window.innerWidth;
     let H = window.innerHeight;
-    const resize = () => {
-      W = dotCanvas.width = glowCanvas.width = window.innerWidth;
-      H = dotCanvas.height = glowCanvas.height = window.innerHeight;
-    };
-    resize();
-    window.addEventListener("resize", resize);
 
     // ── State types ──────────────────────────────────────────────────────────
     interface Spark {
@@ -384,28 +378,21 @@ function AnimatedHalftoneCanvas({ isLaunching, isSkipping }: AnimatedHalftonePro
     let nextScan = performance.now() + 4500;
 
     let last = performance.now();
-    let animId: number;
+    let animId = 0;
 
     const SPARK_HUES = [195, 258, 145, 38] as const; // cyan, violet, green, amber
     const STREAM_HUES = [195, 258, 145] as const;
 
-    let drawnOnce = false;
     const render = (now: number) => {
-      animId = requestAnimationFrame(render);
-      // Skip hidden-window frames and frames that arrive faster than the target rate.
-      if (document.hidden || now - last < FRAME_MS - 1) return;
-      // Reduced motion keeps one still frame instead of animating.
-      if (reducedMotion && drawnOnce) return;
-      drawnOnce = true;
+      if (document.hidden) return;
+      if (!reducedMotion) animId = requestAnimationFrame(render);
+      if (now - last < FRAME_MS - 1) return;
       const dt = Math.min((now - last) / 1000, 0.05);
       last = now;
       const t = now / 1000;
 
       dc.clearRect(0, 0, W, H);
       gc.clearRect(0, 0, W, H);
-
-      // Fade out by not drawing — CSS opacity handles the visual transition.
-      if (isLaunching || isSkipping) return;
 
       const cols = Math.ceil(W / GRID);
       const rows = Math.ceil(H / GRID);
@@ -569,12 +556,27 @@ function AnimatedHalftoneCanvas({ isLaunching, isSkipping }: AnimatedHalftonePro
       }
     };
 
-    animId = requestAnimationFrame(render);
+    // Coalesce resize bursts. A still frame needs repainting after a canvas
+    // resize, but it doesn't need an animation loop to detect that change.
+    const refresh = () => {
+      cancelAnimationFrame(animId);
+      if (document.hidden) return;
+      animId = requestAnimationFrame((now) => {
+        W = dotCanvas.width = glowCanvas.width = window.innerWidth;
+        H = dotCanvas.height = glowCanvas.height = window.innerHeight;
+        last = now - FRAME_MS;
+        render(now);
+      });
+    };
+    refresh();
+    window.addEventListener("resize", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       cancelAnimationFrame(animId);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
-  }, [isLaunching, isSkipping]);
+  }, [isLaunching, isSkipping, reducedMotion]);
 
   const fadeClass = cn(
     "pointer-events-none fixed inset-0 z-2 transition-opacity duration-1000",
@@ -610,6 +612,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   const [projectStatus, setProjectStatus] = useState<SetupProjectStatus>({ kind: "idle" });
   const motion = useSurfaceMotionSettings();
   const setupTitlebar = useWindowControlsInset(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const shownStepRef = useRef<number | null>(null);
@@ -1206,10 +1209,13 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
     setIsLaunching(true);
     playLaunchChime();
     stopMusic();
-    setTimeout(() => {
-      void handleFinish();
-    }, 1350);
-  }, [isLaunching, playLaunchChime, stopMusic, handleFinish]);
+    setTimeout(
+      () => {
+        void handleFinish();
+      },
+      motion.reducedMotion ? 0 : 1350,
+    );
+  }, [isLaunching, playLaunchChime, stopMusic, handleFinish, motion.reducedMotion]);
 
   const handleSkip = useCallback(() => {
     if (isLaunching || isSkipping) return;
@@ -1218,10 +1224,21 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
     playSkipChime();
     stopMusic();
     void completeOnboarding();
-    setTimeout(() => {
-      onDone?.();
-    }, 550);
-  }, [isLaunching, isSkipping, playSkipChime, stopMusic, completeOnboarding, onDone]);
+    setTimeout(
+      () => {
+        onDone?.();
+      },
+      motion.reducedMotion ? 0 : 550,
+    );
+  }, [
+    isLaunching,
+    isSkipping,
+    playSkipChime,
+    stopMusic,
+    completeOnboarding,
+    onDone,
+    motion.reducedMotion,
+  ]);
 
   // Step changes slide the track and fade the steps; the first paint just sets the state.
   useLayoutEffect(() => {
@@ -1231,6 +1248,14 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
     const animate = motion.active && shownStepRef.current !== null;
     const previous = shownStepRef.current;
     shownStepRef.current = setupStep;
+    if (previous !== null && previous !== setupStep) {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      const heading = slides[setupStep]?.querySelector("h2");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    }
     gsap.killTweensOf([track, ...slides]);
     const rest = () => {
       gsap.set(track, { xPercent: -setupStep * 100 });
@@ -1280,7 +1305,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
   return (
     <div
       ref={setPortalContainer}
-      className="setup-typography relative flex min-h-screen w-full flex-col justify-between overflow-x-hidden overflow-y-auto bg-black text-white select-none antialiased"
+      className="setup-typography relative flex h-dvh min-h-0 w-full min-w-0 flex-col overflow-hidden bg-black text-white select-none antialiased"
       style={
         {
           "--setup-caption-bottom": `${setupTitlebar.style.minHeight ?? 0}px`,
@@ -1288,7 +1313,7 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
       }
     >
       {/* Fullscreen Hyperspace Warp Speed Canvas Transition */}
-      <HalftoneDissolveOverlay active={isLaunching} />
+      <HalftoneDissolveOverlay active={isLaunching && !motion.reducedMotion} />
 
       {/* Full Visual Wallpaper Gallery Modal — bright/light scenes only for wizard */}
       <ScopedPortalContext.Provider value={portalContainer ?? undefined}>
@@ -1340,7 +1365,11 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
           Dual-canvas animated halftone: dark wave-modulated dot grid
           (multiply) + neural sparks, data streams, and scan sweeps (screen).
       ────────────────────────────────────────────────────────────────────── */}
-      <AnimatedHalftoneCanvas isLaunching={isLaunching} isSkipping={isSkipping} />
+      <AnimatedHalftoneCanvas
+        isLaunching={isLaunching}
+        isSkipping={isSkipping}
+        reducedMotion={motion.reducedMotion}
+      />
 
       <SetupHeader
         logoSrc={currentLogoSrc}
@@ -1355,149 +1384,160 @@ export function WelcomeWizard({ onDone }: WelcomeWizardProps) {
         )}
       />
 
-      {/* Main: Card carousel — card 0 = welcome, card 1 = icon, card 2 = theme */}
-      <main
-        className={cn(
-          "relative z-10 flex w-full flex-1 flex-col justify-center py-2 transition duration-1000 ease-[cubic-bezier(0.16,1,0.3,1)]",
-          isLaunching && "scale-[1.12] -translate-y-12 blur-[6px] opacity-0 pointer-events-none",
-          isSkipping &&
-            "scale-[0.96] translate-y-8 opacity-0 blur-[4px] pointer-events-none duration-500 ease-out",
-        )}
+      {/* Keep caption controls pinned. Only the current step determines the
+          height of this scroll area, even while a taller step slides away. */}
+      <div
+        ref={scrollRef}
+        data-slot="setup-scroll"
+        className="relative z-10 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain"
       >
-        {/* Horizontal Sliding Carousel Track: Spans full width so clipping boundaries are at the screen edges, never near the cards */}
-        <div className="relative w-full overflow-hidden py-10 -my-8">
-          <div ref={trackRef} className="flex w-full items-center will-change-transform">
-            {/* ── SLIDE 0: Welcome overview ── */}
+        {/* Main: Card carousel — card 0 = welcome, card 1 = icon, card 2 = theme */}
+        <main
+          className={cn(
+            "relative z-10 flex w-full grow shrink-0 flex-col justify-center py-2 transition duration-1000 ease-[cubic-bezier(0.16,1,0.3,1)]",
+            isLaunching && "scale-[1.12] -translate-y-12 blur-[6px] opacity-0 pointer-events-none",
+            isSkipping &&
+              "scale-[0.96] translate-y-8 opacity-0 blur-[4px] pointer-events-none duration-500 ease-out",
+          )}
+        >
+          {/* Horizontal Sliding Carousel Track: Spans full width so clipping boundaries are at the screen edges, never near the cards */}
+          <div className="relative w-full overflow-clip py-10 -my-8">
             <div
-              ref={(node) => {
-                slideRefs.current[0] = node;
-              }}
-              inert={setupStep !== 0 ? true : undefined}
-              aria-hidden={setupStep !== 0}
-              className={cn(
-                "w-full shrink-0 flex items-center justify-center px-4 sm:px-6",
-                setupStep === 0 ? "pointer-events-auto" : "pointer-events-none",
-              )}
+              ref={trackRef}
+              className="flex w-full items-center will-change-transform [&>[inert]]:h-0"
             >
-              <WelcomeOverview
-                onNext={() => {
-                  setSetupStep(1);
-                  void playClick();
+              {/* ── SLIDE 0: Welcome overview ── */}
+              <div
+                ref={(node) => {
+                  slideRefs.current[0] = node;
                 }}
-              />
-            </div>
+                inert={setupStep !== 0 ? true : undefined}
+                aria-hidden={setupStep !== 0}
+                className={cn(
+                  "w-full shrink-0 flex items-center justify-center px-4 sm:px-6",
+                  setupStep === 0 ? "pointer-events-auto" : "pointer-events-none",
+                )}
+              >
+                <WelcomeOverview
+                  onNext={() => {
+                    setSetupStep(1);
+                    void playClick();
+                  }}
+                />
+              </div>
 
-            {/* ── SLIDE 1: App Icon Picker ── */}
-            <div
-              ref={(node) => {
-                slideRefs.current[1] = node;
-              }}
-              inert={setupStep !== 1 ? true : undefined}
-              aria-hidden={setupStep !== 1}
-              className={cn(
-                "w-full shrink-0 flex items-center justify-center px-4 sm:px-6",
-                setupStep === 1 ? "pointer-events-auto" : "pointer-events-none",
-              )}
-            >
-              <AppIconStep
-                selected={selectedAppIcon}
-                onSelect={handleAppIconSelect}
-                onBack={() => {
-                  setSetupStep(0);
-                  void playClick();
+              {/* ── SLIDE 1: App Icon Picker ── */}
+              <div
+                ref={(node) => {
+                  slideRefs.current[1] = node;
                 }}
-                onNext={() => {
-                  setSetupStep(2);
-                  void playClick();
-                }}
-              />
-            </div>
+                inert={setupStep !== 1 ? true : undefined}
+                aria-hidden={setupStep !== 1}
+                className={cn(
+                  "w-full shrink-0 flex items-center justify-center px-4 sm:px-6",
+                  setupStep === 1 ? "pointer-events-auto" : "pointer-events-none",
+                )}
+              >
+                <AppIconStep
+                  selected={selectedAppIcon}
+                  onSelect={handleAppIconSelect}
+                  onBack={() => {
+                    setSetupStep(0);
+                    void playClick();
+                  }}
+                  onNext={() => {
+                    setSetupStep(2);
+                    void playClick();
+                  }}
+                />
+              </div>
 
-            {/* ── SLIDE 2: Appearance Picker ── */}
-            <div
-              ref={(node) => {
-                slideRefs.current[2] = node;
-              }}
-              inert={setupStep !== 2 ? true : undefined}
-              aria-hidden={setupStep !== 2}
-              className={cn(
-                "w-full shrink-0 flex items-center justify-center px-4 sm:px-6",
-                setupStep === 2 ? "pointer-events-auto" : "pointer-events-none",
-              )}
-            >
-              <AppearanceStep
-                selected={selectedAppearance}
-                resolvedMode={resolvedThemeVariant}
-                onSelect={handleAppearanceSelect}
-                onBack={() => {
-                  setSetupStep(1);
-                  void playClick();
+              {/* ── SLIDE 2: Appearance Picker ── */}
+              <div
+                ref={(node) => {
+                  slideRefs.current[2] = node;
                 }}
-                onLaunch={triggerLaunch}
-                launching={isLaunching}
-                onAddProject={handleAddProject}
-                projectStatus={projectStatus}
-              />
+                inert={setupStep !== 2 ? true : undefined}
+                aria-hidden={setupStep !== 2}
+                className={cn(
+                  "w-full shrink-0 flex items-center justify-center px-4 sm:px-6",
+                  setupStep === 2 ? "pointer-events-auto" : "pointer-events-none",
+                )}
+              >
+                <AppearanceStep
+                  selected={selectedAppearance}
+                  resolvedMode={resolvedThemeVariant}
+                  onSelect={handleAppearanceSelect}
+                  onBack={() => {
+                    setSetupStep(1);
+                    void playClick();
+                  }}
+                  onLaunch={triggerLaunch}
+                  launching={isLaunching}
+                  onAddProject={handleAddProject}
+                  projectStatus={projectStatus}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      </main>
+        </main>
 
-      {/* Subtle Footer with Diagnostics */}
-      <footer
-        className={cn(
-          "relative z-10 mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-6 py-4 sm:px-8 text-xs text-white/90 transition duration-500 ease-in-out",
-          isLaunching && "translate-y-8 opacity-0 pointer-events-none",
-          isSkipping && "translate-y-6 opacity-0 pointer-events-none",
-        )}
-      >
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span>You can re-open this setup anytime in Settings.</span>
-          {isCheckingCodeHost && !codeHostState && (
-            <span role="status">Checking the editor...</span>
+        {/* Subtle Footer with Diagnostics */}
+        <footer
+          className={cn(
+            "relative z-10 mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-6 py-4 sm:px-8 text-xs text-white/90 transition duration-500 ease-in-out",
+            isLaunching && "translate-y-8 opacity-0 pointer-events-none",
+            isSkipping && "translate-y-6 opacity-0 pointer-events-none",
           )}
-          {codeHostState && !codeHostState.available && (
-            <span role="status" className="inline-flex items-center gap-2">
-              The built-in editor isn't built on this machine yet.
-              <button
-                type="button"
-                aria-expanded={showBuildGuide}
-                onClick={() => setShowBuildGuide((b) => !b)}
-                className="rounded-small px-1 text-white underline underline-offset-2 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
-              >
-                Code-OSS build guide
-              </button>
-            </span>
-          )}
-        </div>
-
-        {showBuildGuide && (
-          <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 rounded-2xl border border-white/20 bg-black/90 p-4 backdrop-blur-2xl shadow-2xl text-xs max-w-lg space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-white">Local Code-OSS Compilation</span>
-              <button
-                type="button"
-                onClick={() => setShowBuildGuide(false)}
-                className="text-white/90 hover:text-white"
-              >
-                Close
-              </button>
-            </div>
-            <div className="rounded-lg bg-white/10 p-2 font-mono text-[11px] text-white flex items-center justify-between">
-              <span>cd ../tabs-code-oss && npm install && npm run compile</span>
-              <button
-                type="button"
-                onClick={handleCopyBuild}
-                className="shrink-0 text-white/90 underline underline-offset-2 hover:text-white"
-              >
-                {copiedCommand ? "Copied" : "Copy"}
-              </button>
-            </div>
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>You can re-open this setup anytime in Settings.</span>
+            {isCheckingCodeHost && !codeHostState && (
+              <span role="status">Checking the editor...</span>
+            )}
+            {codeHostState && !codeHostState.available && (
+              <span role="status" className="inline-flex items-center gap-2">
+                The built-in editor isn't built on this machine yet.
+                <button
+                  type="button"
+                  aria-expanded={showBuildGuide}
+                  onClick={() => setShowBuildGuide((b) => !b)}
+                  className="rounded-small px-1 text-white underline underline-offset-2 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
+                >
+                  Code-OSS build guide
+                </button>
+              </span>
+            )}
           </div>
-        )}
 
-        <span>Tabs IDE Public Beta • v{APP_VERSION}</span>
-      </footer>
+          {showBuildGuide && (
+            <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 rounded-2xl border border-white/20 bg-black/90 p-4 backdrop-blur-2xl shadow-2xl text-xs max-w-lg space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-white">Local Code-OSS Compilation</span>
+                <button
+                  type="button"
+                  onClick={() => setShowBuildGuide(false)}
+                  className="text-white/90 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="rounded-lg bg-white/10 p-2 font-mono text-[11px] text-white flex items-center justify-between">
+                <span>cd ../tabs-code-oss && npm install && npm run compile</span>
+                <button
+                  type="button"
+                  onClick={handleCopyBuild}
+                  className="shrink-0 text-white/90 underline underline-offset-2 hover:text-white"
+                >
+                  {copiedCommand ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <span>Tabs IDE Public Beta • v{APP_VERSION}</span>
+        </footer>
+      </div>
     </div>
   );
 }

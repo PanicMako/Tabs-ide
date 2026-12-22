@@ -69,7 +69,7 @@ export function SetupHeader({
           <img src={logoSrc} alt="" className="size-8 object-contain" />
           <h1 className="setup-brand-title font-normal">Tabs Setup</h1>
         </div>
-        <div className="flex w-full items-center gap-1 sm:w-auto">
+        <div className="flex w-full items-center gap-1 min-[510px]:w-auto">
           <button
             type="button"
             aria-pressed={musicPlaying}

@@ -84,3 +84,105 @@
   letter-spacing: 0;
   text-transform: none;
 }
+
+/* Keep the progress label, heading and primary choices in the same view when
+   desktop zoom leaves little vertical space. Taller steps still scroll. */
+@media (max-height: 640px) {
+  [data-slot="setup-scroll"] section.setup-typography {
+    padding: 16px 20px;
+  }
+
+  [data-slot="setup-scroll"] section.setup-typography > [role="img"] {
+    margin-bottom: 14px;
+  }
+
+  [data-slot="setup-scroll"] section.setup-typography > .grid {
+    padding-block: 0;
+    gap: 16px;
+  }
+
+  [data-slot="setup-scroll"] .setup-headline {
+    font-size: clamp(24px, 4vw, 34px);
+    text-wrap: pretty;
+  }
+
+  [data-slot="setup-scroll"] .setup-heading-accent {
+    font-size: 1.05em;
+    margin-top: 0.2em;
+  }
+
+  [data-slot="setup-scroll"] .setup-supporting-copy {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  [data-slot="setup-scroll"] section.setup-typography > .grid > div:first-child > p:first-child {
+    margin-bottom: 6px;
+  }
+
+  [data-slot="setup-scroll"] section.setup-typography > .border-t {
+    margin-top: 14px;
+    padding-top: 10px;
+  }
+}
+
+@media (min-width: 540px) and (max-height: 640px) {
+  [aria-labelledby="setup-icon-title"] > .grid {
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+  }
+
+  [aria-labelledby="setup-icon-title"] button[aria-pressed] {
+    gap: 6px;
+    padding: 28px 4px 10px;
+  }
+
+  [aria-labelledby="setup-icon-title"] button[aria-pressed] > img {
+    width: min(100%, 56px);
+  }
+}
+
+@media (max-width: 767px) and (max-height: 640px) {
+  [data-slot="setup-scroll"] .setup-supporting-copy {
+    max-width: none;
+  }
+
+  [data-slot="setup-scroll"] .setup-welcome-headline > span {
+    display: inline;
+  }
+
+  [data-slot="setup-scroll"] .setup-welcome-headline .setup-heading-accent {
+    margin-left: 0.35em;
+  }
+
+  [data-slot="setup-scroll"] .setup-welcome-headline br,
+  [data-slot="setup-scroll"] #setup-appearance-title br {
+    display: none;
+  }
+}
+
+/* Keyboard focus announces the new page title. Use the headline itself as
+   the focus cue so it cannot be mistaken for a rectangular input. */
+[data-slot="setup-scroll"] .setup-headline[tabindex="-1"]:focus-visible {
+  outline: none;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-color: rgb(255 255 255 / 55%);
+  text-decoration-thickness: 1px;
+}
+
+@media (min-width: 540px) and (max-height: 460px) {
+  [aria-labelledby="setup-icon-title"] > [role="img"] {
+    margin-bottom: 8px;
+  }
+
+  [data-slot="setup-scroll"] [aria-labelledby="setup-icon-title"] > .border-t {
+    margin-top: 8px;
+    padding-top: 4px;
+  }
+
+  [data-slot="setup-scroll"] [aria-labelledby="setup-icon-title"] .setup-supporting-copy {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+}

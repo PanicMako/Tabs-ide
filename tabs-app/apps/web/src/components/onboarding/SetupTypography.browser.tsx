@@ -269,3 +269,91 @@ it("keeps the wallpaper controls over setup in a short, zoomed window", async ()
     await page.viewport(viewport.width, viewport.height);
   }
 });
+
+it.each([
+  [560, 413],
+  [659, 486],
+  [791, 584],
+  [1318, 973],
+] as const)("keeps the current setup step in view on Windows at %i × %i", async (width, height) => {
+  const viewport = [window.innerWidth, window.innerHeight] as const;
+  await page.viewport(width, height);
+  vi.stubGlobal("desktopBridge", { getClientPlatform: () => "win32" });
+  const original = Object.getOwnPropertyDescriptor(navigator, "windowControlsOverlay");
+  const overlay = Object.assign(new EventTarget(), {
+    visible: true,
+    getTitlebarAreaRect: () => ({ x: 0, y: 0, width: width - 138, height: 36 }),
+  });
+  Object.defineProperty(navigator, "windowControlsOverlay", { value: overlay, configurable: true });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <div className="fixed inset-0 flex h-screen w-screen bg-background">
+        <WelcomeWizard />
+      </div>
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    await document.fonts.ready;
+    const header = page.getByRole("banner", { name: "Setup controls" }).element();
+    const checkStep = async (title: string, image?: string) => {
+      const heading = document.getElementById(title)!;
+      const card = heading.closest("section")!;
+      await expect
+        .poll(() => {
+          const bounds = card.getBoundingClientRect();
+          return Math.abs(bounds.left + bounds.right - width);
+        })
+        .toBeLessThan(2);
+      const bounds = card.getBoundingClientRect();
+      const controls = header.getBoundingClientRect();
+      expect(controls.top >= 36 || controls.right <= width - 138).toBe(true);
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(width);
+      expect(bounds.top).toBeGreaterThanOrEqual(controls.bottom);
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+      expect(heading.getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+      for (let ancestor = card.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        expect(ancestor.scrollTop).toBe(0);
+      }
+      if (height >= 900) expect(bounds.bottom).toBeLessThanOrEqual(height);
+      if (width === 791 && image === "welcome") {
+        const tools = page.getByRole("group", { name: "Explore project tools" }).element();
+        const buttons = tools.querySelectorAll("button");
+        expect(buttons).toHaveLength(5);
+        expect(tools.scrollWidth).toBeLessThanOrEqual(tools.clientWidth);
+        const row = tools.getBoundingClientRect();
+        for (const button of buttons) {
+          const rect = button.getBoundingClientRect();
+          expect(rect.left).toBeGreaterThanOrEqual(row.left);
+          expect(rect.right).toBeLessThanOrEqual(row.right);
+        }
+        const labels = card.querySelectorAll('[data-slot="workspace-project-tab"] > span');
+        expect(labels.length).toBeGreaterThan(1);
+        for (const label of labels) {
+          expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+        }
+      }
+      if (image && width === 560) {
+        await page.screenshot({ path: `__screenshots__/setup/compact-${image}.png` });
+      }
+    };
+    const advance = async (name: string, title: string, image?: string) => {
+      const button = page.getByRole("button", { name, exact: true }).element() as HTMLButtonElement;
+      button.focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => document.activeElement?.id).toBe(title);
+      await checkStep(title, image);
+    };
+    await checkStep("welcome-overview-title", "welcome");
+    await advance("Make it yours", "setup-icon-title", "icon");
+    await advance("Choose appearance", "setup-appearance-title", "appearance");
+    await advance("Back to previous setup step", "setup-icon-title");
+    await advance("Back to previous setup step", "welcome-overview-title");
+  } finally {
+    await view.unmount();
+    if (original) Object.defineProperty(navigator, "windowControlsOverlay", original);
+    else Reflect.deleteProperty(navigator, "windowControlsOverlay");
+    vi.unstubAllGlobals();
+    await page.viewport(...viewport);
+  }
+});

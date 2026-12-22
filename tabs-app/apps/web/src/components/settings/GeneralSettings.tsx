@@ -1489,7 +1489,7 @@ export function GeneralSettings({ leaveSettings }: { leaveSettings: () => Promis
           searchId="first-run-wizard"
           title={t("First-Run Setup Wizard")}
           description={t(
-            "Revisit the welcome wizard to review Tabs' core architecture (Code, Agents, Server, Git, Browser, Testing), check AI provider configuration, and setup workspaces.",
+            "Review the workspace, choose your app icon and appearance, or add a project.",
           )}
           control={
             <Button
