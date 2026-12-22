@@ -137,7 +137,9 @@ export function ModeAccessPicker(props: {
                     <Icon aria-hidden="true" className="size-4 shrink-0 opacity-80" />
                     <span className="mode-access-row-text">
                       <span className="mode-access-row-title">{t(config.label)}</span>
-                      <span className="mode-access-row-hint">{t(reason ?? config.description)}</span>
+                      <span className="mode-access-row-hint">
+                        {t(reason ?? config.description)}
+                      </span>
                     </span>
                     {reason ? (
                       <LockKeyholeIcon
