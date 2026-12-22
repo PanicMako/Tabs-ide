@@ -454,7 +454,13 @@ it("pulses both working-agent indicators according to the effective motion prefe
         activePendingTabId={null}
         activeToolId="tool-code"
         availableTools={mockTools}
-        threads={[{ projectId: mockProjects[0]!.id, latestTurn: { state: "running" } } as Thread]}
+        threads={[
+          {
+            projectId: mockProjects[0]!.id,
+            environmentId: mockProjects[0]!.environmentId,
+            latestTurn: { state: "running" },
+          } as Thread,
+        ]}
         onActivateProject={() => {}}
         onCloseProject={() => {}}
         onNewTab={() => {}}
