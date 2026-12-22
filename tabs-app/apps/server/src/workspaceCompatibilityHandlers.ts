@@ -8,6 +8,7 @@ import {
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import { makeCheckoutGuard } from "./git/checkoutGuard.ts";
 import { WorkspaceCompatibilityError, WorkspaceCompatibilityRpcGroup } from "@tabs/contracts";
 import * as Effect from "effect/Effect";
 import { makeGitCore } from "./git/Layers/GitCore.ts";
@@ -32,6 +33,7 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 
 export const makeWorkspaceCompatibilityHandlers = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+  const withIdleCheckout = yield* makeCheckoutGuard(gitWorkflow);
   const refreshStatus = (input: unknown) =>
     typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
       ? gitWorkflow.invalidateStatus(input.cwd)
@@ -246,13 +248,16 @@ export const makeWorkspaceCompatibilityHandlers = Effect.gen(function* () {
         ),
       ),
     "git.checkout": (input) =>
-      Effect.scoped(legacyGit.checkoutBranch(input)).pipe(
+      withIdleCheckout("git.checkout")(
+        input.cwd,
+        Effect.scoped(legacyGit.checkoutBranch(input)),
+      ).pipe(
         Effect.tap(() => refreshStatus(input)),
         Effect.mapError(
           (error) =>
             new WorkspaceCompatibilityError({
               operation: "git.checkout",
-              detail: error instanceof Error ? error.message : "Workspace operation failed.",
+              detail: error.detail,
             }),
         ),
       ),

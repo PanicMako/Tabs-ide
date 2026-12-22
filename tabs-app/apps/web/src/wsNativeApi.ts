@@ -7,6 +7,10 @@ import type {
 } from "@tabs/contracts";
 import {
   VcsBranchStatus,
+  VcsCreateRefResult,
+  VcsSwitchRefResult,
+  type VcsCreateRefInput,
+  type VcsSwitchRefInput,
   VcsListRefsResult,
   VcsStatusResult,
   type VcsListRefsInput,
@@ -1926,8 +1930,14 @@ export function createWsNativeApi(options?: {
       },
       createWorktree: async () => ({ path: "", branch: "" }),
       removeWorktree: async () => {},
-      createRef: async () => ({ ref: "" }),
-      switchRef: async () => ({ ref: "" }),
+      createRef: async (input: VcsCreateRefInput) =>
+        Schema.decodeUnknownSync(VcsCreateRefResult)(
+          await transport.request(WS_METHODS.vcsCreateRef, input),
+        ),
+      switchRef: async (input: VcsSwitchRefInput) =>
+        Schema.decodeUnknownSync(VcsSwitchRefResult)(
+          await transport.request(WS_METHODS.vcsSwitchRef, input),
+        ),
       init: async () => {},
       pull: async () => ({ success: true }),
       refreshStatus: async (input: VcsStatusInput) => {

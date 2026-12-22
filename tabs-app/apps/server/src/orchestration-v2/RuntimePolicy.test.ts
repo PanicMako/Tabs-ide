@@ -229,8 +229,14 @@ it.live(
         const base = yield* Effect.promise(() => fs.realpath(temporary));
         const workspaceRoot = path.join(base, "project");
         const sibling = path.join(base, "sibling");
-        yield* Effect.promise(() => Promise.all([fs.mkdir(workspaceRoot), fs.mkdir(sibling)]));
-        const layer = makeRuntimeTestLayer(workspaceRoot, [{ path: sibling, name: "Sibling" }]);
+        const nested = path.join(workspaceRoot, "nested");
+        yield* Effect.promise(() =>
+          Promise.all([fs.mkdir(nested, { recursive: true }), fs.mkdir(sibling)]),
+        );
+        const layer = makeRuntimeTestLayer(workspaceRoot, [
+          { path: sibling, name: "Sibling" },
+          { path: nested, name: "Nested" },
+        ]);
         const resolved = yield* Effect.gen(function* () {
           const policy = yield* RuntimePolicy.RuntimePolicyV2;
           const now = yield* DateTime.now;
@@ -238,13 +244,23 @@ it.live(
             thread: makeThread({ now, worktreePath: null }),
             modelSelection,
           });
+          const startup = yield* policy.resolve({
+            thread: makeThread({ now, worktreePath: null }),
+            modelSelection,
+            includeCheckoutInfo: true,
+          });
           const worktree = yield* policy.resolve({
             thread: makeThread({ now, worktreePath: "/worktree" }),
             modelSelection,
+            includeCheckoutInfo: true,
           });
-          return { local, worktree };
+          return { local, startup, worktree };
         }).pipe(Effect.provide(layer));
         assert.deepEqual(resolved.local.extraRoots, [sibling]);
+        assert.isUndefined(resolved.local.checkoutInfo);
+        assert.deepEqual(resolved.startup.extraRoots, [sibling]);
+        assert.deepEqual(resolved.startup.checkoutInfo?.trackedRoots, [sibling, nested]);
+        assert.deepEqual(resolved.worktree.checkoutInfo?.trackedRoots, []);
         assert.isUndefined(resolved.worktree.extraRoots);
       }),
     ),
@@ -295,9 +311,13 @@ it.live("resolves the latest task-folder repositories when the thread starts ano
             },
           ],
         };
-        assert.deepEqual((yield* policy.resolve({ thread, modelSelection })).extraRoots, [
-          worktreePath,
-        ]);
+        const startup = yield* policy.resolve({
+          thread,
+          modelSelection,
+          includeCheckoutInfo: true,
+        });
+        assert.deepEqual(startup.extraRoots, [worktreePath]);
+        assert.deepEqual(startup.checkoutInfo?.task, folder);
       }).pipe(Effect.provide(layer));
     }),
   ),

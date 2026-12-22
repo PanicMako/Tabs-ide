@@ -401,6 +401,8 @@ export interface ProjectionStoreV2Shape {
     readonly unsettledOnly?: boolean;
     readonly familyOf?: ThreadId;
     readonly threadIds?: ReadonlyArray<ThreadId>;
+    /** Background guards only. A candidate still needs a non-null activityRunStatus. */
+    readonly activityCandidatesOnly?: boolean;
   }) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
@@ -5844,6 +5846,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       unsettledOnly = false,
       familyOf?: ThreadId,
       threadIds?: ReadonlyArray<ThreadId>,
+      activityCandidatesOnly = false,
     ) =>
       sql<ShellThreadRow>`
             SELECT
@@ -6017,6 +6020,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               LIMIT 1
             ) AND blocked.status = 'failed'
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
+              activityCandidatesOnly
+                ? sql` AND t.thread_id IN (
+                    SELECT active.thread_id FROM orchestration_v2_projection_runs active
+                    WHERE active.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  )`
+                : sql``
+            }${
               location === "active"
                 ? sql` AND json_extract(t.payload_json, '$.archivedAt') IS NULL`
                 : location === "archive"
@@ -6456,6 +6466,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               options?.unsettledOnly ?? false,
               options?.familyOf,
               options?.threadIds,
+              options?.activityCandidatesOnly ?? false,
             );
             const targetThreadIds = new Set(
               targetThreadRows.map((row) => ThreadId.make(row.thread_id)),
@@ -6749,6 +6760,14 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           const existing = (yield* Ref.get(replayState)).projections;
           const selectedThreadIds = [...existing.entries()]
             .filter(([, projection]) => {
+              if (
+                options?.activityCandidatesOnly &&
+                !projection.runs.some((run) =>
+                  ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
+                )
+              ) {
+                return false;
+              }
               if (
                 options?.unsettledOnly &&
                 (projection.thread.settledAt !== null ||

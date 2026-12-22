@@ -333,6 +333,58 @@ it.effect("memory recovery selection includes unfinished items from missing runs
   }).pipe(Effect.provide(ProjectionStore.layerMemory)),
 );
 
+const activityCandidates = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const idle = yield* addRolledBackRecoveryCandidate("idle-checkout");
+  const active = yield* addRolledBackRecoveryCandidate("active-checkout");
+  const archived = yield* addRolledBackRecoveryCandidate("archived-checkout");
+  for (const threadId of [active, archived]) {
+    const projection = yield* store.getThreadProjection(threadId);
+    const run = projection.runs[0]!;
+    const runId = RunId.make("active:" + threadId);
+    yield* store.apply({
+      id: EventId.make("active:" + threadId),
+      type: "run.created",
+      threadId,
+      runId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...run,
+        id: runId,
+        ordinal: 2,
+        rootNodeId: NodeId.make("active:" + threadId),
+        status: threadId === active ? "preparing" : "waiting",
+        completedAt: null,
+      },
+    });
+    if (threadId === archived) {
+      yield* store.apply({
+        id: EventId.make("archive:" + threadId),
+        type: "thread.archived",
+        threadId,
+        occurredAt: now,
+        payload: { ...projection.thread, archivedAt: now },
+      });
+    }
+  }
+  const snapshot = yield* store.getShellSnapshot({ activityCandidatesOnly: true });
+  assert.equal(snapshot.threads.find((row) => row.id === active)?.activityRunStatus, "preparing");
+  assert.equal(
+    snapshot.archivedThreads.find((row) => row.id === archived)?.activityRunStatus,
+    "waiting",
+  );
+  assert.isFalse(snapshot.threads.some((row) => row.id === idle));
+  assert.isTrue((yield* store.getShellSnapshot()).threads.some((row) => row.id === idle));
+});
+
+it.effect(
+  "memory checkout candidates keep active and archived work while excluding idle threads",
+  () => activityCandidates.pipe(Effect.provide(ProjectionStore.layerMemory)),
+);
+
 const boundedFeedbackHistory = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = yield* addRolledBackRecoveryCandidate("bounded-feedback");
@@ -388,6 +440,10 @@ it.effect("limits recent feedback records in memory", () =>
 );
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
+  it.effect(
+    "SQLite checkout candidates keep active and archived work while excluding idle threads",
+    () => activityCandidates,
+  );
   it.effect("limits recent feedback records in SQLite", () => boundedFeedbackHistory);
 
   it.effect("classifies superseded replies across inherited and bounded history", () =>

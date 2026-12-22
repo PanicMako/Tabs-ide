@@ -178,8 +178,7 @@ export function BranchesPanel({
     async (name: string) => {
       if (!api) return;
       try {
-        await api.git.createBranch({ cwd, branch: name });
-        await api.git.checkout({ cwd, branch: name });
+        await api.vcs.createRef({ cwd, refName: name, switchRef: true });
         await invalidateGitQueries(queryClient);
         toastManager.add({ type: "success", title: `Created and switched to ${name}` });
       } catch (error) {

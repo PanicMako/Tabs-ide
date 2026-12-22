@@ -204,9 +204,17 @@ export function BranchToolbarBranchSelector({
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const shouldVirtualizeBranchList = filteredBranchPickerItems.length > 40;
 
-  const runBranchAction = (action: () => Promise<void>) => {
+  const runBranchAction = (failureTitle: string, action: () => Promise<void>) => {
     startBranchActionTransition(async () => {
-      await action().catch(() => undefined);
+      try {
+        await action();
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: failureTitle,
+          description: toBranchActionErrorMessage(error),
+        });
+      }
       await invalidateGitQueries(queryClient).catch(() => undefined);
     });
   };
@@ -224,7 +232,7 @@ export function BranchToolbarBranchSelector({
 
     setIsBranchMenuOpen(false);
     onComposerFocusRequest?.();
-    runBranchAction(async () => {
+    runBranchAction("Couldn’t switch branches", async () => {
       const next = await selectWorkspaceBranch({
         branch,
         projectCwd: activeProjectCwd,
@@ -244,31 +252,10 @@ export function BranchToolbarBranchSelector({
     setIsBranchMenuOpen(false);
     onComposerFocusRequest?.();
 
-    runBranchAction(async () => {
+    runBranchAction("Couldn’t create branch", async () => {
       if (!(await onPrepareBranchChange())) return;
       const api = await environmentApi(environmentId);
-      setOptimisticBranch(name);
-
-      try {
-        await api.git.createBranch({ cwd: branchCwd, branch: name });
-        try {
-          await api.git.checkout({ cwd: branchCwd, branch: name });
-        } catch (error) {
-          toastManager.add({
-            type: "error",
-            title: "Failed to checkout branch.",
-            description: toBranchActionErrorMessage(error),
-          });
-          return;
-        }
-      } catch (error) {
-        toastManager.add({
-          type: "error",
-          title: "Failed to create branch.",
-          description: toBranchActionErrorMessage(error),
-        });
-        return;
-      }
+      await api.vcs.createRef({ cwd: branchCwd, refName: name, switchRef: true });
 
       if (!(await onSetThreadBranch(name, activeWorktreePath))) return;
       setOptimisticBranch(name);
@@ -576,11 +563,11 @@ export function BranchToolbarBranchSelector({
                         current,
                   ) ?? rawBranches.find((branch) => branch.isRemote);
                 if (enabled && remote) {
-                  runBranchAction(async () => {
+                  runBranchAction("Couldn’t change worktree base", async () => {
                     await onSetThreadBranch(`refs/remotes/${remote.name}`, null);
                   });
                 } else if (!enabled) {
-                  runBranchAction(async () => {
+                  runBranchAction("Couldn’t change worktree base", async () => {
                     await onSetThreadBranch(
                       current ? deriveLocalBranchNameFromRemoteRef(current) : currentGitBranch,
                       null,

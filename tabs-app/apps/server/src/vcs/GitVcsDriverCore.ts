@@ -4005,13 +4005,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
-      yield* executeGit("GitVcsDriver.createRef", input.cwd, ["branch", input.refName], {
+      // Let Git create and switch in a single operation. A refused checkout
+      // must not leave a newly created branch behind.
+      const args = input.switchRef
+        ? ["checkout", "-b", input.refName, "--"]
+        : ["branch", "--", input.refName];
+      yield* executeGit("GitVcsDriver.createRef", input.cwd, args, {
         timeoutMs: 10_000,
         fallbackErrorDetail: "git branch create failed",
       });
-      if (input.switchRef) {
-        yield* switchRef({ cwd: input.cwd, refName: input.refName });
-      }
 
       return { refName: input.refName };
     },

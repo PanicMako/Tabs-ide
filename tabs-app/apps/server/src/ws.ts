@@ -325,6 +325,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import { makeCheckoutGuard } from "./git/checkoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -2613,6 +2614,7 @@ const layerWsRpc = (
         const legacyGit = yield* makeGitCore();
         const legacyGitEnvironment = yield* GitEnvironment.pipe(Effect.provide(GitEnvironmentLive));
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+        const withIdleCheckout = yield* makeCheckoutGuard(gitWorkflow);
         const review = yield* ReviewService.ReviewService;
         const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
         const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
@@ -4977,6 +4979,7 @@ const layerWsRpc = (
               Stream.callback<GitActionProgressEvent, GitManagerServiceError>((queue) =>
                 gitWorkflow
                   .runStackedAction(input, {
+                    withCheckout: withIdleCheckout("GitWorkflowService.runStackedAction"),
                     actionId: input.actionId,
                     progressReporter: {
                       publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
@@ -5033,7 +5036,9 @@ const layerWsRpc = (
             observeRpcEffect(
               WS_METHODS.gitPreparePullRequestThread,
               gitWorkflow
-                .preparePullRequestThread(input)
+                .preparePullRequestThread(input, {
+                  withCheckout: withIdleCheckout("GitWorkflowService.preparePullRequestThread"),
+                })
                 .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
               { "rpc.aggregate": "git" },
             ),
@@ -5090,13 +5095,22 @@ const layerWsRpc = (
           [WS_METHODS.vcsCreateRef]: (input) =>
             observeRpcEffect(
               WS_METHODS.vcsCreateRef,
-              gitWorkflow.createRef(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+              (input.switchRef
+                ? withIdleCheckout("GitWorkflowService.createRef")(
+                    input.cwd,
+                    gitWorkflow.createRef(input),
+                  )
+                : gitWorkflow.createRef(input)
+              ).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
               { "rpc.aggregate": "vcs" },
             ),
           [WS_METHODS.vcsSwitchRef]: (input) =>
             observeRpcEffect(
               WS_METHODS.vcsSwitchRef,
-              gitWorkflow.switchRef(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+              withIdleCheckout("GitWorkflowService.switchRef")(
+                input.cwd,
+                gitWorkflow.switchRef(input),
+              ).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
               { "rpc.aggregate": "vcs" },
             ),
           [WS_METHODS.vcsInit]: (input) =>

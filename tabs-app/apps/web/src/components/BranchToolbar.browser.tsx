@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import BranchToolbar from "./BranchToolbar";
+import { toastManager } from "./ui/toast";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../state/atomRegistry";
 import { readModelStateAtom } from "../state/readModel";
 import {
@@ -18,12 +19,18 @@ import type { Project, Thread } from "../types";
 const fixtures = vi.hoisted(() => ({
   checkout: vi.fn(),
   createBranch: vi.fn(),
+  createRef: vi.fn(),
   status: vi.fn(),
   branches: vi.fn(),
   dispatch: vi.fn(),
   submit: vi.fn(),
 }));
-vi.mock("../connection/environmentApiRegistry", () => ({
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useParams: () => ({ environmentId: env, threadId: id }),
+}));
+vi.mock("../connection/environmentApiRegistry", async (original) => ({
+  ...(await original<typeof import("../connection/environmentApiRegistry")>()),
   environmentApi: async () => ({
     git: {
       checkout: fixtures.checkout,
@@ -31,6 +38,7 @@ vi.mock("../connection/environmentApiRegistry", () => ({
       status: fixtures.status,
       listBranches: fixtures.branches,
     },
+    vcs: { createRef: fixtures.createRef },
     orchestration: { dispatchCommand: fixtures.dispatch },
   }),
   connectedEnvironmentIds: () => ["machine-local"],
@@ -116,16 +124,27 @@ async function mount(started = false, width = 900) {
   );
   return { screen, client };
 }
+
+async function chooseExistingBranch() {
+  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
+  await page.getByRole("option", { name: "feature/base", exact: true }).click();
+}
+
+async function chooseNewBranch() {
+  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
+  await page.getByPlaceholder("Search branches...").fill("feature/new");
+  await page.getByRole("option", { name: 'Create new branch "feature/new"' }).click();
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.resetAllMocks();
   document.body.innerHTML = "";
 });
 
 test("hides the redundant local machine selector and keeps scoped Git controls", async () => {
   const { screen, client } = await mount();
-  await expect
-    .element(page.getByRole("combobox", { name: "Run on machine" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByLabelText("Run on machine")).not.toBeInTheDocument();
   await expect.element(page.getByRole("combobox", { name: "Workspace mode" })).toBeVisible();
   await expect.element(page.getByRole("combobox", { name: "Branch or worktree" })).toBeVisible();
   await screen.unmount();
@@ -136,8 +155,7 @@ test("selecting a base for a new worktree updates the owning draft without check
   const { screen, client } = await mount();
   await page.getByRole("combobox", { name: "Workspace mode" }).click();
   await page.getByRole("option", { name: "New worktree", exact: true }).click();
-  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
-  await page.getByRole("option", { name: "feature/base", exact: true }).click();
+  await chooseExistingBranch();
   await expect
     .poll(
       () =>
@@ -154,8 +172,7 @@ test("selecting a base for a new worktree updates the owning draft without check
 
 test("stops an active run before checking out and saving branch metadata", async () => {
   const { screen, client } = await mount(true);
-  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
-  await page.getByRole("option", { name: "feature/base", exact: true }).click();
+  await chooseExistingBranch();
   await expect.poll(() => fixtures.dispatch.mock.calls.length).toBe(2);
   expect(fixtures.dispatch.mock.calls[0]?.[0]).toMatchObject({
     type: "run.interrupt",
@@ -177,8 +194,7 @@ test("stops an active run before checking out and saving branch metadata", async
 test("does not check out a branch when the active run cannot stop", async () => {
   const { screen, client } = await mount(true);
   fixtures.dispatch.mockRejectedValue(new Error("Cannot interrupt"));
-  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
-  await page.getByRole("option", { name: "feature/base", exact: true }).click();
+  await chooseExistingBranch();
   await expect.poll(() => fixtures.dispatch.mock.calls.length).toBe(1);
   await expect.element(page.getByRole("combobox", { name: "Branch or worktree" })).toBeEnabled();
   expect(fixtures.submit).not.toHaveBeenCalled();
@@ -187,31 +203,40 @@ test("does not check out a branch when the active run cannot stop", async () => 
   client.clear();
 });
 
-test("stops an active run before creating and checking out a new branch", async () => {
+test("stops an active run before creating and switching branches in one request", async () => {
   const { screen, client } = await mount(true);
-  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
-  await page.getByPlaceholder("Search branches...").fill("feature/new");
-  await page.getByRole("option", { name: 'Create new branch "feature/new"' }).click();
-  await expect.poll(() => fixtures.dispatch.mock.calls.length).toBe(2);
-  await expect.poll(() => fixtures.checkout.mock.calls.length).toBe(1);
-
-  expect(fixtures.dispatch.mock.calls[0]?.[0]).toMatchObject({
-    type: "run.interrupt",
-    holdQueue: true,
+  let finishSwitch!: (result: { refName: string }) => void;
+  fixtures.createRef.mockReturnValueOnce(
+    new Promise<{ refName: string }>((resolve) => {
+      finishSwitch = resolve;
+    }),
+  );
+  await chooseNewBranch();
+  const trigger = page.getByRole("combobox", { name: "Branch or worktree" });
+  await expect.element(trigger).toBeDisabled();
+  expect(fixtures.dispatch).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: "run.interrupt", holdQueue: true }),
+  );
+  expect(fixtures.createRef).toHaveBeenCalledExactlyOnceWith({
+    cwd: "/repo",
+    refName: "feature/new",
+    switchRef: true,
   });
-  expect(fixtures.createBranch).toHaveBeenCalledWith({ cwd: "/repo", branch: "feature/new" });
-  expect(fixtures.checkout).toHaveBeenCalledWith({ cwd: "/repo", branch: "feature/new" });
+  fixtures.status.mockResolvedValue({ branch: "feature/new" });
+  finishSwitch({ refName: "feature/new" });
+  await expect.element(trigger).toBeEnabled();
+  await expect.element(trigger).toHaveTextContent("feature/new");
+  expect(fixtures.createBranch).not.toHaveBeenCalled();
+  expect(fixtures.checkout).not.toHaveBeenCalled();
+  expect(fixtures.dispatch).toHaveBeenCalledTimes(2);
   expect(fixtures.dispatch.mock.calls[1]?.[0]).toMatchObject({
     type: "thread.metadata.update",
     branch: "feature/new",
   });
   expect(fixtures.dispatch.mock.invocationCallOrder[0]).toBeLessThan(
-    fixtures.createBranch.mock.invocationCallOrder[0]!,
+    fixtures.createRef.mock.invocationCallOrder[0]!,
   );
-  expect(fixtures.createBranch.mock.invocationCallOrder[0]).toBeLessThan(
-    fixtures.checkout.mock.invocationCallOrder[0]!,
-  );
-  expect(fixtures.checkout.mock.invocationCallOrder[0]).toBeLessThan(
+  expect(fixtures.createRef.mock.invocationCallOrder[0]).toBeLessThan(
     fixtures.dispatch.mock.invocationCallOrder[1]!,
   );
   await screen.unmount();
@@ -221,15 +246,15 @@ test("stops an active run before creating and checking out a new branch", async 
 test("does not create, check out, or persist a branch when the active run cannot stop", async () => {
   const { screen, client } = await mount(true);
   fixtures.dispatch.mockRejectedValue(new Error("Cannot interrupt"));
-  await page.getByRole("combobox", { name: "Branch or worktree" }).click();
-  await page.getByPlaceholder("Search branches...").fill("feature/new");
-  await page.getByRole("option", { name: 'Create new branch "feature/new"' }).click();
+  await chooseNewBranch();
   await expect.poll(() => fixtures.dispatch.mock.calls.length).toBe(1);
+  await expect.element(page.getByRole("combobox", { name: "Branch or worktree" })).toBeEnabled();
 
   expect(fixtures.dispatch.mock.calls[0]?.[0]).toMatchObject({
     type: "run.interrupt",
     holdQueue: true,
   });
+  expect(fixtures.createRef).not.toHaveBeenCalled();
   expect(fixtures.createBranch).not.toHaveBeenCalled();
   expect(fixtures.checkout).not.toHaveBeenCalled();
   await expect
@@ -242,6 +267,37 @@ test("does not create, check out, or persist a branch when the active run cannot
   await screen.unmount();
   client.clear();
 });
+
+test.each(["checkout", "createRef"] as const)(
+  "restores the original branch and reports why %s was refused",
+  async (operation) => {
+    const { screen, client } = await mount(true);
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("checkout-refused");
+    const detail = "Another thread is still working in this checkout.";
+    fixtures[operation].mockRejectedValueOnce({ detail });
+    const originalDraft = createScopedComposerDraftActions(env).getDraftThread(id);
+    if (operation === "createRef") await chooseNewBranch();
+    else await chooseExistingBranch();
+
+    await expect.poll(() => fixtures.dispatch.mock.calls.length).toBe(1);
+    const trigger = page.getByRole("combobox", { name: "Branch or worktree" });
+    await expect.element(trigger).toBeEnabled();
+    await expect.element(trigger).toHaveTextContent("main");
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "error", description: detail }),
+    );
+    expect(fixtures.dispatch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "run.interrupt", holdQueue: true }),
+    );
+    expect(fixtures.createRef).toHaveBeenCalledTimes(operation === "createRef" ? 1 : 0);
+    expect(fixtures.createBranch).not.toHaveBeenCalled();
+    expect(fixtures.checkout).toHaveBeenCalledTimes(operation === "checkout" ? 1 : 0);
+    expect(createScopedComposerDraftActions(env).getDraftThread(id)).toEqual(originalDraft);
+    expect(appAtomRegistry.get(readModelStateAtom).threads[0]?.branch).toBe("main");
+    await screen.unmount();
+    client.clear();
+  },
+);
 
 test("keeps workspace and branch targets separate in a narrow composer", async () => {
   const { screen, client } = await mount(false, 340);
@@ -262,16 +318,22 @@ test("keeps workspace and branch targets separate in a narrow composer", async (
   client.clear();
 });
 
-test("chooses an explicit remote base without checking out the primary repository", async () => {
+test("toggles the remote base without checking out the primary repository", async () => {
   const { screen, client } = await mount();
   await page.getByRole("combobox", { name: "Workspace mode" }).click();
   await page.getByRole("option", { name: "New worktree", exact: true }).click();
   await page.getByRole("combobox", { name: "Branch or worktree" }).click();
-  await page.getByRole("switch", { name: "Start from remote" }).click();
+  const remote = page.getByRole("switch", { name: "Start from remote" });
+  await remote.click();
   await expect
     .poll(() => createScopedComposerDraftActions(env).getDraftThread(id)?.branch)
     .toBe("refs/remotes/origin/main");
+  await remote.click();
+  await expect
+    .poll(() => createScopedComposerDraftActions(env).getDraftThread(id)?.branch)
+    .toBe("main");
   expect(fixtures.checkout).not.toHaveBeenCalled();
+  expect(fixtures.createRef).not.toHaveBeenCalled();
   expect(fixtures.submit).not.toHaveBeenCalled();
   await screen.unmount();
   client.clear();

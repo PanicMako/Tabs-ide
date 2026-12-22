@@ -386,6 +386,8 @@ export interface OrchestratorV2Shape {
     readonly unsettledOnly?: boolean;
     readonly familyOf?: ThreadId;
     readonly threadIds?: ReadonlyArray<ThreadId>;
+    /** Background guards only. A candidate still needs a non-null activityRunStatus. */
+    readonly activityCandidatesOnly?: boolean;
   }) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,

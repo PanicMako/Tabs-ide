@@ -597,7 +597,7 @@ it.effect("invalidates a ref snapshot when a mutation fails after changing Git",
           if (!ChildProcess.isStandardCommand(command)) {
             return yield* Effect.die("expected a standard Git command");
           }
-          if (command.args[0] === "branch" && command.args[1] === "feature/partial-failure") {
+          if (command.args[0] === "branch" && command.args.at(-1) === "feature/partial-failure") {
             const handle = yield* delegate.spawn(command);
             yield* handle.exitCode;
             return makeNonRepositoryHandle();
@@ -2964,6 +2964,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.equal(result.branch, current);
       }),
+    );
+
+    it.effect(
+      "creates and switches in one checkout while preserving the index and working tree",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(cwd, "draft.md", "index");
+          yield* git(cwd, ["add", "draft.md"]);
+          yield* writeTextFile(cwd, "draft.md", "working");
+          const before = yield* git(cwd, ["status", "--porcelain"]);
+          yield* driver.createRef({ cwd, refName: "--list" }).pipe(Effect.flip);
+          yield* driver.createRef({ cwd, refName: "--force", switchRef: true }).pipe(Effect.flip);
+          assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+          yield* driver.createRef({ cwd, refName: "release", switchRef: true });
+          assert.equal(yield* git(cwd, ["branch", "--show-current"]), "release");
+          assert.equal(yield* git(cwd, ["show", ":draft.md"]), "index");
+          assert.equal(yield* git(cwd, ["status", "--porcelain"]), before);
+          yield* driver
+            .createRef({ cwd, refName: initialBranch, switchRef: true })
+            .pipe(Effect.flip);
+          assert.equal(yield* git(cwd, ["branch", "--show-current"]), "release");
+        }),
     );
 
     it.effect("rejects a missing branch without restoring a matching dirty file", () =>

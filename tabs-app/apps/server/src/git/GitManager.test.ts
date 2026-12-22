@@ -3496,6 +3496,48 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("checks activity and the starting branch again before creating a feature branch", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("tabs-guard-");
+      yield* initRepo(cwd);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "unfinished edits");
+      const { manager } = yield* makeManager();
+      const input = {
+        cwd,
+        action: "commit",
+        featureBranch: true,
+        commitMessage: "Keep edits",
+      } as const;
+      const blocked = yield* runStackedAction(manager, input, {
+        withCheckout: (folder) =>
+          Effect.fail(
+            new GitCommandError({
+              cwd: folder,
+              operation: "checkout",
+              command: "git checkout",
+              detail: "Another thread is working.",
+            }),
+          ),
+      }).pipe(Effect.flip);
+      expect(blocked.message).toContain("Another thread is working");
+      expect(
+        (yield* runGit(cwd, ["branch", "--list", "--format=%(refname:short)"])).stdout.trim(),
+      ).toBe("main");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const stale = yield* runStackedAction(manager, input, {
+        withCheckout: (folder, checkout) =>
+          runGit(folder, ["checkout", "-b", "concurrent"]).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+            Effect.andThen(checkout),
+          ),
+      }).pipe(Effect.flip);
+      expect(stale.message).toContain("changed while preparing");
+      expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe("concurrent");
+      expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
+      expect(NodeFS.readFileSync(NodePath.join(cwd, "README.md"), "utf8")).toBe("unfinished edits");
+    }),
+  );
+
   it.effect("featureBranch uses custom commit message and derives branch name", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -4778,6 +4820,54 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect(
+    "checks the actual PR destination before local checkout and linked worktree refresh",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("tabs-guard-pr-");
+        yield* initRepo(cwd);
+        const linked = NodePath.join(cwd, "linked");
+        yield* runGit(cwd, ["worktree", "add", "-b", "feature/busy", linked]);
+        const { manager, ghCalls } = yield* makeManager({
+          ghScenario: {
+            pullRequest: {
+              number: 49,
+              title: "Busy PR",
+              url: "https://github.com/example/repo/pull/49",
+              baseRefName: "main",
+              headRefName: "feature/busy",
+              state: "open",
+            },
+          },
+        });
+        const guarded: string[] = [];
+        for (const mode of ["local", "worktree"] as const) {
+          const failure = yield* manager
+            .preparePullRequestThread(
+              { cwd, reference: "#49", mode },
+              {
+                withCheckout: (folder) => {
+                  guarded.push(NodeFS.realpathSync(folder));
+                  return Effect.fail(
+                    new GitCommandError({
+                      cwd: folder,
+                      operation: "checkout",
+                      command: "git checkout",
+                      detail: "Busy checkout",
+                    }),
+                  );
+                },
+              },
+            )
+            .pipe(Effect.flip);
+          expect(failure.message).toContain("Busy checkout");
+        }
+        expect(guarded).toEqual([NodeFS.realpathSync(cwd), NodeFS.realpathSync(linked)]);
+        expect(ghCalls.some((item) => item.startsWith("pr checkout"))).toBe(false);
+        expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe("main");
+      }),
+  );
+
   it.effect("prepares pull request threads in local mode by checking out the PR branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -4810,7 +4900,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(result.worktreePath).toBeNull();
       const branch = (yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim();
       expect(branch).toBe("feature/pr-local");
-      expect(ghCalls).toContain("pr checkout 64 --force");
+      expect(ghCalls).toContain("pr checkout 64");
     }),
   );
 
@@ -6106,6 +6196,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         Effect.map((error) => error.message),
       );
 
+      const nested = NodePath.join(repoDir, "nested");
+      NodeFS.mkdirSync(nested);
+      const fromChild = yield* preparePullRequestThread(manager, {
+        cwd: nested,
+        reference: "79",
+        mode: "worktree",
+      }).pipe(Effect.flip);
+      expect(fromChild.message).toContain("already checked out in the main repo");
       expect(errorMessage).toContain("already checked out in the main repo");
     }),
   );

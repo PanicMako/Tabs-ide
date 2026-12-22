@@ -2703,7 +2703,7 @@ export const makeGitCore = (options?: {
       ).pipe(Effect.asVoid);
 
     const createBranch: GitCoreShape["createBranch"] = (input) =>
-      executeGit("GitCore.createBranch", input.cwd, ["branch", input.branch], {
+      executeGit("GitCore.createBranch", input.cwd, ["branch", "--", input.branch], {
         timeoutMs: 10_000,
         fallbackErrorMessage: "git branch create failed",
       }).pipe(Effect.asVoid);

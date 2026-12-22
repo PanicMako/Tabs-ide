@@ -15,18 +15,17 @@ import {
   ThreadId,
 } from "@tabs/contracts";
 import * as Context from "effect/Context";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
+import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { ComputerUse } from "../computerUse/ComputerUseService.ts";
-import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import type * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -60,7 +59,7 @@ import { projectProviderComposerPrompt } from "./ProviderComposerPrompt.ts";
 import { makeProviderFailure, ProviderModelSelectionError } from "./ProviderFailure.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
-import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { makePrepareTurnWorkspace } from "../workspace/restoreMissingWorktree.ts";
 import * as TeammateTurnHooks from "../teammates/TeammateTurnHooks.ts";
 import {
   isRestartNoteContinuation,
@@ -116,16 +115,13 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
-    const projects = yield* ProjectService.ProjectService;
+    const prepareTurnWorkspace = yield* makePrepareTurnWorkspace;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const computer = yield* Effect.serviceOption(ComputerUse);
-    const taskFolders = yield* Effect.serviceOption(TaskFolders.TaskFolders);
     const teammateHooks = yield* TeammateTurnHooks.TeammateTurnHooks;
 
     // These callbacks outlive startup while a run drains background work. Build
@@ -540,68 +536,60 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      const { worktreePath, branch } = projection.thread;
-      if (worktreePath !== null && branch !== null) {
-        const task = Option.isSome(taskFolders)
-          ? yield* taskFolders.value.findByPath(projection.thread.projectId, worktreePath)
-          : null;
-        if (task?.projectPath === worktreePath && Option.isSome(taskFolders)) {
-          const checkoutPaths = [
-            task.projectPath,
-            ...task.repositories.map((repo) => repo.worktreePath),
-          ];
-          const present = yield* Effect.forEach(checkoutPaths, fileSystem.exists, {
-            concurrency: 8,
-          });
-          const missing = present.some((exists) => !exists);
-          if (missing) {
-            const restored = yield* taskFolders.value.restore(
-              { projectId: task.projectId, threadId: task.threadId },
-              projection.thread.runtimeMode === "full-access" &&
-                projection.thread.interactionMode === "default",
-            );
-            if (restored === null) {
-              return yield* new ProviderTurnStartError({
-                runId,
-                cause: "The task folder could not be recovered.",
-              });
-            }
-          }
-        }
-        const exists =
-          task?.projectPath === worktreePath ||
-          (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true)));
-        if (!exists) {
-          const project = yield* projects.getById(projection.thread.projectId).pipe(
-            Effect.map(Option.getOrUndefined),
-            Effect.orElseSucceed(() => undefined),
-          );
-          if (project !== undefined) {
-            yield* Effect.logWarning("provider turn start recreating missing worktree", {
-              threadId: projection.thread.id,
-              worktreePath,
-              branch,
-            });
-            yield* gitWorkflow.pruneWorktrees({ cwd: project.workspaceRoot }).pipe(
-              Effect.andThen(
-                gitWorkflow.createWorktree({
-                  cwd: project.workspaceRoot,
-                  refName: branch,
-                  path: worktreePath,
-                }),
-              ),
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause)
-                  : Effect.logWarning("provider turn start failed to recreate worktree", {
-                      threadId: projection.thread.id,
-                      worktreePath,
-                      cause: Cause.pretty(cause),
-                    }),
-              ),
-            );
-          }
-        }
+      const policyInput = { thread: projection.thread, modelSelection: run.modelSelection };
+      // Checkout paths are only for server-side locking. Never pass them into
+      // the provider session or broaden a provider's allowed sandbox roots.
+      const { checkoutInfo, ...policy } = yield* runtimePolicy.resolve({
+        ...policyInput,
+        includeCheckoutInfo: true,
+      });
+      const workspace = yield* Effect.result(
+        prepareTurnWorkspace({
+          thread: projection.thread,
+          policy,
+          checkoutInfo,
+          manualCompaction:
+            message.attachments.length === 0 &&
+            message.text.trim().toLowerCase() === "/compact" &&
+            !(
+              message.creationSource === "server" &&
+              message.createdBy === "agent" &&
+              message.id.startsWith("idle-compact:")
+            ),
+        }),
+      );
+      if (workspace._tag === "Failure") {
+        const error = workspace.failure;
+        if (input.willRetry === true && error.kind === "restore") return yield* error;
+        const now = yield* DateTime.now;
+        yield* settleRunBeforeStart({
+          signal: `worktree-${error.kind}-failure`,
+          status: "failed",
+          now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title:
+              error.kind === "compact"
+                ? "Cannot compact without the thread's worktree"
+                : error.kind === "setup"
+                  ? "Couldn't set up restored workspace"
+                  : "Couldn't restore thread workspace",
+            failure: makeProviderFailure({ class: "validation_error", message: error.message }),
+          },
+          providerThreadUpdate: {
+            ...providerThread,
+            status:
+              providerThread.status === "error"
+                ? "error"
+                : providerThread.nativeThreadRef === null
+                  ? "not_loaded"
+                  : "idle",
+            updatedAt: now,
+          },
+        });
+        return;
       }
       const selectInheritedBackgroundItems = (
         current: ProjectionStore.ProjectionRuntimeRecoveryState,
@@ -613,9 +601,18 @@ export const layer: Layer.Layer<
           runs: current.runs,
           turnItems: current.turnItems,
         });
-      const inheritedBackgroundTurnItems = yield* projectionStore
-        .getRuntimeRecoveryProjection(projection.thread.id)
-        .pipe(Effect.map(selectInheritedBackgroundItems));
+      const current = yield* projectionStore.getRuntimeRecoveryProjection(projection.thread.id);
+      // A checkout wait or a blocking setup can outlive a Stop or takeover.
+      if (
+        !current.runs.some(
+          (candidate) =>
+            candidate.id === run.id &&
+            candidate.activeAttemptId === attempt.id &&
+            candidate.status === "starting",
+        )
+      )
+        return;
+      const inheritedBackgroundTurnItems = selectInheritedBackgroundItems(current);
       const providerSessionId = providerThread.providerSessionId;
       const runControls = makeRunControls({
         threadId: projection.thread.id,
@@ -627,10 +624,10 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
-      const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
-        thread: projection.thread,
-        modelSelection: run.modelSelection,
-      });
+      // A restored task folder may have regained external tracked roots.
+      const resolvedRuntimePolicy = workspace.success.refreshPolicy
+        ? yield* runtimePolicy.resolve(policyInput)
+        : policy;
       // The git baseline snapshot is independent of provider startup, so run
       // both together and join the snapshot just before the turn starts.
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
@@ -1587,6 +1584,7 @@ export const layer: Layer.Layer<
     return ProviderTurnStartServiceV2.of({
       start: (input) =>
         start(input).pipe(
+          Effect.scoped,
           Effect.mapError((cause) =>
             isProviderTurnStartError(cause)
               ? cause

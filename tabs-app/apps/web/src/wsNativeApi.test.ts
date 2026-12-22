@@ -133,6 +133,23 @@ afterEach(() => {
 });
 
 describe("wsNativeApi", () => {
+  it("routes branch changes to the selected transport and validates its reply", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const { vcs } = createWsNativeApi();
+    const input = { cwd: "/checkout", refName: "next", switchRef: true };
+    requestMock.mockResolvedValueOnce({ refName: "next" });
+    await expect(vcs.createRef(input)).resolves.toEqual({ refName: "next" });
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.vcsCreateRef, input);
+    const checkout = { cwd: "/checkout", refName: "existing" };
+    requestMock.mockResolvedValueOnce({ refName: "existing" });
+    await expect(vcs.switchRef(checkout)).resolves.toEqual({ refName: "existing" });
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.vcsSwitchRef, checkout);
+    requestMock.mockResolvedValueOnce({ ref: "" });
+    await expect(vcs.createRef(input)).rejects.toThrow();
+    requestMock.mockRejectedValueOnce(new Error("This checkout is busy."));
+    await expect(vcs.switchRef(checkout)).rejects.toThrow("This checkout is busy.");
+  });
+
   it("binds provider authorization to the live socket", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
     const binding = createWsNativeApi().server.providerSetup!();

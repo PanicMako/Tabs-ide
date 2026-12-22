@@ -4,6 +4,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   type RuntimeMode,
+  type TaskFolder,
 } from "@tabs/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -59,11 +60,22 @@ export type RuntimePolicyV2Override = typeof RuntimePolicyV2Override.Type;
 /**
  * SERVICE DEFINITION
  */
+// Server-side checkout coordination needs nested repositories too. Keep this
+// data separate from provider sandbox roots, which only include external paths.
+export interface TurnCheckoutInfo {
+  readonly trackedRoots: ReadonlyArray<string>;
+  readonly task?: TaskFolder | null;
+}
+
 export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapterV2RuntimePolicyType, RuntimePolicyV2Error>;
+    readonly includeCheckoutInfo?: true;
+  }) => Effect.Effect<
+    ProviderAdapterV2RuntimePolicyType & { readonly checkoutInfo?: TurnCheckoutInfo },
+    RuntimePolicyV2Error
+  >;
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
@@ -176,12 +188,13 @@ export const layerFromProjectStore: Layer.Layer<
               )
             : undefined;
         let extraRoots: ReadonlyArray<string> = [];
+        let task: TaskFolder | null | undefined;
         if (project !== undefined && project.trackedFolders.length > 0) {
           extraRoots = yield* Effect.promise(() =>
             trackedWorkspaceExtraRoots(project.workspaceRoot, project.trackedFolders),
           );
         } else if (input.thread.worktreePath !== null && Option.isSome(taskFolders)) {
-          const task = yield* taskFolders.value
+          task = yield* taskFolders.value
             .findByPath(input.thread.projectId, input.thread.worktreePath)
             .pipe(
               Effect.mapError(
@@ -194,15 +207,16 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             );
           if (task?.projectPath === input.thread.worktreePath) {
+            const { projectPath, repositories } = task;
             extraRoots = yield* Effect.promise(() =>
               trackedWorkspaceExtraRoots(
-                task.projectPath,
-                task.repositories.map(({ worktreePath, name }) => ({ path: worktreePath, name })),
+                projectPath,
+                repositories.map(({ worktreePath, name }) => ({ path: worktreePath, name })),
               ),
             );
           }
         }
-        return ProviderAdapterV2RuntimePolicy.make({
+        const policy = ProviderAdapterV2RuntimePolicy.make({
           runtimeMode,
           ...(managedPolicy?.limits?.maxRuntimeMode === undefined
             ? {}
@@ -211,6 +225,14 @@ export const layerFromProjectStore: Layer.Layer<
           cwd: input.thread.worktreePath ?? project?.workspaceRoot ?? null,
           ...(extraRoots.length === 0 ? {} : { extraRoots }),
         });
+        if (!input.includeCheckoutInfo) return policy;
+        return {
+          ...policy,
+          checkoutInfo: {
+            trackedRoots: project?.trackedFolders.map((folder) => folder.path) ?? [],
+            ...(task === undefined ? {} : { task }),
+          },
+        };
       }),
     });
   }),
@@ -226,8 +248,9 @@ export function layerWithOverride(
       return {
         resolve: (input) =>
           base.resolve(input).pipe(
-            Effect.map((policy) =>
-              ProviderAdapterV2RuntimePolicy.make({
+            Effect.map(({ checkoutInfo, ...policy }) => ({
+              ...(checkoutInfo === undefined ? {} : { checkoutInfo }),
+              ...ProviderAdapterV2RuntimePolicy.make({
                 ...policy,
                 ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
                 ...(override.approvalPolicy === undefined
@@ -240,7 +263,7 @@ export function layerWithOverride(
                   ? {}
                   : { reasoningEffort: override.reasoningEffort }),
               }),
-            ),
+            })),
           ),
       } satisfies RuntimePolicyV2Shape;
     }),

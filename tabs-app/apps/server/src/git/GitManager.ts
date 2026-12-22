@@ -101,6 +101,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { parseUpstreamMetadata, upstreamMetadataArgs } from "./branchRefs.ts";
+import type { WithIdleCheckout } from "./checkoutLease.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -115,7 +116,14 @@ export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
 }
 
-export interface GitRunStackedActionOptions {
+export interface GitCheckoutOptions {
+  /** Supplied by the RPC layer, which can see live thread activity. */
+  readonly withCheckout?: WithIdleCheckout;
+}
+
+const directCheckout: WithIdleCheckout = (_cwd, checkout) => checkout;
+
+export interface GitRunStackedActionOptions extends GitCheckoutOptions {
   readonly actionId?: string;
   readonly progressReporter?: GitActionProgressReporter;
 }
@@ -167,6 +175,7 @@ export class GitManager extends Context.Service<
     ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
     readonly preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
+      options?: GitCheckoutOptions,
     ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
@@ -2621,7 +2630,8 @@ export const make = Effect.gen(function* () {
 
   const preparePullRequestThread: GitManager["Service"]["preparePullRequestThread"] = Effect.fn(
     "preparePullRequestThread",
-  )(function* (input) {
+  )(function* (input, options) {
+    const withCheckout = options?.withCheckout ?? directCheckout;
     const maybeRunSetupScript = (worktreePath: string) => {
       if (!input.threadId) {
         return Effect.void;
@@ -2644,7 +2654,6 @@ export const make = Effect.gen(function* () {
     };
     return yield* Effect.gen(function* () {
       const normalizedReference = normalizePullRequestReference(input.reference);
-      const rootWorktreePath = yield* canonicalizeExistingPath(input.cwd);
       const pullRequestSummary = yield* (yield* sourceControlProvider(input.cwd)).getChangeRequest({
         cwd: input.cwd,
         reference: normalizedReference,
@@ -2652,27 +2661,44 @@ export const make = Effect.gen(function* () {
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
 
       if (input.mode === "local") {
-        yield* (yield* sourceControlProvider(input.cwd)).checkoutChangeRequest({
-          cwd: input.cwd,
-          reference: normalizedReference,
-          force: true,
-        });
-        const details = yield* gitCore.statusDetails(input.cwd);
-        yield* configurePullRequestHeadUpstream(
+        return yield* withCheckout(
           input.cwd,
-          {
-            ...pullRequest,
-            ...toPullRequestHeadRemoteInfo(pullRequestSummary),
-          },
-          details.branch ?? pullRequest.headBranch,
+          Effect.gen(function* () {
+            // The provider must refuse conflicting local changes instead of resetting them.
+            yield* (yield* sourceControlProvider(input.cwd)).checkoutChangeRequest({
+              cwd: input.cwd,
+              reference: normalizedReference,
+            });
+            const details = yield* gitCore.statusDetails(input.cwd);
+            yield* configurePullRequestHeadUpstream(
+              input.cwd,
+              {
+                ...pullRequest,
+                ...toPullRequestHeadRemoteInfo(pullRequestSummary),
+              },
+              details.branch ?? pullRequest.headBranch,
+            );
+            return {
+              pullRequest,
+              branch: details.branch ?? pullRequest.headBranch,
+              worktreePath: null,
+              isOnPullRequestHead: true,
+            };
+          }),
         );
-        return {
-          pullRequest,
-          branch: details.branch ?? pullRequest.headBranch,
-          worktreePath: null,
-          isOnPullRequestHead: true,
-        };
       }
+
+      // A project's cwd may be nested inside the checkout or reached via a symlink.
+      const rootWorktreePath = yield* gitCore
+        .execute({
+          operation: "GitManager.preparePullRequestThread.worktreeRoot",
+          cwd: input.cwd,
+          args: ["rev-parse", "--show-toplevel"],
+          timeoutMs: 5_000,
+        })
+        .pipe(
+          Effect.flatMap((result) => canonicalizeExistingPath(result.stdout.replace(/\r?\n$/, ""))),
+        );
 
       const ensureExistingWorktreeUpstream = Effect.fn("ensureExistingWorktreeUpstream")(function* (
         worktreePath: string,
@@ -2700,7 +2726,7 @@ export const make = Effect.gen(function* () {
       // advance the checkout from inside the worktree. A worktree that cannot be
       // moved (no reachable head, local commits, dirty tree) is still handed
       // back, because stranding the thread is worse than reporting the staleness.
-      const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
+      const refreshExistingWorktree = Effect.fn("refreshExistingWorktree")(function* (
         worktreePath: string,
         checkedOutBranch: string,
       ) {
@@ -2792,6 +2818,9 @@ export const make = Effect.gen(function* () {
           isOnPullRequestHead: refreshed.onTarget,
         };
       });
+
+      const reuseExistingWorktree = (worktreePath: string, checkedOutBranch: string) =>
+        withCheckout(worktreePath, refreshExistingWorktree(worktreePath, checkedOutBranch));
 
       const findLocalHeadBranch = Effect.fn("findLocalHeadBranch")(function* (cwd: string) {
         const result = yield* gitCore.listRefs({ cwd, refresh: true });
@@ -2900,9 +2929,15 @@ export const make = Effect.gen(function* () {
     settings: SourceControlTextGenerationSettings,
     cwd: string,
     branch: string | null,
+    withCheckout: WithIdleCheckout,
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
+    // A detached checkout has no branch name. Remember its exact starting commit.
+    const readDetachedHead = gitCore
+      .resolveCommit({ cwd, revision: "HEAD" })
+      .pipe(Effect.map((result) => result.commitSha));
+    const startCommit = branch === null ? yield* readDetachedHead : null;
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
       branch,
@@ -2923,8 +2958,29 @@ export const make = Effect.gen(function* () {
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
-    yield* gitCore.createRef({ cwd, refName: resolvedBranch });
-    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch }));
+    yield* withCheckout(
+      cwd,
+      Effect.gen(function* () {
+        // Generating the suggestion can take long enough for a different checkout to win.
+        const current = yield* gitCore.execute({
+          operation: "GitManager.runFeatureBranchStep.currentBranch",
+          cwd,
+          args: ["branch", "--show-current"],
+        });
+        if (
+          (current.stdout.trim() || null) !== branch ||
+          (startCommit !== null && (yield* readDetachedHead) !== startCommit)
+        ) {
+          return yield* new GitManagerError({
+            operation: "runFeatureBranchStep",
+            cwd,
+            detail:
+              "The checked-out branch or commit changed while preparing the feature branch. Try again.",
+          });
+        }
+        yield* gitCore.createRef({ cwd, refName: resolvedBranch, switchRef: true });
+      }),
+    );
 
     return {
       branchStep: { status: "created" as const, name: resolvedBranch },
@@ -3028,6 +3084,7 @@ export const make = Effect.gen(function* () {
             textGenerationSettings,
             input.cwd,
             initialStatus.branch,
+            options?.withCheckout ?? directCheckout,
             input.commitMessage,
             input.filePaths,
           );

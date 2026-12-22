@@ -21,6 +21,26 @@ another branch. A file with the old branch name keeps its staged and unsaved
 changes. When one local branch tracks another, Tabs can compare them without
 contacting a remote.
 
+If another thread is working in the same checkout, Tabs tells you which
+thread needs to finish. This includes a thread waiting for approval, even
+when it opened the project through a subfolder or a symlink. Finish that
+turn or start in a separate worktree. A blocked switch leaves your current
+branch in place and creates no new branch.
+
+## Returning to a removed worktree
+
+Send a new message in the original thread to recreate a missing managed
+worktree. Tabs uses the saved local branch or a matching remote-tracking
+branch already available on this machine. If several remotes match without
+a clear upstream, restore the intended local branch before retrying. Only
+committed work can be recovered this way.
+
+Move any remaining files somewhere safe before retrying. Tabs keeps
+nonempty folders intact. A manual `/compact` waits until you restore the
+worktree. If setup is allowed for the turn, Tabs runs it for a rebuilt
+project and retries interrupted setup on the next message. Check the
+setup terminal if a script fails.
+
 ## Reviewing a change
 
 When Tabs fetches a review branch, it uses the revision fetched from the
