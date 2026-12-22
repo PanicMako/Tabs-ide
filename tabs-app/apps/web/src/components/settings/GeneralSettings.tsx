@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@tabs/client-runtime/locales";
 import { LoaderCircleIcon, RotateCcwIcon } from "lucide-react";
@@ -175,10 +174,9 @@ function OsNotificationsToggle() {
   );
 }
 
-export function GeneralSettings() {
+export function GeneralSettings({ leaveSettings }: { leaveSettings: () => Promise<boolean> }) {
   const t = useT();
   const resetOnboarding = useResetOnboarding();
-  const navigate = useNavigate();
   const { confirm, confirmDialog } = useConfirm();
   const { setTheme } = useTheme();
   const settings = useSettings();
@@ -1477,9 +1475,10 @@ export function GeneralSettings() {
             <Button
               size="xs"
               variant="outline"
-              onClick={() => {
-                useGuidedTourStore.getState().resetTour(Boolean(activeProjectId));
-                void navigate({ to: "/" });
+              onClick={async () => {
+                if (await leaveSettings()) {
+                  useGuidedTourStore.getState().resetTour(Boolean(activeProjectId));
+                }
               }}
             >
               {t("Start tour")}

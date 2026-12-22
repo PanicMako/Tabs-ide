@@ -21,6 +21,8 @@ import { clientSettingsAtom, updateClientSettings } from "../state/settings";
 import { ZOOM_SNAP_POINTS } from "../state/zoom";
 import { useRightPanelStore } from "../stores/rightPanelStore";
 import { useSettingsLabsStore } from "../stores/settingsLabsStore";
+import { useGuidedTourStore } from "../stores/guidedTourStore";
+import { useSettingsLayerStore } from "../lib/settingsLayerStore";
 import type { Project } from "../types";
 import { InterfaceStudyTopBar } from "./InterfaceStudyTopBar";
 import { ProjectTabs, ProjectToolBar } from "./WorkspaceShell";
@@ -675,6 +677,45 @@ it.each(platformCaptions)(
     }
   },
 );
+
+it("starts the tour back in the current workspace only after leaving Settings", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const settings = useSettingsLayerStore.getState();
+  const tour = useGuidedTourStore.getState();
+  const sourceId = "tour-test-draft";
+  useGuidedTourStore.setState({ isStarted: false, isDismissed: true });
+  settings.openSettings("general");
+  registerDraftSource({ sourceId, label: "Workspace", isDirty: true });
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => <SettingsScreen layer /> }),
+    history: createMemoryHistory(),
+  });
+  const view = await render(
+    <AppAtomRegistryProvider>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+  try {
+    const start = page.getByRole("button", { name: "Start tour", exact: true });
+    await start.click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(useSettingsLayerStore.getState().open).toBe(true);
+    expect(useGuidedTourStore.getState().isStarted).toBe(false);
+    await start.click();
+    await page.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect.poll(() => useSettingsLayerStore.getState().open).toBe(false);
+    await expect.poll(() => useGuidedTourStore.getState().isStarted).toBe(true);
+    expect(useGuidedTourStore.getState().isDismissed).toBe(false);
+  } finally {
+    await view.unmount();
+    unregisterDraftSource(sourceId);
+    useGuidedTourStore.setState(tour);
+    useSettingsLayerStore.setState(settings);
+    client.clear();
+  }
+});
 
 it.each(platformCaptions)(
   "keeps Settings compact and reachable with $platform window controls",

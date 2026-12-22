@@ -3,9 +3,89 @@
   position: fixed;
   z-index: 45;
   inset: 0;
+  top: var(--tour-caption, 0px);
+  top: max(var(--tour-caption, 0px), anchor(--tour-workspace top, 0px));
+  container: tour / size;
   pointer-events: none;
   font-family: var(--font-sans);
   color: var(--foreground);
+}
+
+/* Keep the chat header and Send accessible while the checklist is open. An
+   anchor follows a growing editor without tracking keystrokes in JavaScript. */
+body:has(> .tour-root) .workspace-content-host {
+  anchor-name: --tour-workspace;
+}
+
+body:has(> .tour-root[data-tool="agents"]) .chat-workspace-body {
+  anchor-name: --tour-chat;
+}
+
+body:has(> .tour-root[data-tool="agents"]) .chat-workspace-body .composer {
+  anchor-name: --tour-composer;
+}
+
+.tour-root[data-tool="agents"] {
+  top: max(var(--tour-caption, 0px), anchor(--tour-chat top, 0px));
+  bottom: clamp(0px, anchor(--tour-composer top, 0px), anchor(--tour-chat top, 100%) - 60px);
+}
+
+@container chat-workspace (width < 760px) {
+  body:has(> .tour-root[data-tool="agents"] > [data-docked]) .chat-empty-greeting {
+    visibility: hidden;
+  }
+}
+
+/* Opening a compact pill explicitly lets the temporary card cover part of
+   the conversation. Its minimize button stays in the same safe area. */
+@container tour (height < 224px) {
+  .tour-root[data-tool="agents"] > .tour-checklist-dock {
+    top: 12px;
+    translate: calc(-100% * var(--tour-x, 1)) 0;
+    max-height: min(280px, 55dvh);
+  }
+}
+
+/* Keep a docked checklist clear of the project chooser and recent folders. */
+@media (min-width: 720px) {
+  body:has(> .tour-root:not([data-tool]) > [data-docked]) [data-slot="workspace-welcome"] {
+    margin-right: 344px;
+    width: auto;
+  }
+}
+
+@container tour (height < 300px) {
+  .tour-checklist-head {
+    align-items: center;
+    padding-block: 6px;
+  }
+
+  .tour-checklist-head > div {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+
+  .tour-checklist-bar {
+    margin-bottom: 4px;
+  }
+
+  .tour-checklist-foot {
+    padding-block: 4px 6px;
+  }
+}
+
+/* Leave at least 416px of conversation beside the 320px card and its gutters.
+   Custom positions and the small progress pill never shrink the conversation. */
+@container chat-workspace (min-width: 760px) {
+  body:has(> .tour-root[data-tool="agents"] > [data-docked]) .chat-workspace-body {
+    padding-right: 344px;
+  }
+
+  body:has(> .tour-root[data-tool="agents"] > [data-docked]) .chat-workspace-body .composer {
+    anchor-name: none;
+  }
 }
 
 .tour-root :where(button, a, input, [role="dialog"], [data-tour-interactive]) {

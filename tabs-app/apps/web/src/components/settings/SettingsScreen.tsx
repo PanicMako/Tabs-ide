@@ -221,7 +221,7 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
         }),
       );
       if (!shouldDiscard) {
-        return;
+        return false;
       }
       clearProjectWorkspaceDrafts();
       clearAllDraftSources();
@@ -229,7 +229,8 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
     // As a layer, leaving is just showing the workspace again. From the deep-link route, go
     // straight back to where the user was: one navigation, committed at once.
     if (layer) closeSettingsLayer();
-    else void navigateUrgently(() => navigate({ href: settingsReturnHref() }));
+    else await navigateUrgently(() => navigate({ href: settingsReturnHref() }));
+    return true;
   }, [isAnyDraftDirty, dirtySources, confirm, layer, navigate, t]);
 
   const serverConfig = useServerConfig();
@@ -813,7 +814,9 @@ export function SettingsScreen({ layer = false }: { layer?: boolean } = {}) {
                     loadingSection
                   ) : (
                     <SettingsSurface key={activeSettingsSection} animate={hasSwitchedSection}>
-                      {activeSettingsSection === "general" ? <GeneralSettings /> : null}
+                      {activeSettingsSection === "general" ? (
+                        <GeneralSettings leaveSettings={handleBack} />
+                      ) : null}
                       {activeSettingsSection === "quick-actions" ? <QuickActionsSettings /> : null}
                       {activeSettingsSection === "terminal-commands" ? (
                         <TerminalCommandsSettings />

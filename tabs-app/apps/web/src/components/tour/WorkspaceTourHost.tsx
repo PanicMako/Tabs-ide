@@ -1,6 +1,17 @@
-import { useCallback, useContext, useEffect, useMemo } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
 import { CommandPaletteOpenContext } from "../../commandPaletteContext";
+import { useWindowControlsInset } from "../../hooks/useWindowControlsInset";
+import { useSettingsLayerStore } from "../../lib/settingsLayerStore";
 import { useGuidedTourStore, type TourProjectTool } from "../../stores/guidedTourStore";
 import type { WorkspaceTourTool } from "../workspaceTourTools";
 import ChecklistTour from "./ChecklistTour";
@@ -38,6 +49,51 @@ export function orderTourTasks<T extends { readonly id: string; readonly done: b
 export const tourToolSelector = (id: string) =>
   `button[data-workspace-tool-id=${JSON.stringify(id)}]`;
 
+function TourLayer({ api }: { readonly api: TourApi }) {
+  const caption = useWindowControlsInset(0);
+  const layer = useRef<HTMLDivElement>(null);
+  // When zoom or a growing prompt leaves too little room for even a couple
+  // of rows, temporarily show the pill. Keep the user's saved choice intact.
+  const [compact, setCompact] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const node = layer.current;
+    if (!node || api.activeKind !== "agents") {
+      setCompact(false);
+      setExpanded(false);
+      return;
+    }
+    const update = () => {
+      const short = node.clientHeight < 224;
+      setCompact(short);
+      if (!short) setExpanded(false);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [api.activeKind]);
+  const compactApi: TourApi = {
+    ...api,
+    minimized: api.minimized || !expanded,
+    setMinimized: (value) => {
+      setExpanded(!value);
+      api.setMinimized(value);
+    },
+  };
+  return (
+    <div
+      ref={layer}
+      data-slot="workspace-tour"
+      className="tour-root"
+      data-tool={api.activeKind}
+      style={{ "--tour-caption": `${caption.style.minHeight ?? 0}px` } as CSSProperties}
+    >
+      <ChecklistTour api={compact ? compactApi : api} />
+    </div>
+  );
+}
+
 /**
  * The Workspace Tour: a getting-started checklist that ticks itself off as the person
  * actually opens a project and tries each tool. This host owns progress tracking and the
@@ -47,7 +103,7 @@ export function WorkspaceTourHost({
   tools,
   activeToolId,
   hasProject,
-  settingsSection,
+  settingsSection: routeSection,
   onSelectTool,
   onChooseProject,
   onOpenSettings,
@@ -58,6 +114,10 @@ export function WorkspaceTourHost({
   const minimized = useGuidedTourStore((state) => state.isCollapsed);
   const completedTasks = useGuidedTourStore((state) => state.completedTasks);
   const commandPaletteOpen = useContext(CommandPaletteOpenContext);
+  const layerSection = useSettingsLayerStore((state) =>
+    state.open ? (state.section ?? "") : null,
+  );
+  const settingsSection = routeSection ?? layerSection;
   const isSettings = settingsSection !== null;
   const activeTool: WorkspaceTourTool | undefined = tools.find((tool) => tool.id === activeToolId);
   const activeKind = hasProject && !isSettings ? (activeTool?.kind ?? null) : null;
@@ -154,11 +214,8 @@ export function WorkspaceTourHost({
     [activeKind, hasProject, isSettings, markDone, minimized, orderedTasks, run],
   );
 
-  if (!isStarted || isDismissed || commandPaletteOpen) return null;
-  const content = (
-    <div data-slot="workspace-tour" className="tour-root">
-      <ChecklistTour api={api} />
-    </div>
-  );
+  // Keep tracking completed tasks while leaving Settings controls unobstructed.
+  if (!isStarted || isDismissed || commandPaletteOpen || isSettings) return null;
+  const content = <TourLayer api={api} />;
   return typeof document === "undefined" ? content : createPortal(content, document.body);
 }

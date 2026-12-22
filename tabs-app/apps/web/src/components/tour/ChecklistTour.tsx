@@ -1,16 +1,9 @@
 import gsap from "gsap";
 import { CheckIcon, MinusIcon } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useSurfaceMotionSettings } from "../../panelAnimations";
+import { useRightPanelStore } from "../../stores/rightPanelStore";
 import { Button } from "../ui/button";
 import type { TourApi, TourTask } from "./tourApi";
 import type { TourTaskId } from "./tourCatalog";
@@ -88,7 +81,7 @@ function TargetRing({
   readonly motion: Motion;
 }) {
   const [shown, setShown] = useState<string | null>(selector);
-  const rect = useTourTarget(shown);
+  const rect = useTourTarget(shown, shown !== null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (selector) setShown(selector);
@@ -244,10 +237,16 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
     new Set(tasks.filter((t) => t.done).map((t) => t.id)),
   );
 
-  const dock = useFloatingPosition<HTMLElement>(CHECKLIST_POSITION_KEY);
-  const pill = useFloatingPosition<HTMLButtonElement>(CHECKLIST_POSITION_KEY);
-  const dockRef = dock.ref;
-  const pillRef = pill.ref;
+  const floating = useFloatingPosition(CHECKLIST_POSITION_KEY);
+  const surfaceRef = floating.ref;
+  const focusOnSwap = useRef(false);
+  const minimizeRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!focusOnSwap.current) return;
+    focusOnSwap.current = false;
+    const target = api.minimized ? surfaceRef.current : minimizeRef.current;
+    target?.focus({ preventScroll: true });
+  }, [api.minimized, surfaceRef]);
   const fillRef = useRef<HTMLDivElement>(null);
   const ratio = total === 0 ? 0 : doneCount / total;
 
@@ -275,39 +274,39 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
 
   // Enter animation whenever the card or pill mounts.
   useEffect(() => {
-    const node = api.minimized ? pillRef.current : dockRef.current;
+    const node = surfaceRef.current;
     if (!node || !motion.active) return;
     gsap.fromTo(
       node,
-      { opacity: 0, y: 8 },
-      { opacity: 1, y: 0, duration: motion.seconds(0.24), ease: "power3.out" },
+      { opacity: 0 },
+      { opacity: 1, duration: motion.seconds(0.24), ease: "power3.out" },
     );
     return () => {
       gsap.killTweensOf(node);
     };
-  }, [api.minimized, motion]);
+  }, [api.minimized, motion, surfaceRef]);
 
   const leave = useCallback(
     (done: () => void) => {
-      const node = api.minimized ? pillRef.current : dockRef.current;
+      const node = surfaceRef.current;
       if (!node || !motion.active) {
         done();
         return;
       }
       gsap.to(node, {
         opacity: 0,
-        y: 8,
         duration: motion.seconds(0.14),
         ease: "power2.in",
         onComplete: done,
       });
     },
-    [api.minimized, motion],
+    [motion, surfaceRef],
   );
   const minimize = useCallback(() => {
     setHovered(null);
+    focusOnSwap.current = surfaceRef.current?.contains(document.activeElement) ?? false;
     leave(() => api.setMinimized(true));
-  }, [api, leave]);
+  }, [api, leave, surfaceRef]);
 
   useEffect(() => {
     if (api.minimized) return;
@@ -318,20 +317,45 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [api.minimized, minimize]);
 
-  // Above Code and Browser, the card is painted by a native overlay (see nativeMirror.ts).
+  // Code, Browser, extensions, Testing and an open companion panel can host
+  // native views. Keep the real, focusable card everywhere else.
+  const companionOpen = useRightPanelStore((state) => state.isOpen);
+  const needsOverlay =
+    api.activeKind === "agents"
+      ? companionOpen
+      : api.activeKind !== null && !["server", "custom_process", "git"].includes(api.activeKind);
   const mirror = useNativeMirror(
-    (api.minimized ? pillRef : dockRef) as RefObject<HTMLElement | null>,
+    surfaceRef,
     api.minimized ? "pill" : "dock",
     {
       onEscape: () => {
         if (!api.minimized) minimize();
       },
-      onDrag: (phase, dx, dy) => (api.minimized ? pill : dock).dragBy(phase, dx, dy),
+      onDrag: floating.dragBy,
+      onNudge: floating.nudge,
     },
+    needsOverlay,
   );
   const mirrored = mirror !== "page" ? "" : undefined;
 
   const openId = picked === "none" ? null : (picked ?? firstUndone);
+  const listRef = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>('[data-task][data-open="true"]');
+    if (!list || !row || mirrored !== undefined) return;
+    const reveal = () => {
+      if (list.scrollHeight <= list.clientHeight) return;
+      row.scrollIntoView({
+        block: row.offsetHeight > list.clientHeight ? "start" : "nearest",
+        behavior: "instant",
+      });
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [api.minimized, openId, mirrored]);
   const ringSelector = api.minimized
     ? null
     : (tasks.find((task) => task.id === hovered)?.selector ?? null);
@@ -339,18 +363,20 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
   if (api.minimized) {
     return (
       <button
-        ref={pillRef}
+        ref={floating.attach}
         type="button"
         className="tour-surface tour-checklist-pill rounded-full"
-        data-dragging={pill.dragging || undefined}
+        data-dragging={floating.dragging || undefined}
         data-tour-drag=""
         data-tour-mirrored={mirrored}
-        style={pill.style}
-        title="Drag to move"
-        aria-label={`Get started, ${doneCount} of ${total} done. Show checklist. Alt and arrow keys move it.`}
-        {...pill.handleProps}
+        style={floating.style}
+        title="Drag to move. Alt+Home returns to the corner."
+        aria-label={`Get started, ${doneCount} of ${total} done. Show checklist. Alt and arrow keys move it. Alt+Home resets its position.`}
+        aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown Alt+Home"
+        {...floating.handleProps}
         onClick={() => {
-          if (pill.wasDrag()) return;
+          if (floating.wasDrag()) return;
+          focusOnSwap.current = true;
           leave(() => api.setMinimized(false));
         }}
       >
@@ -366,18 +392,19 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
     <>
       <TargetRing selector={ringSelector} motion={motion} />
       <section
-        ref={dockRef}
+        ref={floating.attach}
         className="tour-surface tour-checklist-dock"
-        data-dragging={dock.dragging || undefined}
+        data-docked={floating.docked || undefined}
+        data-dragging={floating.dragging || undefined}
         data-tour-mirrored={mirrored}
-        style={dock.style}
+        style={floating.style}
         aria-label="Get started with Tabs"
       >
         <header
           className="tour-checklist-head tour-checklist-handle"
           data-tour-drag=""
-          title="Drag to move"
-          {...dock.handleProps}
+          title="Drag to move. Alt+Home returns to the corner."
+          {...floating.handleProps}
         >
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 className="tour-checklist-title">
@@ -388,9 +415,11 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
             </p>
           </div>
           <button
+            ref={minimizeRef}
             type="button"
             className="tour-checklist-icon-button"
             aria-label="Minimize checklist"
+            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown Alt+Home"
             onClick={minimize}
           >
             <MinusIcon className="size-3.5" aria-hidden />
@@ -419,7 +448,7 @@ export default function ChecklistTour({ api }: { readonly api: TourApi }) {
           </div>
         ) : (
           <>
-            <ul className="tour-checklist-list">
+            <ul className="tour-checklist-list" ref={listRef}>
               {tasks.map((task) => (
                 <Row
                   key={task.id}

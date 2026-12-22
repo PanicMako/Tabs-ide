@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type {
   TourChecklistOverlayEvent,
   TourChecklistOverlayHead,
@@ -81,10 +81,12 @@ export function useNativeMirror(
   handlers: {
     readonly onEscape: () => void;
     readonly onDrag: (phase: "move" | "end", dx: number, dy: number) => void;
+    readonly onNudge: (key: string) => void;
   },
+  enabled: boolean,
 ): "page" | "native" | "pending" {
   const [mode, setMode] = useState<"page" | "native" | "pending">(() =>
-    overlayBridge() ? "pending" : "page",
+    enabled && overlayBridge() ? "pending" : "page",
   );
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
@@ -92,7 +94,7 @@ export function useNativeMirror(
   const sentHead = useRef("");
 
   useEffect(() => {
-    const bridge = overlayBridge();
+    const bridge = enabled && overlayBridge();
     if (!bridge) return;
     return bridge.onTourChecklistEvent((event: TourChecklistOverlayEvent) => {
       const node = nodeRef.current;
@@ -101,15 +103,16 @@ export function useNativeMirror(
         tagControls(node)[event.ref]?.click();
       } else if (event.type === "key") {
         if (event.key === "Escape") handlersRef.current.onEscape();
+        else handlersRef.current.onNudge(event.key);
       } else {
         const zoom = cssZoom();
         handlersRef.current.onDrag(event.phase, event.dx / zoom, event.dy / zoom);
       }
     });
-  }, [nodeRef]);
+  }, [enabled, nodeRef]);
 
   useEffect(() => {
-    const bridge = overlayBridge();
+    const bridge = enabled && overlayBridge();
     const node = nodeRef.current;
     if (!bridge || !node) return;
     let disposed = false;
@@ -119,6 +122,9 @@ export function useNativeMirror(
     let lastBounds = "";
     let inFlight = false;
     let again = false;
+    // A drag or an animated disclosure can update the card every frame. Only
+    // collect the application's stylesheets when the document head changes.
+    let cachedHead: TourChecklistOverlayHead | undefined;
     const fallback = window.setTimeout(() => {
       if (!disposed) setMode((current) => (current === "pending" ? "page" : current));
     }, NATIVE_TIMEOUT_MS);
@@ -139,7 +145,7 @@ export function useNativeMirror(
         width: rect.width,
         height: rect.height,
       };
-      const head = readOverlayHead();
+      const head = (cachedHead ??= readOverlayHead());
       const root = readRootAttributes();
       const rootKey = JSON.stringify(root);
       const html = node.outerHTML;
@@ -201,7 +207,12 @@ export function useNativeMirror(
       characterData: true,
     });
     // Theme, zoom and stylesheet changes.
-    const rootObserver = new MutationObserver(schedule);
+    const rootObserver = new MutationObserver((changes) => {
+      if (changes.some((change) => change.target !== document.documentElement)) {
+        cachedHead = undefined;
+      }
+      schedule();
+    });
     rootObserver.observe(document.documentElement, { attributes: true });
     rootObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
     const resize = new ResizeObserver(schedule);
@@ -218,16 +229,22 @@ export function useNativeMirror(
       window.removeEventListener("resize", schedule);
       window.removeEventListener("tabs-zoom-change", schedule);
     };
-  }, [nodeRef, nodeKey]);
+  }, [enabled, nodeRef, nodeKey]);
 
   // Hide the overlay when the checklist leaves the screen (tour ended, palette open...).
-  useEffect(() => {
-    const bridge = overlayBridge();
+  useLayoutEffect(() => {
+    const bridge = enabled && overlayBridge();
     if (!bridge) return;
-    return () => {
+    const hide = () => {
+      sentHead.current = "";
       void bridge.syncTourChecklist(null).catch(() => undefined);
     };
-  }, []);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      hide();
+    };
+  }, [enabled]);
 
-  return mode;
+  return enabled ? mode : "page";
 }

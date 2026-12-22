@@ -43,7 +43,31 @@
     if (!content || typeof content !== "object") return;
     applyHead(content.head);
     applyRootAttributes(content.rootAttributes);
-    if (typeof content.html === "string") root.innerHTML = content.html;
+    if (typeof content.html === "string") {
+      // The renderer sends new markup throughout a size animation. Retain the
+      // scroll position and focus even when a completed task changes order.
+      const scrollTop = root.querySelector(".tour-checklist-list")?.scrollTop ?? 0;
+      const focused = document.activeElement;
+      const hadFocus = root.contains(focused);
+      const task = focused?.closest("[data-task]")?.dataset.task;
+      const rowAction = focused?.closest(".tour-checklist-body")
+        ? ".tour-checklist-body button"
+        : ".tour-checklist-row-button";
+      const end = focused?.matches(".tour-checklist-text-button");
+      root.innerHTML = content.html;
+      const list = root.querySelector(".tour-checklist-list");
+      if (list) list.scrollTop = scrollTop;
+      if (hadFocus) {
+        const selector = task
+          ? `[data-task="${CSS.escape(task)}"] ${rowAction}`
+          : end
+            ? ".tour-checklist-text-button"
+            : null;
+        const target = selector ? root.querySelector(selector) : null;
+        const fallback = root.querySelector(".tour-checklist-icon-button, .tour-checklist-pill");
+        (target && !target.closest("[inert]") ? target : fallback)?.focus({ preventScroll: true });
+      }
+    }
   });
 
   let press = null;
@@ -87,7 +111,21 @@
   };
   document.addEventListener("pointerup", (event) => release(event, false));
   document.addEventListener("pointercancel", (event) => release(event, true));
+  // Pointer releases are already forwarded above. Keyboard and assistive
+  // activation emit a click without a pointer sequence.
+  document.addEventListener("click", (event) => {
+    if (event.detail !== 0 || !(event.target instanceof Element)) return;
+    const control = event.target.closest("[data-tour-ref]");
+    if (control) bridge.emit({ type: "click", ref: Number(control.dataset.tourRef) });
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") bridge.emit({ type: "key", key: "Escape" });
+    if (
+      event.altKey &&
+      ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft", "Home"].includes(event.key)
+    ) {
+      event.preventDefault();
+      bridge.emit({ type: "key", key: event.key });
+    }
   });
 })();
