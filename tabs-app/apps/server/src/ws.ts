@@ -311,7 +311,7 @@ import * as SessionSearch from "./sessionSearch/SessionSearchService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
-import { attachmentRelativePath, createDeterministicAttachmentId } from "./attachmentStore.ts";
+import { attachmentRelativePath, queuedAttachmentId } from "./attachmentStore.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -494,7 +494,7 @@ function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
 
-const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (
+export const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (
   input: PersistChatAttachmentsInput,
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -528,7 +528,13 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
           message: `Attachment ${attachment.name} size does not match its payload.`,
         });
       }
-      const rawId = createDeterministicAttachmentId(input.threadId, `${input.messageId}:${index}`);
+      const rawId = queuedAttachmentId({
+        threadId: input.threadId,
+        messageId: input.messageId,
+        index,
+        bytes,
+        attachment,
+      });
       if (rawId === null) {
         return yield* new PersistChatAttachmentsError({
           message: "Could not allocate an attachment identifier.",
@@ -550,6 +556,7 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
               name: attachment.name,
               mimeType: attachment.mimeType,
               sizeBytes: attachment.sizeBytes,
+              source: attachment.source,
             };
       yield* fileSystem
         .writeFile(path.join(config.attachmentsDir, attachmentRelativePath(persisted)!), bytes)

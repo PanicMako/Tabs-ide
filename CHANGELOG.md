@@ -49,6 +49,7 @@ All notable changes to Tabs IDE will be documented in this file.
 - Tabs protects a checkout while another thread is working there. A new message can also rebuild a missing managed worktree on its saved branch, with setup retried when necessary.
 - Selecting a branch or a linked worktree keeps the current turn running. Git also keeps a refused branch name in the form for retry.
 - Attachment previews use the stored image type and isolate XML documents. Tabs keeps literal percent escapes in download names and accepts line-wrapped image uploads.
+- Editing a waiting message keeps earlier attachment bytes intact. Retrying the same upload reuses its ID. Text files, pasted excerpts and screenshots keep their file type and source.
 
 ## [v2.16.0] - 2026-12-19
 

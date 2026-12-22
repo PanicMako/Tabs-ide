@@ -1029,6 +1029,53 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("recovers named legacy queue files only as exact downloads", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const id = "thread-1-00000000-0000-4000-8000-000000000003";
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      const stored = path.join(config.attachmentsDir, `${id}.html`);
+      yield* fs.writeFileString(stored, "<h1>Old report</h1>");
+      const resource = {
+        _tag: "attachment",
+        attachmentId: id,
+        fileName: "notes.html",
+        mimeType: "text/html",
+        disposition: "inline",
+      } as const;
+      const { relativeUrl } = yield* issueAssetUrl({ resource });
+      const [token] = relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+      const result = yield* resolveAsset(token!, "other.txt");
+      expect(result).toMatchObject({
+        kind: "file",
+        download: true,
+        fileName: "notes.html",
+        path: yield* fs.realPath(stored),
+      });
+      expect(result).not.toHaveProperty("mimeType");
+      const pendingId = id.replace("thread-1-", "pending-");
+      yield* fs.writeFileString(path.join(config.attachmentsDir, `${pendingId}.html`), "pending");
+      for (const alternate of [
+        { ...resource, attachmentId: pendingId },
+        { ...resource, attachmentId: "../" + id },
+        { ...resource, fileName: "notes.txt" },
+        { ...resource, attachmentId: id + "-zip" },
+      ]) {
+        const error = yield* issueAssetUrl({ resource: alternate }).pipe(Effect.flip);
+        expect(error._tag).toBe("AssetAttachmentNotFoundError");
+      }
+      yield* fs.remove(stored);
+      yield* fs.writeFile(path.join(config.attachmentsDir, `${id}.png`), screenshotPng);
+      expect(yield* resolveAsset(token!, "notes.html")).toBeNull();
+      if (symlinksSupported) {
+        yield* fs.symlink(path.join(config.attachmentsDir, `${id}.png`), stored);
+        expect(yield* resolveAsset(token!, "notes.html")).toBeNull();
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps image attachments tied to their stored type", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

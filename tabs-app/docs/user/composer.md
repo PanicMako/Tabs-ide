@@ -10,6 +10,10 @@ previews can show styles, but scripts stay disabled. Interactive HTML
 opens in a separate sandbox. Downloads keep literal text such as `%20`
 in the filename.
 
+If you replace a file in a waiting message, the earlier attachment keeps
+its own contents. Retrying the same upload keeps the same preview. Older
+queued files with a recorded filename may open as downloads.
+
 ## Switch models or accounts
 
 Open the model name below your draft or type `/model`. Choose an account and a

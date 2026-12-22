@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   EnvironmentId,
+  MessageId,
   ORCHESTRATION_PROTOCOL_VERSION,
   PreviewTabId,
   ProjectId,
@@ -12,6 +13,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@tabs/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -27,9 +29,12 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
 import { figmaCanvasJournal } from "./mcp/toolkits/figmaCanvas/journal.ts";
+import { resolveAttachmentPathById } from "./attachmentStore.ts";
+import * as Config from "./config.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import {
   hasCompatibleOrchestrationProtocol,
+  persistChatAttachments,
   readOwnedFigmaCanvasResult,
   resolveAvailableEditorsForConfig,
   SNAPSHOT_EDITOR_DISCOVERY_TIMEOUT,
@@ -57,6 +62,113 @@ it("keeps full thread snapshot fallback unless the client opts into bounded hist
   assert.isFalse(shouldUseBoundedThreadSnapshot({ acceptBoundedSnapshot: false }));
   assert.isTrue(shouldUseBoundedThreadSnapshot({ acceptBoundedSnapshot: true }));
 });
+
+const attachmentLayer = Config.ServerConfig.layerTest(process.cwd(), {
+  prefix: "tabs-queued-attachments-",
+}).pipe(Layer.provideMerge(NodeServices.layer));
+
+const queuedAttachments = {
+  threadId: ThreadId.make("attachment-thread"),
+  messageId: MessageId.make("queued-message"),
+  attachments: [
+    {
+      type: "file",
+      name: "prompt.TXT",
+      mimeType: "text/plain",
+      dataUrl: "data:text/plain;charset=utf-8;base64,QUJD",
+      sizeBytes: 3,
+      source: { _tag: "pasted-text" },
+    },
+    {
+      type: "image",
+      name: "preview.png",
+      mimeType: "image/png",
+      dataUrl: "data:image/png;base64,AQID",
+      sizeBytes: 3,
+      source: {
+        kind: "snap-shot",
+        capturedAt: "2026-08-24T11:00:00.000Z",
+        appName: "Editor",
+        windowTitle: "Draft",
+      },
+    },
+  ],
+} as const;
+
+const readQueuedAttachment = Effect.fn(function* (attachmentId: string) {
+  const { attachmentsDir } = yield* Config.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = resolveAttachmentPathById({ attachmentsDir, attachmentId });
+  if (!path) throw new Error("Queued attachment cannot be resolved by ID");
+  return Array.from(yield* fileSystem.readFile(path));
+});
+
+it.effect("resolves queued attachments by ID and preserves their types and sources", () =>
+  Effect.gen(function* () {
+    const saved = yield* persistChatAttachments(queuedAttachments);
+    expect(yield* readQueuedAttachment(saved[0]!.id)).toEqual([65, 66, 67]);
+    expect(yield* readQueuedAttachment(saved[1]!.id)).toEqual([1, 2, 3]);
+    for (const [index, attachment] of queuedAttachments.attachments.entries()) {
+      expect(saved[index]).toMatchObject({
+        name: attachment.name,
+        type: attachment.type,
+        mimeType: attachment.mimeType,
+        source: attachment.source,
+        sizeBytes: attachment.sizeBytes,
+      });
+      expect(saved[index]).not.toHaveProperty("dataUrl");
+    }
+  }).pipe(Effect.provide(attachmentLayer)),
+);
+
+it.effect("retries queued attachments in place and keeps earlier bytes after an edit", () =>
+  Effect.gen(function* () {
+    const original = yield* persistChatAttachments(queuedAttachments);
+    expect(yield* persistChatAttachments(queuedAttachments)).toEqual(original);
+    const [file, image] = queuedAttachments.attachments;
+    const wrapped = yield* persistChatAttachments({
+      ...queuedAttachments,
+      attachments: [
+        { ...file, dataUrl: "data:text/plain;base64,QU JD" },
+        { ...image, dataUrl: "data:image/png;base64,AQ\nID" },
+      ],
+    });
+    expect(wrapped).toEqual(original);
+    const edited = yield* persistChatAttachments({
+      ...queuedAttachments,
+      attachments: [
+        { ...file, dataUrl: "data:text/plain;base64,REVG" },
+        { ...image, dataUrl: "data:image/png;base64,BAUG" },
+      ],
+    });
+    expect(edited[0]!.id).not.toBe(original[0]!.id);
+    expect(edited[1]!.id).not.toBe(original[1]!.id);
+    expect(yield* readQueuedAttachment(original[0]!.id)).toEqual([65, 66, 67]);
+    expect(yield* readQueuedAttachment(original[1]!.id)).toEqual([1, 2, 3]);
+    expect(yield* readQueuedAttachment(edited[0]!.id)).toEqual([68, 69, 70]);
+    expect(yield* readQueuedAttachment(edited[1]!.id)).toEqual([4, 5, 6]);
+  }).pipe(Effect.provide(attachmentLayer)),
+);
+
+it.effect("rejects malformed queued attachments without writing them", () =>
+  Effect.gen(function* () {
+    const [file, image] = queuedAttachments.attachments;
+    for (const attachment of [
+      { ...file, dataUrl: "data:;base64,QUJD" },
+      { ...image, dataUrl: "data:image/jpeg;base64,AQID" },
+      { ...file, sizeBytes: 4 },
+    ]) {
+      const error = yield* persistChatAttachments({
+        ...queuedAttachments,
+        attachments: [attachment],
+      }).pipe(Effect.flip);
+      expect(error._tag).toBe("PersistChatAttachmentsError");
+    }
+    const { attachmentsDir } = yield* Config.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    expect(yield* fileSystem.readDirectory(attachmentsDir)).toEqual([]);
+  }).pipe(Effect.provide(attachmentLayer)),
+);
 
 it("reads a verified Figma receipt only for its journal owner", async () => {
   const stateDir = await mkdtemp(join(tmpdir(), "tabs-figma-receipt-rpc-"));

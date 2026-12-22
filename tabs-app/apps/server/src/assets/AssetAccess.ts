@@ -54,7 +54,14 @@ import {
   timingSafeEqualBase64Url,
 } from "../auth/utils.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import {
+  attachmentFileExtension,
+  parseAttachmentFileExtension,
+  parseAttachmentUuid,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePathWith } from "../pathExpansion.ts";
@@ -110,6 +117,15 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("media-file-exact"),
     filePath: Schema.String,
+    device: Schema.String,
+    inode: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("legacy-queued-file"),
+    attachmentId: Schema.String,
+    fileName: Schema.String,
     device: Schema.String,
     inode: Schema.String,
     expiresAt: Schema.Number,
@@ -466,6 +482,32 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   },
 );
 
+// Older queues omitted the file suffix from the ID. Check only the named file in
+// the attachment store. Never use the caller's extension to authorize inline content.
+const openLegacyQueuedFile = Effect.fn("AssetAccess.openLegacyQueuedFile")(function* (
+  attachmentId: string,
+  fileName: string,
+  identity?: { readonly device: string; readonly inode: string },
+) {
+  const segment = parseThreadSegmentFromAttachmentId(attachmentId);
+  const uuid = parseAttachmentUuid(attachmentId);
+  if (
+    !segment ||
+    !uuid ||
+    segment === PENDING_ATTACHMENT_THREAD_SEGMENT ||
+    attachmentId !== `${segment}-${uuid}`
+  )
+    return null;
+  const config = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.realPath(config.attachmentsDir).pipe(Effect.orElseSucceed(() => null));
+  if (!root) return null;
+  const filePath = path.join(root, attachmentId + attachmentFileExtension(fileName));
+  const file = yield* openMediaFile(filePath, identity).pipe(Effect.orElseSucceed(() => null));
+  return file ? { kind: "file" as const, path: filePath, file, download: true, fileName } : null;
+});
+
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
   readonly workspaceRoot?: string;
@@ -590,9 +632,32 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         attachmentId: input.resource.attachmentId,
       });
       if (!attachmentPath) {
-        return yield* new AssetAttachmentNotFoundError({
-          resource: input.resource,
-        });
+        const { attachmentId, fileName: name } = input.resource;
+        const identity =
+          name &&
+          (yield* openLegacyQueuedFile(attachmentId, name).pipe(
+            Effect.map(
+              (asset) =>
+                asset && {
+                  device: asset.file.info.dev.toString(),
+                  inode: asset.file.info.ino.toString(),
+                },
+            ),
+            Effect.scoped,
+          ));
+        if (!name || !identity) {
+          return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+        }
+        fileName = name;
+        claims = {
+          version: 1,
+          kind: "legacy-queued-file",
+          attachmentId,
+          fileName,
+          ...identity,
+          expiresAt,
+        };
+        break;
       }
       // Generic files carry their extension inside the attachment id (that
       // shape resolves the on-disk path); images do not. Videos and images
@@ -815,6 +880,10 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 ) {
   const claims = yield* readSignedAssetClaims(token);
   if (!claims) return null;
+
+  if (claims.kind === "legacy-queued-file") {
+    return yield* openLegacyQueuedFile(claims.attachmentId, claims.fileName, claims);
+  }
 
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;

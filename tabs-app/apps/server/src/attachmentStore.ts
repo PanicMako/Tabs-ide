@@ -93,6 +93,7 @@ export function createAttachmentId(threadId: string, extension?: string): string
 export function createDeterministicAttachmentId(
   threadId: string,
   stableKey: string,
+  extension?: string,
 ): string | null {
   const threadSegment = toSafeThreadAttachmentSegment(threadId);
   if (!threadSegment) return null;
@@ -101,7 +102,35 @@ export function createDeterministicAttachmentId(
     .digest("hex")
     .slice(0, 32);
   const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
-  return `${threadSegment}-${uuid}`;
+  return `${threadSegment}-${uuid}${attachmentIdExtensionSuffix(extension)}`;
+}
+
+// Adapted under MIT. Copyright (c) 2026 T3 Tools Inc.
+// Clients cache by id. A retry must identify the same bytes in the same stored format,
+// even when the data URL has been line-wrapped or re-encoded.
+export function queuedAttachmentId(input: {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly index: number;
+  readonly bytes: Uint8Array;
+  readonly attachment: {
+    readonly type: "image" | "file";
+    readonly name: string;
+    readonly mimeType: string;
+  };
+}): string | null {
+  const { attachment } = input;
+  const extension =
+    attachment.type === "file"
+      ? attachmentFileExtension(attachment.name)
+      : inferImageExtension({ mimeType: attachment.mimeType, fileName: attachment.name });
+  const digest = NodeCrypto.createHash("sha256").update(input.bytes).digest("hex");
+  const key = JSON.stringify([input.messageId, input.index, attachment.type, extension, digest]);
+  return createDeterministicAttachmentId(
+    input.threadId,
+    key,
+    attachment.type === "file" ? extension : undefined,
+  );
 }
 
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
