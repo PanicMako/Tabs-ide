@@ -167,6 +167,7 @@ describe("the Teammates space", () => {
     openSpace();
     const view = await mount(<TeammatesPanel />);
     const field = page.getByRole("textbox", { name: "Ask Notch" });
+    await expect.element(field).toHaveFocus();
     await field.fill("What is stuck?");
     await expect.element(field).toHaveValue("What is stuck?");
     await userEvent.keyboard("{Enter}");

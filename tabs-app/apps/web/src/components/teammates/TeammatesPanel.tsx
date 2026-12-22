@@ -1,5 +1,6 @@
 import type { Teammate } from "@tabs/contracts";
 import { PlusIcon, XIcon, PinIcon } from "lucide-react";
+import { useRef } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogClose, DialogDescription, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -66,6 +67,7 @@ function RailRow({
  * marked no-drag so every control inside it receives clicks in the desktop app.
  */
 export function TeammatesPanel() {
+  const popupRef = useRef<HTMLDivElement>(null);
   const open = useTeammatesUiStore((state) => state.panelOpen);
   const setOpen = useTeammatesUiStore((state) => state.setPanelOpen);
   const mode = useTeammatesUiStore((state) => state.spaceMode);
@@ -76,6 +78,18 @@ export function TeammatesPanel() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogPopup
+        ref={popupRef}
+        initialFocus={(interaction) => {
+          const popup = popupRef.current;
+          if (!popup || popup.contains(document.activeElement)) return false;
+          if (interaction === "touch") return popup;
+          if (creating) return true;
+          // Focus now so a deferred focus on the rail's New button cannot
+          // steal Enter from someone who already started typing.
+          const ask = popup.querySelector<HTMLTextAreaElement>(".tm-ask-input");
+          (ask ?? popup).focus({ preventScroll: true });
+          return false;
+        }}
         showCloseButton={false}
         bottomStickOnMobile={false}
         backdropClassName="no-drag"
