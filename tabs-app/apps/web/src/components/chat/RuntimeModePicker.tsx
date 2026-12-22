@@ -266,7 +266,7 @@ export function RuntimeModePicker(props: {
           align="start"
           side="top"
           sideOffset={8}
-          className="mac-popup"
+          className="mode-access-popup"
           viewportClassName="!p-0"
         >
           <div role="radiogroup" aria-label={t("Permissions")} className="cm-list">

@@ -160,10 +160,10 @@
 }
 
 /* The mode and access panel for narrow composers. */
-.mac-popup {
+.mode-access-popup {
   width: min(292px, calc(100vw - 24px));
 }
-.mac {
+.mode-access {
   max-height: min(var(--available-height, 70vh), 70vh);
   overflow-y: auto;
   display: flex;
@@ -173,12 +173,12 @@
   gap: 12px;
   padding: 12px 10px;
 }
-.mac-list {
+.mode-access-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.mac-row {
+.mode-access-row {
   display: flex;
   width: 100%;
   align-items: center;
@@ -190,26 +190,26 @@
   color: var(--foreground);
   transition: background-color 100ms ease-out;
 }
-.mac-row:hover,
-.mac-row[aria-checked="true"] {
+.mode-access-row:hover,
+.mode-access-row[aria-checked="true"] {
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
-.mac-row:focus-visible {
+.mode-access-row:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.mac-row-text {
+.mode-access-row-text {
   display: flex;
   min-width: 0;
   flex: 1;
   flex-direction: column;
   gap: 1px;
 }
-.mac-row-title {
+.mode-access-row-title {
   font-size: 13px;
   line-height: 1.3;
 }
-.mac-row-hint {
+.mode-access-row-hint {
   font-family: var(--font-supporting, var(--font-sans));
   font-size: 11.5px;
   line-height: 1.35;

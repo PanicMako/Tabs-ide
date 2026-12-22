@@ -75,10 +75,10 @@ export function ModeAccessPicker(props: {
         align="start"
         side="top"
         sideOffset={8}
-        className="mac-popup"
+        className="mode-access-popup"
         viewportClassName="!p-0"
       >
-        <div className="mac">
+        <div className="mode-access">
           {(!props.planRestriction || planning) && (
             <div className="cmp-think-row">
               <span className="cmp-think-label">{t("Mode")}</span>
@@ -111,7 +111,7 @@ export function ModeAccessPicker(props: {
                   : t("Choose a mode this account permits.")}
               </p>
             ) : null}
-            <div role="radiogroup" aria-label={t("Access")} className="mac-list">
+            <div role="radiogroup" aria-label={t("Access")} className="mode-access-list">
               {modes.map((option) => {
                 const config = runtimeModeConfig[option];
                 const Icon = config.icon;
@@ -125,7 +125,7 @@ export function ModeAccessPicker(props: {
                     aria-checked={selected}
                     aria-disabled={reason ? true : undefined}
                     className={cn(
-                      "mac-row no-drag",
+                      "mode-access-row no-drag",
                       reason && "cursor-default text-muted-foreground",
                     )}
                     onClick={() => {
@@ -135,9 +135,9 @@ export function ModeAccessPicker(props: {
                     }}
                   >
                     <Icon aria-hidden="true" className="size-4 shrink-0 opacity-80" />
-                    <span className="mac-row-text">
-                      <span className="mac-row-title">{t(config.label)}</span>
-                      <span className="mac-row-hint">{t(reason ?? config.description)}</span>
+                    <span className="mode-access-row-text">
+                      <span className="mode-access-row-title">{t(config.label)}</span>
+                      <span className="mode-access-row-hint">{t(reason ?? config.description)}</span>
                     </span>
                     {reason ? (
                       <LockKeyholeIcon
