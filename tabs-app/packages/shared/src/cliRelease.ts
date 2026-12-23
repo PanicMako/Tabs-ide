@@ -50,6 +50,18 @@ export function cliArchiveTarCommand(
   return `${systemRoot}\\System32\\tar.exe`;
 }
 
+/**
+ * GNU tar finds gzip on PATH, so the system directories stay reachable when tar
+ * runs with a filtered environment. The caller's own entries keep priority.
+ */
+export function cliArchiveTarEnvironment<Value extends string | undefined>(
+  platform: NodeJS.Platform,
+  env: Readonly<Record<string, Value>>,
+): Record<string, Value | string> {
+  if (platform === "win32") return { ...env };
+  return { ...env, PATH: [env["PATH"], "/usr/bin", "/bin"].filter(Boolean).join(":") };
+}
+
 export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
   return `tabs-server-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }

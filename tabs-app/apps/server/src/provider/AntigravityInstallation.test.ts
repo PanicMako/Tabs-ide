@@ -421,7 +421,11 @@ it.layer(NodeServices.layer)("Antigravity installation", (it) => {
           const flag = String(command.args[0]);
           calls.push(flag);
           expect(command.options.extendEnv).toBe(false);
-          expect(command.options.env).toEqual({ PATH: "/system/bin", LANG: "en_US.UTF-8" });
+          // The system directories follow the user's own, so GNU tar can always find gzip.
+          expect(command.options.env).toEqual({
+            PATH: "/system/bin:/usr/bin:/bin",
+            LANG: "en_US.UTF-8",
+          });
           expect(command.options.stdin).toBe("ignore");
           return completedProcess(
             flag === "-tzf"

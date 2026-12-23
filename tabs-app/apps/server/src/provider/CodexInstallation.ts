@@ -5,7 +5,11 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@tabs/contracts";
-import { cliArchiveTarCommand, parseChecksums } from "@tabs/shared/cliRelease";
+import {
+  cliArchiveTarCommand,
+  cliArchiveTarEnvironment,
+  parseChecksums,
+} from "@tabs/shared/cliRelease";
 import {
   HostProcessArchitecture,
   HostProcessEnvironment,
@@ -431,13 +435,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const runCommand = Effect.fn("CodexInstallation.runCommand")(function* (
     command: string,
     args: ReadonlyArray<string>,
+    env = environment,
   ) {
-    const resolved = yield* resolveSpawnCommand(command, args, { env: environment }).pipe(
+    const resolved = yield* resolveSpawnCommand(command, args, { env }).pipe(
       Effect.provideService(HostProcessPlatform, platform),
     );
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
-        env: environment,
+        env,
         extendEnv: false,
         shell: resolved.shell,
         stdin: "ignore",
@@ -767,8 +772,13 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         platform !== "win32" && (yield* fs.exists("/usr/bin/tar"))
           ? "/usr/bin/tar"
           : cliArchiveTarCommand(platform, environment);
-      const entries = (yield* runCommand(tarCommand, ["-tzf", archivePath])).trim().split(/\r?\n/u);
-      const types = (yield* runCommand(tarCommand, ["-tvzf", archivePath])).trim().split(/\r?\n/u);
+      const tarEnvironment = cliArchiveTarEnvironment(platform, environment);
+      const entries = (yield* runCommand(tarCommand, ["-tzf", archivePath], tarEnvironment))
+        .trim()
+        .split(/\r?\n/u);
+      const types = (yield* runCommand(tarCommand, ["-tvzf", archivePath], tarEnvironment))
+        .trim()
+        .split(/\r?\n/u);
       if (
         entries.length > 10000 ||
         entries.length !== types.length ||
@@ -784,7 +794,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         })
       )
         return yield* installationError("extract", "The Codex archive contains unsafe entries.");
-      yield* runCommand(tarCommand, ["-xzf", archivePath, "-C", runtime]);
+      yield* runCommand(tarCommand, ["-xzf", archivePath, "-C", runtime], tarEnvironment);
       yield* SubscriptionRef.update(
         state,
         (current) =>

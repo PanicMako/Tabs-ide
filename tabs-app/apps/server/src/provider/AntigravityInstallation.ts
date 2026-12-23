@@ -6,7 +6,7 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@tabs/contracts";
-import { cliArchiveTarCommand } from "@tabs/shared/cliRelease";
+import { cliArchiveTarCommand, cliArchiveTarEnvironment } from "@tabs/shared/cliRelease";
 import { compareSemverVersions } from "@tabs/shared/semver";
 import { resolveCommandPath, resolveSpawnCommand } from "@tabs/shared/shell";
 import {
@@ -1053,7 +1053,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             platform !== "win32" && (yield* fs.exists("/usr/bin/tar"))
               ? "/usr/bin/tar"
               : cliArchiveTarCommand(platform, environment);
-          const tarOptions = { env: environment, extendEnv: false, stdin: "ignore" } as const;
+          const tarOptions = {
+            env: cliArchiveTarEnvironment(platform, environment),
+            extendEnv: false,
+            stdin: "ignore",
+          } as const;
           const list = yield* spawner.string(
             ChildProcess.make(tar, ["-tzf", archivePath], tarOptions),
           );
