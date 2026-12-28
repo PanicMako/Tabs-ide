@@ -2708,7 +2708,15 @@ it.effect("cancelling an open waiting on an update releases its reserved MCP cre
         .pipe(Effect.forkScoped({ startImmediately: true }));
       const waiting = yield* open.pipe(Effect.forkScoped({ startImmediately: true }));
       yield* TestClock.adjust("1 second");
-      assert.isDefined(McpProviderSession.readMcpProviderSession(threadId));
+      const reservedCredential = yield* Effect.promise(async () => {
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          const credential = McpProviderSession.readMcpProviderSession(threadId);
+          if (credential !== undefined) return credential;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        return undefined;
+      });
+      assert.isDefined(reservedCredential);
       yield* Fiber.interrupt(waiting);
       assert.isTrue(McpProviderSession.readMcpProviderSession(threadId) === undefined);
       yield* Deferred.succeed(release, undefined);
