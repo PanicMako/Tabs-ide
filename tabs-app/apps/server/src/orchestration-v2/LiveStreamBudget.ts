@@ -26,7 +26,7 @@ export interface RetainedLiveItem<A> {
 // object once without keeping the event or its serialized copy alive.
 const serializedSizes = new WeakMap<object, number>();
 
-function serializedSize(value: object): number {
+export function serializedSize(value: object): number {
   const cached = serializedSizes.get(value);
   if (cached !== undefined) {
     return cached;

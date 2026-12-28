@@ -34,6 +34,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -1213,10 +1214,17 @@ export const layer: Layer.Layer<
             return true;
           });
           const filterAssistantEvent = makeAssistantStreamingFilter(responseStreamingMode);
-          // Held streamed text is delivered whole once its message goes quiet. A timer fiber runs
-          // that flush as an ordinary ingestion step, serialized with the stream by a lock so the
-          // ordering against routing and snapshots is unchanged.
-          const ingestionLock = yield* Semaphore.make(1);
+          // OpenCode wake turns share an event subscription with the original run.
+          // Keep its synchronous pull and routing path so a wake cannot overtake
+          // the parent lifecycle while the idle timer is listening.
+          const sequentialIngestion =
+            input.session.driver === "opencode" ? yield* Semaphore.make(1) : undefined;
+          // A timer only signals ingestion. The flush runs between provider updates and
+          // outside a shared transaction so it cannot overtake snapshots or hold SQLite.
+          const idleFlushTicks = yield* Queue.sliding<{
+            readonly type: "idle_flush";
+            readonly at: number;
+          }>(1);
           let idleFlushClosed = false;
           let idleFlushWake: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
           const ingestProviderEvent = (
@@ -1341,19 +1349,23 @@ export const layer: Layer.Layer<
               yield* trackChildLifecycle(event, deliveredEvent !== null);
               yield* scheduleIdleFlush;
             });
-          const flushIdleAssistantText: Effect.Effect<void> = Effect.gen(function* () {
-            idleFlushWake = undefined;
-            if (idleFlushClosed || (yield* Ref.get(rootTerminalSeen))) return;
-            const now = DateTime.toEpochMillis(yield* DateTime.now);
-            for (const event of filterAssistantEvent.takeIdleFlushes(now)) {
-              yield* ingestProviderEvent(event, true);
-            }
-          }).pipe(
-            ingestionLock.withPermits(1),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Idle assistant text flush failed", { cause: Cause.pretty(cause) }),
-            ),
-          );
+          const flushIdleAssistantText = (at: number) =>
+            Effect.gen(function* () {
+              if (idleFlushWake?.at !== at) return;
+              idleFlushWake = undefined;
+              if (idleFlushClosed || (yield* Ref.get(rootTerminalSeen))) return;
+              const now = DateTime.toEpochMillis(yield* DateTime.now);
+              for (const event of filterAssistantEvent.takeIdleFlushes(now)) {
+                yield* ingestProviderEvent(event, true);
+              }
+              yield* scheduleIdleFlush;
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Idle assistant text flush failed", {
+                  cause: Cause.pretty(cause),
+                }),
+              ),
+            );
           const scheduleIdleFlush: Effect.Effect<void> = Effect.suspend(() => {
             const at = filterAssistantEvent.nextIdleFlushAt();
             if (
@@ -1367,19 +1379,97 @@ export const layer: Layer.Layer<
               if (previous !== undefined) yield* Fiber.interrupt(previous);
               const now = DateTime.toEpochMillis(yield* DateTime.now);
               const fiber = yield* Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(
-                Effect.andThen(flushIdleAssistantText),
+                Effect.andThen(
+                  sequentialIngestion
+                    ? sequentialIngestion.withPermits(1)(flushIdleAssistantText(at))
+                    : Queue.offer(idleFlushTicks, { type: "idle_flush", at }),
+                ),
+                Effect.asVoid,
                 Effect.forkDetach,
               );
               idleFlushWake = { at, fiber };
             });
           });
-          const providerEventFiber = yield* eventSubscription.events.pipe(
-            Stream.filterEffect((event) =>
-              Ref.modify(eventRouting, (state) => routeProviderEvent(event, routeIdentity, state)),
-            ),
-            Stream.tap((event) => ingestionLock.withPermits(1)(ingestProviderEvent(event, false))),
-            Stream.takeUntilEffect(() => shouldStopProviderEventIngestion),
-            Stream.runDrain,
+          let checkSettlement = false;
+          const consumeProviderEvents = sequentialIngestion
+            ? eventSubscription.events.pipe(
+                Stream.filterEffect((event) =>
+                  Ref.modify(eventRouting, (state) =>
+                    routeProviderEvent(event, routeIdentity, state),
+                  ),
+                ),
+                Stream.tap((event) =>
+                  sequentialIngestion.withPermits(1)(ingestProviderEvent(event, false)),
+                ),
+                Stream.takeUntilEffect(() => shouldStopProviderEventIngestion),
+                Stream.runDrain,
+              )
+            : eventSink.consumeProviderEvents(
+                eventSubscription.events.pipe(
+                  Stream.catchCause((cause) =>
+                    Stream.succeed({ type: "provider_stream_failed" as const, cause }),
+                  ),
+                  Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
+                ),
+                (event) => {
+                  if (event.type === "provider_stream_failed") return Effect.failCause(event.cause);
+                  if (event.type === "idle_flush") {
+                    checkSettlement = false;
+                    return flushIdleAssistantText(event.at);
+                  }
+                  return Ref.modify(eventRouting, (state) =>
+                    routeProviderEvent(event, routeIdentity, state),
+                  ).pipe(
+                    Effect.flatMap((routed) => {
+                      checkSettlement = routed;
+                      return routed ? ingestProviderEvent(event, false) : Effect.void;
+                    }),
+                  );
+                },
+                Effect.suspend(() =>
+                  checkSettlement ? shouldStopProviderEventIngestion : Effect.succeed(false),
+                ),
+                (event) =>
+                  Effect.gen(function* () {
+                    if (
+                      event.type === "idle_flush" ||
+                      event.type === "provider_stream_failed" ||
+                      (yield* Ref.get(rootTerminalSeen)) ||
+                      filterAssistantEvent.holds(event, DateTime.toEpochMillis(yield* DateTime.now))
+                    )
+                      return false;
+                    switch (event.type) {
+                      case "node.updated":
+                        return event.node.kind !== "tool_call";
+                      case "message.updated":
+                        return event.message.streaming;
+                      case "turn_item.updated":
+                        return (
+                          "streaming" in event.turnItem &&
+                          event.turnItem.streaming &&
+                          !backgroundCapableTurnItemTypes.has(event.turnItem.type)
+                        );
+                      case "plan.updated":
+                        return true;
+                      default:
+                        return false;
+                    }
+                  }),
+                {
+                  threadId: input.run.threadId,
+                  delegated:
+                    input.appThread.lineage.relationshipToParent === "subagent" ||
+                    input.appThread.delegatedFrom != null,
+                },
+                // Plans derive step timings from the previous row. Items and nodes can
+                // change routing, lifecycle, or ordinal state, so retain their transitions.
+                (event) =>
+                  event.type === "message.updated" &&
+                  event.message.role === "assistant" &&
+                  event.message.threadId === input.run.threadId &&
+                  event.message.runId === input.run.id,
+              );
+          const providerEventFiber = yield* consumeProviderEvents.pipe(
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {
@@ -1451,9 +1541,10 @@ export const layer: Layer.Layer<
             Effect.ensuring(
               Effect.suspend(() => {
                 idleFlushClosed = true;
-                return idleFlushWake === undefined
-                  ? Effect.void
-                  : Fiber.interrupt(idleFlushWake.fiber);
+                return Effect.andThen(
+                  idleFlushWake === undefined ? Effect.void : Fiber.interrupt(idleFlushWake.fiber),
+                  Queue.shutdown(idleFlushTicks),
+                );
               }),
             ),
             Effect.forkDetach,

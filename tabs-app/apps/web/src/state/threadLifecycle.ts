@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { ThreadId } from "@tabs/contracts";
 
+import type { Thread } from "../types";
+
+export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
 const STORAGE_KEY = "tabs.threadLifecycle.v1";
 
 export interface ThreadLifecycleEntry {
@@ -128,11 +132,36 @@ export function lifecycleFor(
   return lifecycle[threadId] ?? EMPTY_ENTRY;
 }
 
-export function isSnoozed(
-  entry: Pick<ThreadLifecycleEntry, "snoozedUntil"> | { snoozedUntil?: string | null },
-  now = Date.now(),
-): boolean {
-  return typeof entry.snoozedUntil === "string" && Date.parse(entry.snoozedUntil) > now;
+type SnoozeState = Pick<Thread, "snoozedUntil" | "snoozedAt" | "sidebarWork">;
+
+// A snoozed question stays deferred. New questions, approvals and fresh failures
+// surface immediately, without treating successful background work as a wake.
+function earlyWake(entry: SnoozeState): number | null {
+  if (!entry.snoozedUntil) return null;
+  const start = Date.parse(entry.snoozedAt ?? "");
+  const work = entry.sidebarWork;
+  const request = work?.pendingRequest;
+  if (request) {
+    const asked = Date.parse(request.createdAt);
+    if (request.approval || !(asked <= start)) {
+      return Number.isFinite(asked) ? asked : 0;
+    }
+  }
+  if (work?.failed) {
+    const failed = Date.parse(work.lastCompletedAt ?? "");
+    if (!Number.isFinite(start) || failed > start) return Number.isFinite(failed) ? failed : 0;
+  }
+  return null;
+}
+
+export function threadWokeAt(entry: SnoozeState, now: number): number | null {
+  if (!entry.snoozedUntil) return null;
+  const scheduled = Date.parse(entry.snoozedUntil);
+  return earlyWake(entry) ?? (scheduled <= now ? scheduled : null);
+}
+
+export function isSnoozed(entry: SnoozeState, now = Date.now()): boolean {
+  return !!entry.snoozedUntil && Date.parse(entry.snoozedUntil) > now && earlyWake(entry) === null;
 }
 
 export function isSettled(

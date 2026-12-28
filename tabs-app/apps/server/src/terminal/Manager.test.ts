@@ -1751,6 +1751,28 @@ it.layer(
     }),
   );
 
+  it.effect("holds settlement for live commands but not idle or stop-on-settle terminals", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 9001, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9001, name: "node" },
+          { pid: 9002, ppid: 1, name: "zsh" },
+          { pid: 101, ppid: 9002, name: "sleep" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const thread = { threadId: "thread-1" };
+      expect(yield* manager.hasActiveSubprocess(thread)).toBe(false);
+      yield* manager.open(openInput({ terminalId: "idle" }));
+      yield* manager.open(openInput({ terminalId: "setup", stopOnSettle: true }));
+      expect(yield* manager.hasActiveSubprocess(thread)).toBe(false);
+      yield* manager.open(openInput({ terminalId: "busy" }));
+      expect(yield* manager.hasActiveSubprocess(thread)).toBe(true);
+      expect(yield* manager.hasActiveSubprocess({ threadId: "thread-2" })).toBe(false);
+    }),
+  );
+
   it.effect("closes only a thread's idle shells, ignoring a helper forked from the shell", () =>
     Effect.gen(function* () {
       // FakePtyAdapter assigns pids from 9000 in open order.

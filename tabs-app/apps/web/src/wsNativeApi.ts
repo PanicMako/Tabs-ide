@@ -63,6 +63,7 @@ import {
   type AssetCreateUrlResult,
   DeviceServiceState as DeviceServiceStateSchema,
   DiscoveredLocalServerList,
+  ThreadHandoffLiveSnapshot,
   PreviewAutomationStreamEvent,
   PreviewEvent,
   ProjectCloneListEvent,
@@ -2115,6 +2116,24 @@ export function createWsNativeApi(options?: {
     agentSessions: {
       scan: () => transport.request(WS_METHODS.agentSessionsScan, {}),
       import: (input) => transport.request(WS_METHODS.agentSessionsImport, input),
+    },
+    threadHandoff: {
+      options: (input) => transport.request(WS_METHODS.threadHandoffOptions, input),
+      start: (input) => transport.request(WS_METHODS.threadHandoffStart, input),
+      cancel: (input) =>
+        transport.request(WS_METHODS.threadHandoffCancel, input).then(() => undefined),
+      adopt: (input) =>
+        transport.request(WS_METHODS.threadHandoffAdopt, input).then(() => undefined),
+      subscribe: (input, callback, onError) => {
+        const decode = Schema.decodeUnknownSync(ThreadHandoffLiveSnapshot);
+        return transport.subscribeRpc(
+          WS_METHODS.threadHandoffSubscribe,
+          () => input,
+          decode,
+          callback,
+          onError ?? ((error) => console.error("Thread handoff subscription failed:", error)),
+        );
+      },
     },
   };
 

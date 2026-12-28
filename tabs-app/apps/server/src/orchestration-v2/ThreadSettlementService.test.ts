@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  RuntimeRequestId,
   EventId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -48,10 +49,10 @@ function at(offsetMs: number): DateTime.Utc {
 }
 
 type SettlementShell = OrchestrationV2ThreadShell &
-  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestUserAuthoredMessageAt">;
+  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">;
 
 // A fixture's user message is one the user wrote unless the test sets
-// latestUserAuthoredMessageAt on its own.
+// latestResumingMessageAt on its own.
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
   return {
     id: ThreadId.make("thread-1"),
@@ -89,7 +90,7 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
     latestRunStartedAt: null,
     latestRunCompletedAt: null,
     latestUserMessageAt: null,
-    latestUserAuthoredMessageAt: overrides.latestUserMessageAt ?? null,
+    latestResumingMessageAt: overrides.latestUserMessageAt ?? null,
     createdAt: at(-30 * DAY_MS),
     updatedAt: at(-10 * DAY_MS),
     archivedAt: null,
@@ -177,49 +178,53 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
-  it("keeps snoozed threads parked until they wake early on error or completion", () => {
-    const snoozed = shell({
-      snoozedUntil: at(60 * 60 * 1_000),
-      snoozedAt: at(-60 * 60 * 1_000),
+  it("keeps an existing question parked but wakes on new questions and approvals", () => {
+    const request = {
+      id: RuntimeRequestId.make("question"),
+      kind: "user_input" as const,
+      createdAt: at(-1000),
+    };
+    const thread = shell({
+      snoozedUntil: at(60_000),
+      snoozedAt: request.createdAt,
+      pendingRuntimeRequest: request,
     });
-    expect(ThreadSettlementService.isAutoSettlementCandidate(snoozed, NOW_MS)).toBe(false);
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed({ ...thread, snoozedAt: at(-2000) }, NOW_MS)).toBe(
+      false,
+    );
     expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
+      ThreadSettlementService.isSnoozed(
+        { ...thread, pendingRuntimeRequest: { ...request, kind: "command" } },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(ThreadSettlementService.isAutoSettlementCandidate(thread, NOW_MS)).toBe(false);
+  });
+
+  it("keeps a snooze through success and old failures, but wakes on a fresh failure", () => {
+    const thread = shell({ snoozedUntil: at(60_000), snoozedAt: at(-60_000) });
+    for (const latestRunCompletedAt of [null, at(-120_000), at(-60_000)]) {
+      expect(
+        ThreadSettlementService.isSnoozed(
+          { ...thread, status: "failed", latestRunCompletedAt },
+          NOW_MS,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      ThreadSettlementService.isSnoozed(
+        { ...thread, status: "completed", latestRunCompletedAt: at(-1) },
         NOW_MS,
       ),
     ).toBe(true);
     expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, latestRunCompletedAt: at(-30 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-2 * 60 * 60 * 1_000) }),
+      ThreadSettlementService.isSnoozed(
+        { ...thread, status: "failed", latestRunCompletedAt: at(-1) },
         NOW_MS,
       ),
     ).toBe(false);
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: snoozed.snoozedAt }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: null }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    // Expired snooze is no longer a park.
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({ ...snoozed, snoozedUntil: at(-1) }),
-        NOW_MS,
-      ),
-    ).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS + 60_000)).toBe(false);
   });
 });
 
@@ -284,8 +289,127 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, autoSettleAfterDays: null }),
     ).toBeNull();
+    expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: shell() })).toEqual(
+      at(-30 * DAY_MS),
+    );
     expect(
-      ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: shell() }),
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: shell({ createdAt: at(-DAY_MS) }),
+      }),
+    ).toBeNull();
+  });
+
+  it("defers inactivity while snoozed and restarts the window at the timer wake", () => {
+    const input = {
+      thread: shell({
+        snoozedAt: at(-4 * DAY_MS),
+        snoozedUntil: at(1000),
+        latestRunCompletedAt: at(-3 * DAY_MS),
+      }),
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 1,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
+      }),
+    ).toEqual(at(-3 * DAY_MS));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        nowMs: NOW_MS + DAY_MS + 1000,
+      }),
+    ).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        nowMs: NOW_MS + DAY_MS + 1001,
+      }),
+    ).toEqual(at(1000));
+  });
+
+  it("lets a reopened thread settle only on a PR finished during its new snooze", () => {
+    const input = {
+      thread: shell({ settledOverride: "active", snoozedAt: at(-1000), snoozedUntil: at(1000) }),
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 1,
+      autoSettleOnMerge: true,
+      pullRequest: { state: "merged" as const, mergedAt: DateTime.formatIso(at(-1)) },
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(input.thread.createdAt);
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + 1000 }),
+    ).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-2000)) },
+      }),
+    ).toBeNull();
+  });
+
+  it("requires an owned PR linked before it finished and respects unsynced links", () => {
+    const link = {
+      host: "example.test",
+      repository: "owner/repository",
+      number: 42,
+      url: "https://example.test/owner/repository/pull/42",
+      source: "agent" as const,
+      linkedAt: DateTime.formatIso(at(-3000)),
+      stack: null,
+      snapshot: {
+        state: "merged" as const,
+        title: "Pull request",
+        headBranch: "feature",
+        baseBranch: "main",
+        isDraft: false,
+        updatedAt: null,
+        syncedAt: DateTime.formatIso(at(-1000)),
+        mergedAt: DateTime.formatIso(at(-2000)),
+      },
+    };
+    const input = {
+      thread: shell({ pullRequests: [link] }),
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: null,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: shell({
+          pullRequests: [link],
+          branchPullRequest: { ...link, projectId: input.thread.projectId },
+        }),
+      }),
+    ).toEqual(input.thread.createdAt);
+    const late = { ...link, source: "manual" as const, linkedAt: DateTime.formatIso(at(-1000)) };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: shell({ pullRequests: [late] }),
+      }),
+    ).toBeNull();
+    const unsynced = {
+      ...input,
+      thread: shell({ pullRequests: [{ ...link, snapshot: null }] }),
+      autoSettleAfterDays: 1,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(unsynced)).toEqual(
+      input.thread.createdAt,
+    );
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...unsynced,
+        autoSettleKeepPullRequests: true,
+      }),
     ).toBeNull();
   });
 
@@ -330,7 +454,7 @@ describe("resolveAutoSettlementAt", () => {
     // started a run. Only the user's own messages hold a merged thread open.
     const woken = shell({
       latestUserMessageAt: at(-30 * 60 * 1_000),
-      latestUserAuthoredMessageAt: at(-2 * 60 * 60 * 1_000),
+      latestResumingMessageAt: at(-2 * 60 * 60 * 1_000),
       latestRunRequestedAt: at(-30 * 60 * 1_000),
       latestRunCompletedAt: at(-29 * 60 * 1_000),
     });
@@ -345,7 +469,7 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
-        thread: { ...woken, latestUserAuthoredMessageAt: at(-30 * 60 * 1_000) },
+        thread: { ...woken, latestResumingMessageAt: at(-30 * 60 * 1_000) },
       }),
     ).toBeNull();
   });
@@ -506,6 +630,7 @@ interface HarnessOptions {
   readonly pullRequestSummary?: PullRequestService.PullRequestService["Service"]["summary"];
   readonly existingWorktreePaths?: ReadonlyArray<string>;
   readonly onDispatch?: (command: AutoSettleCommand) => Effect.Effect<void>;
+  readonly busyThread?: ThreadId;
   readonly onCloseOnSettle?: () => Effect.Effect<void>;
   /** Threads `getThread` returns when a `thread.settled` event is handled. */
   readonly currentThreads?: ReadonlyArray<OrchestrationV2AppThread>;
@@ -546,9 +671,12 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       return next;
     });
 
-  const branchPullRequest: GitManager.GitManager["Service"]["branchPullRequest"] = (input) =>
+  const branchPullRequest: GitManager.GitManager["Service"]["branchPullRequest"] = (
+    input,
+    readOptions,
+  ) =>
     Ref.update(branchCalls, (calls) => [...calls, input]).pipe(
-      Effect.andThen(options.branchPullRequest?.(input) ?? Effect.succeed(null)),
+      Effect.andThen(options.branchPullRequest?.(input, readOptions) ?? Effect.succeed(null)),
     );
   const pullRequestSummary: PullRequestService.PullRequestService["Service"]["summary"] = (
     input,
@@ -622,6 +750,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       dispatch,
     }),
     Layer.mock(TerminalManager.TerminalManager)({
+      hasActiveSubprocess: ({ threadId }) => Effect.succeed(threadId === options.busyThread),
       closeOnSettle: (input) =>
         Queue.offer(closedIdle, input).pipe(
           Effect.andThen(options.onCloseOnSettle?.() ?? Effect.void),
@@ -756,6 +885,28 @@ describe("ThreadSettlementServiceV2 worker", () => {
     ),
   );
 
+  it.effect("leaves a thread open while its terminal runs a program", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const busy = makeThread("busy");
+        const idle = makeThread("idle");
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([busy, idle]),
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 2 },
+          busyThread: busy.id,
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
+            idle.id,
+          ]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
   it.effect("dispatches the last activity time with the v2 snapshot guard", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -802,6 +953,30 @@ describe("ThreadSettlementServiceV2 worker", () => {
           const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
           yield* startHarness(service, fixture.activation, fixture.snapshotReads);
           expect(yield* Ref.get(fixture.commands)).toEqual([]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
+  it.effect("confirms a cached merge before settling a reused branch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([makeThread("reused-branch", { branch: "feature" })]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: true,
+          },
+          branchPullRequest: (_, options) =>
+            Effect.succeed(makeBranchPullRequest(options?.refresh ? "open" : "merged")),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect(yield* Ref.get(fixture.commands)).toEqual([]);
+          expect(yield* Ref.get(fixture.branchCalls)).toHaveLength(2);
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),

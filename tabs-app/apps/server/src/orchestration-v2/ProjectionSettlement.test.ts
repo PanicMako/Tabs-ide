@@ -143,6 +143,59 @@ const createItem = Effect.fn(function* (
 it.effect.each([
   ["sql", layerSql],
   ["memory", ProjectionStore.layerMemory],
+] as const)("%s: keeps a child until the open parent has received its result", ([, testLayer]) =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* createThread("parent");
+    const runId = yield* createRun(parent);
+    const child = yield* createThread("child", {
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent, rootThreadId: parent },
+    });
+    assert.lengthOf(yield* store.getSettlementCandidates(child), 0);
+    yield* createRun(child);
+    const taskId = NodeId.make("task:child");
+    const driver = ProviderDriverKind.make("codex");
+    for (const state of ["pending", "claimed", "delivered"] as const) {
+      yield* store.apply({
+        id: EventId.make("event:delivery:" + state),
+        type: "subagent.updated",
+        threadId: parent,
+        runId,
+        nodeId: taskId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: taskId,
+          threadId: parent,
+          runId,
+          parentNodeId: NodeId.make("node:parent"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: child,
+          nativeTaskRef: null,
+          prompt: "Review",
+          title: null,
+          model: null,
+          completionDelivery: { state, observedByRunId: null },
+          status: "completed",
+          result: "done",
+          startedAt: old,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+      assert.lengthOf(yield* store.getSettlementCandidates(child), state === "delivered" ? 1 : 0);
+    }
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect.each([
+  ["sql", layerSql],
+  ["memory", ProjectionStore.layerMemory],
 ] as const)(
   "%s: discovers settlement work with the same activity and background semantics as the shell",
   ([, testLayer]) =>
@@ -206,12 +259,17 @@ it.effect.each([
           updatedAt: now,
         },
       });
-      yield* createRun(
-        yield* createThread("snoozed", {
-          snoozedUntil: DateTime.add(now, { days: 1 }),
-          snoozedAt: now,
-        }),
-      );
+      const snoozed = yield* createThread("snoozed", {
+        snoozedUntil: DateTime.add(now, { days: 1 }),
+        snoozedAt: now,
+      });
+      yield* createRun(snoozed);
+      const resnoozed = yield* createThread("resnoozed", {
+        settledOverride: "active",
+        snoozedUntil: DateTime.add(now, { days: 1 }),
+        snoozedAt: now,
+      });
+      const manualWake = yield* createThread("manual-wake", { lastSnoozeWakeAt: now });
       const woke = yield* createThread("woke", {
         snoozedUntil: DateTime.add(now, { days: 1 }),
         snoozedAt: DateTime.subtract(old, { days: 1 }),
@@ -257,7 +315,18 @@ it.effect.each([
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
-        new Set([idle, completed, queued, woke, background, persistent, rolledBack]),
+        new Set([
+          idle,
+          completed,
+          queued,
+          snoozed,
+          resnoozed,
+          manualWake,
+          woke,
+          background,
+          persistent,
+          rolledBack,
+        ]),
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
@@ -282,7 +351,8 @@ it.effect.each([
             ...settings,
             thread: {
               ...expected,
-              latestUserAuthoredMessageAt: candidate.latestUserAuthoredMessageAt,
+              lastSnoozeWakeAt: candidate.id === manualWake ? now : null,
+              latestResumingMessageAt: candidate.latestResumingMessageAt,
             },
           }),
         );
@@ -309,7 +379,7 @@ it.effect.each([
     const message = (
       id: string,
       createdBy: "user" | "agent",
-      creationSource: "web" | "provider",
+      creationSource: "web" | "provider" | "mcp",
       at: DateTime.Utc,
     ) =>
       store.apply({
@@ -340,10 +410,15 @@ it.effect.each([
     assert.isDefined(candidate);
     assert.equal(DateTime.formatIso(candidate.latestUserMessageAt!), DateTime.formatIso(now));
     assert.equal(
-      DateTime.formatIso(candidate.latestUserAuthoredMessageAt!),
+      DateTime.formatIso(candidate.latestResumingMessageAt!),
       DateTime.formatIso(written),
     );
-    // The shell carries the same stamp, which orders the Working section.
+    const followUp = DateTime.subtract(now, { hours: 1 });
+    yield* message("follow-up", "agent", "mcp", followUp);
+    const [resumed] = yield* store.getSettlementCandidates(threadId);
+    assert.isDefined(resumed);
+    assert.deepEqual(resumed.latestResumingMessageAt, followUp);
+    // The shell still orders the Working section by user-authored messages only.
     const shellThread = (yield* store.getShellSnapshot()).threads.find(
       (thread) => thread.id === threadId,
     );

@@ -65,6 +65,10 @@ import { useTheme } from "../hooks/useTheme";
 import { remarkGithubAlerts } from "../markdown-github-alerts";
 import { createIncrementalMarkdownPlugin } from "../markdown-incremental";
 import { mayContainChatMath, rehypeChatMath, remarkChatMath } from "../markdown-math";
+import {
+  hasCrossBlockFileChipCollision,
+  splitMarkdownStreamBlocks,
+} from "../markdown-stream-blocks";
 import { environmentApi, isPrimaryEnvironment } from "../connection/environmentApiRegistry";
 import { splitFilePathPosition } from "../filePathDisplay";
 import { collectMarkdownFileChips, type MarkdownFileChip } from "@tabs/shared/markdownFileLinks";
@@ -856,6 +860,168 @@ function copyConversationLinkSelection(event: ClipboardEvent<HTMLDivElement>) {
   event.preventDefault();
 }
 
+const ChatMarkdownStreamingContext = React.createContext(false);
+
+const MarkdownPreContextConsumer = function MarkdownPreContextConsumer({
+  children,
+  props,
+  dockPresetProject,
+  diffThemeName,
+  resolvedTheme,
+}: {
+  children: ReactNode;
+  props: React.ComponentProps<"pre">;
+  dockPresetProject: DockPresetProjectScope | undefined;
+  diffThemeName: DiffThemeName;
+  resolvedTheme: "light" | "dark" | string | undefined;
+}) {
+  const isStreaming = use(ChatMarkdownStreamingContext);
+  const codeBlock = extractCodeBlock(children);
+  if (!codeBlock) {
+    return <pre {...props}>{children}</pre>;
+  }
+
+  const language = extractFenceLanguage(codeBlock.className);
+
+  if (language === DOCK_PRESET_PROPOSAL_FENCE && dockPresetProject && !isStreaming) {
+    const presets = parseDockPresetProposal(codeBlock.code);
+    if (presets) {
+      return <DockPresetProposalCard project={dockPresetProject} presets={presets} />;
+    }
+  }
+
+  // A finished mermaid block is drawn; while it streams, or if it cannot be drawn, it stays code.
+  const highlighted = (
+    <CodeHighlightErrorBoundary fallback={<pre {...props}>{children}</pre>}>
+      <Suspense fallback={<pre {...props}>{children}</pre>}>
+        <SuspenseShikiCodeBlock
+          className={codeBlock.className}
+          code={codeBlock.code}
+          themeName={diffThemeName}
+          isStreaming={isStreaming}
+        />
+      </Suspense>
+    </CodeHighlightErrorBoundary>
+  );
+  if (language === "mermaid" && !isStreaming) {
+    return (
+      <MarkdownMermaidCodeBlock
+        code={codeBlock.code}
+        dark={resolvedTheme === "dark"}
+        fallback={highlighted}
+      />
+    );
+  }
+
+  return (
+    <MarkdownCodeBlock code={codeBlock.code} language={language}>
+      {highlighted}
+    </MarkdownCodeBlock>
+  );
+};
+
+interface MarkdownBlockConfig {
+  readonly assistantFileChips: boolean;
+  readonly components: Components;
+  readonly cwd: string | undefined;
+  readonly environmentId: string | undefined;
+  readonly mathRenderingEnabled: boolean;
+  readonly renderImage: boolean;
+  readonly skillNames: ReadonlySet<string>;
+}
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  enableIncrementalParsing,
+  config,
+}: {
+  text: string;
+  enableIncrementalParsing: boolean;
+  config: MarkdownBlockConfig;
+}) {
+  const {
+    assistantFileChips,
+    components,
+    cwd,
+    environmentId,
+    mathRenderingEnabled,
+    renderImage,
+    skillNames,
+  } = config;
+  const blockHasMath = mathRenderingEnabled && mayContainChatMath(text);
+  const blockMathSkillSource =
+    blockHasMath && skillNames.size > 0 && text.includes("$") ? text : undefined;
+  const incrementalPlugin = useMemo(
+    () => (enableIncrementalParsing ? createIncrementalMarkdownPlugin() : null),
+    [enableIncrementalParsing],
+  );
+  const incrementalParsing =
+    enableIncrementalParsing &&
+    incrementalPlugin !== null &&
+    /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);
+
+  const remarkPlugins = useMemo<NonNullable<Options["remarkPlugins"]>>(
+    () => [
+      remarkGfm,
+      remarkGithubAlerts,
+      remarkCodexDirectives,
+      ...(blockHasMath
+        ? blockMathSkillSource !== undefined
+          ? [[remarkChatMath, { source: blockMathSkillSource, skillNames }] as const]
+          : [remarkChatMath]
+        : []),
+      // Skill-aware math uses source offsets. The incremental parser can pass a rebased suffix.
+      ...(incrementalParsing && blockMathSkillSource === undefined && incrementalPlugin
+        ? [incrementalPlugin]
+        : []),
+    ],
+    [blockHasMath, blockMathSkillSource, incrementalParsing, incrementalPlugin, skillNames],
+  );
+  const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
+    () => [
+      () => rehypeConversationLinks(environmentId),
+      function rehypeFileChips(): ReturnType<typeof rehypeChatMath> {
+        return (tree, file) => {
+          const source = assistantFileChips ? String(file) : "";
+          for (const [node, chip] of collectMarkdownFileChips(
+            tree,
+            cwd,
+            assistantFileChips,
+            renderImage,
+          )) {
+            if (markdownConversationLinks.has(node)) continue;
+            if (node.tagName !== "a") {
+              // Keep the normal code and image renderers for all other nodes.
+              node.tagName = "a";
+              node.properties = { href: "#" };
+              node.children = [];
+            }
+            const start = node.position?.start.offset;
+            const end = node.position?.end.offset;
+            const copyMarkdown =
+              assistantFileChips && start !== undefined && end !== undefined
+                ? source.slice(start, end)
+                : undefined;
+            markdownFileChips.set(node, { ...chip, ...(copyMarkdown ? { copyMarkdown } : {}) });
+          }
+        };
+      },
+      ...(blockHasMath ? [rehypeChatMath] : []),
+    ],
+    [assistantFileChips, blockHasMath, cwd, environmentId, renderImage],
+  );
+
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={components}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
 function ChatMarkdown({
   text,
   cwd,
@@ -978,56 +1144,15 @@ function ChatMarkdown({
         );
       },
       pre({ node: _node, children, ...props }) {
-        const codeBlock = extractCodeBlock(children);
-        if (!codeBlock) {
-          return <pre {...props}>{children}</pre>;
-        }
-
-        const language = extractFenceLanguage(codeBlock.className);
-
-        if (language === DOCK_PRESET_PROPOSAL_FENCE && dockPresetProject && !isStreaming) {
-          const presets = parseDockPresetProposal(codeBlock.code);
-          if (presets) {
-            return <DockPresetProposalCard project={dockPresetProject} presets={presets} />;
-          }
-        }
-
-        // A finished mermaid block is drawn; while it streams, or if it cannot be drawn, it stays code.
-        const highlighted = (
-          <CodeHighlightErrorBoundary fallback={<pre {...props}>{children}</pre>}>
-            <Suspense fallback={<pre {...props}>{children}</pre>}>
-              <SuspenseShikiCodeBlock
-                className={codeBlock.className}
-                code={codeBlock.code}
-                themeName={diffThemeName}
-                isStreaming={isStreaming}
-              />
-            </Suspense>
-          </CodeHighlightErrorBoundary>
-        );
-        if (language === "mermaid" && !isStreaming) {
-          return (
-            <MarkdownMermaidCodeBlock
-              code={codeBlock.code}
-              dark={resolvedTheme === "dark"}
-              fallback={highlighted}
-            />
-          );
-        }
-
         return (
-          <MarkdownCodeBlock code={codeBlock.code} language={language}>
-            <CodeHighlightErrorBoundary fallback={<pre {...props}>{children}</pre>}>
-              <Suspense fallback={<pre {...props}>{children}</pre>}>
-                <SuspenseShikiCodeBlock
-                  className={codeBlock.className}
-                  code={codeBlock.code}
-                  themeName={diffThemeName}
-                  isStreaming={isStreaming}
-                />
-              </Suspense>
-            </CodeHighlightErrorBoundary>
-          </MarkdownCodeBlock>
+          <MarkdownPreContextConsumer
+            props={props}
+            dockPresetProject={dockPresetProject}
+            diffThemeName={diffThemeName}
+            resolvedTheme={resolvedTheme}
+          >
+            {children}
+          </MarkdownPreContextConsumer>
         );
       },
     }),
@@ -1036,7 +1161,6 @@ function ChatMarkdown({
       diffThemeName,
       dockPresetProject,
       environmentId,
-      isStreaming,
       linkedThreadSource,
       onUseArtifactTemplate,
       renderImage,
@@ -1045,7 +1169,9 @@ function ChatMarkdown({
     ],
   );
 
-  const incrementalParsing = isStreaming === true && /(?:^|\n) {0,3}(?:`{3}|~{3})/.test(text);
+  // Keep split blocks mounted after streaming completes so selections and code wrap state survive.
+  const [hasStreamed, setHasStreamed] = useState(isStreaming);
+  if (isStreaming && !hasStreamed) setHasStreamed(true);
 
   const mathRenderingEnabled = useAtomValue(
     clientSettingsAtom,
@@ -1057,56 +1183,51 @@ function ChatMarkdown({
   }, [hasMath]);
 
   const skillNames = useMemo(() => new Set(skills?.map(({ name }) => name)), [skills]);
-  const mathSkillSource = hasMath && skillNames.size > 0 && text.includes("$") ? text : undefined;
-  const remarkPlugins = useMemo<NonNullable<Options["remarkPlugins"]>>(
-    () => [
-      remarkGfm,
-      remarkGithubAlerts,
-      remarkCodexDirectives,
-      ...(hasMath
-        ? mathSkillSource !== undefined
-          ? [[remarkChatMath, { source: mathSkillSource, skillNames }] as const]
-          : [remarkChatMath]
-        : []),
-      // Skill-aware math uses source offsets. The incremental parser can pass a rebased suffix.
-      ...(incrementalParsing && mathSkillSource === undefined
-        ? [createIncrementalMarkdownPlugin()]
-        : []),
+  const blockConfig = useMemo<MarkdownBlockConfig>(
+    () => ({
+      assistantFileChips,
+      components: markdownComponents,
+      cwd,
+      environmentId,
+      mathRenderingEnabled,
+      renderImage,
+      skillNames,
+    }),
+    [
+      assistantFileChips,
+      cwd,
+      environmentId,
+      markdownComponents,
+      mathRenderingEnabled,
+      renderImage,
+      skillNames,
     ],
-    [hasMath, incrementalParsing, mathSkillSource, skillNames],
   );
-  const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-    () => [
-      () => rehypeConversationLinks(environmentId),
-      function rehypeFileChips(): ReturnType<typeof rehypeChatMath> {
-        return (tree, file) => {
-          const source = assistantFileChips ? String(file) : "";
-          for (const [node, chip] of collectMarkdownFileChips(
-            tree,
-            cwd,
-            assistantFileChips,
-            renderImage,
-          )) {
-            if (markdownConversationLinks.has(node)) continue;
-            if (node.tagName !== "a") {
-              // Keep the normal code and image renderers for all other nodes.
-              node.tagName = "a";
-              node.properties = { href: "#" };
-              node.children = [];
-            }
-            const start = node.position?.start.offset;
-            const end = node.position?.end.offset;
-            const copyMarkdown =
-              assistantFileChips && start !== undefined && end !== undefined
-                ? source.slice(start, end)
-                : undefined;
-            markdownFileChips.set(node, { ...chip, ...(copyMarkdown ? { copyMarkdown } : {}) });
-          }
-        };
-      },
-      ...(hasMath ? [rehypeChatMath] : []),
-    ],
-    [assistantFileChips, cwd, environmentId, hasMath, renderImage],
+
+  // Conversation links share THREAD_TITLE_LOOKUP_LIMIT and lookup batching across the whole message.
+  const mayHaveConversationLink = text.includes("t3-thread://v") || text.includes("#conversation");
+  const candidateStreamingBlocks =
+    hasStreamed && !mayHaveConversationLink ? splitMarkdownStreamBlocks(text) : null;
+  const streamingBlocks =
+    candidateStreamingBlocks &&
+    !hasCrossBlockFileChipCollision(candidateStreamingBlocks, cwd, assistantFileChips, renderImage)
+      ? candidateStreamingBlocks
+      : null;
+  const finishedBlocks = streamingBlocks?.finished;
+  const finishedElements = useMemo(
+    () =>
+      finishedBlocks
+        ? finishedBlocks.map((blockText, index) => (
+            <MarkdownBlock
+              // Blocks only change at the end, so the index keeps every finished block mounted.
+              key={index}
+              text={blockText}
+              enableIncrementalParsing={false}
+              config={blockConfig}
+            />
+          ))
+        : null,
+    [blockConfig, finishedBlocks],
   );
 
   return (
@@ -1114,13 +1235,26 @@ function ChatMarkdown({
       className="chat-markdown w-full min-w-0 text-sm leading-relaxed text-foreground/80"
       onCopy={copyConversationLinkSelection}
     >
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        components={markdownComponents}
-      >
-        {text}
-      </ReactMarkdown>
+      <ChatMarkdownStreamingContext value={isStreaming}>
+        {streamingBlocks && finishedElements ? (
+          [
+            ...finishedElements,
+            <MarkdownBlock
+              key={streamingBlocks.finished.length}
+              text={streamingBlocks.tail}
+              enableIncrementalParsing={isStreaming}
+              config={blockConfig}
+            />,
+          ]
+        ) : (
+          <MarkdownBlock
+            key="full"
+            text={text}
+            enableIncrementalParsing={isStreaming}
+            config={blockConfig}
+          />
+        )}
+      </ChatMarkdownStreamingContext>
     </div>
   );
 }

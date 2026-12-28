@@ -260,6 +260,9 @@ export class TerminalManager extends Context.Service<
      */
     readonly closeOnSettle: (input: { readonly threadId: string }) => Effect.Effect<void>;
 
+    /** A live command keeps its thread open unless explicitly marked to stop on settle. */
+    readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
+
     /** Fails with TerminalNotRunningError unless the terminal's shell is running. */
     readonly getShell: (input: {
       readonly threadId: string;
@@ -3607,6 +3610,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
+  const hasActiveSubprocess: TerminalManager["Service"]["hasActiveSubprocess"] = Effect.fn(
+    "terminal.hasActiveSubprocess",
+  )(function* ({ threadId }) {
+    const running = (yield* sessionsForThread(threadId)).filter(
+      (session): session is TerminalSessionState & { pid: number } =>
+        session.status === "running" && Number.isInteger(session.pid) && !session.stopOnSettle,
+    );
+    if (running.length === 0) return false;
+    // Inspect immediately so a command that started since the last poll is protected.
+    const snapshot = yield* acquireSubprocessInspector.pipe(Effect.option);
+    if (Option.isNone(snapshot)) return running.some((session) => session.hasRunningSubprocess);
+    for (const session of running) {
+      const busy = yield* snapshot.value.inspector(session.pid).pipe(
+        Effect.map((result) => result.hasRunningSubprocess),
+        Effect.orElseSucceed(() => session.hasRunningSubprocess),
+      );
+      if (busy) return true;
+    }
+    return false;
+  });
+
   const closeOnSettle: TerminalManager["Service"]["closeOnSettle"] = Effect.fn(
     "terminal.closeOnSettle",
   )(function* (input) {
@@ -3653,6 +3677,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     close,
     closeIdle,
     closeOnSettle,
+    hasActiveSubprocess,
     getShell,
     subscribe,
     subscribeMetadata,

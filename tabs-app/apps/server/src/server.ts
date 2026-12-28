@@ -147,6 +147,16 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerLinksHttp from "./peer/PeerLinksHttp.ts";
 import * as PeerThreadsHttp from "./peer/PeerThreadsHttp.ts";
 import * as PeerThreadOwnership from "./peer/PeerThreadOwnership.ts";
+import * as RemoteChildTask from "./peer/remoteDelegation/RemoteChildTask.ts";
+import * as PeerRemoteChildHttp from "./peer/remoteDelegation/PeerRemoteChildHttp.ts";
+import * as PendingUploadOwners from "./assets/PendingUploadOwners.ts";
+import * as ThreadImportService from "./orchestration-v2/ThreadImportService.ts";
+import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
+import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
+import * as PeerHandoffHttp from "./peer/handoff/PeerHandoffHttp.ts";
+import * as PeerHandoffTransport from "./peer/handoff/PeerHandoffTransport.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as ThreadHandoffStore from "./peer/handoff/ThreadHandoffStore.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -221,6 +231,10 @@ import * as NetService from "@tabs/shared/Net";
 import * as RelayClient from "@tabs/shared/relayClient";
 import { disableTailscaleServe, ensureTailscaleServe } from "@tabs/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
+import * as GuestShareSessionStore from "./guest/GuestShareSessionStore.ts";
+import * as GuestShareRuntime from "./guest/GuestShareRuntime.ts";
+import * as GuestShareHttpService from "./guest/GuestShareHttpService.ts";
+import * as GuestShareHttp from "./guest/http.ts";
 
 // MCP handoff thread IDs include escaped provenance and can exceed find-my-way's
 // 100-character default for one path segment.
@@ -551,6 +565,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
 const layerOrchestrationApplication = CheckpointDiffQuery.layer.pipe(
   Layer.provideMerge(layerCheckpointStore),
   Layer.provideMerge(layerOrchestrationV2Runtime),
+  Layer.provideMerge(ThreadHandoffStore.layer),
 );
 
 // Automatic thread settlement (#8600): a server-owned sweep evaluates
@@ -640,6 +655,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
+  Layer.provideMerge(ThreadHandoffStore.layer),
   Layer.provideMerge(layerPersistence),
   Layer.provideMerge(
     ProjectionSnapshotQueryLive.pipe(
@@ -730,26 +746,37 @@ const layerRuntimeDependencies = Layer.mergeAll(
   TestingRuntime.layer,
   WorkflowRuntime.layer,
   TriageService.layer,
-).pipe(
-  Layer.provideMerge(WorkflowAgentThreads.layer),
-  Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
-  Layer.provideMerge(IssueService.layer.pipe(Layer.provide(TanStackSourceApi.layer))),
-  Layer.provideMerge(PeerLinks.layer),
-  Layer.provideMerge(PeerThreadOwnership.layer),
-  Layer.provideMerge(SourceControlDiscovery.layer),
-  Layer.provideMerge(layerRuntimeCoreDependencies),
-  // Misc.
-  Layer.provideMerge(layerBackground),
-  Layer.provideMerge(layerResourceDiagnostics),
-  Layer.provideMerge(layerUsage),
-  Layer.provideMerge(TraceDiagnostics.layer),
-  Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(layerServerSettings))),
-  Layer.provideMerge(ExternalLauncher.layer),
-  Layer.provideMerge(RemoteOpenTargets.layer),
-  Layer.provideMerge(DirectEndpoints.layer),
-  Layer.provideMerge(ServerLifecycleEvents.layer),
-  Layer.provide(NetService.layer),
-);
+  Layer.effectDiscard(Effect.flatMap(ThreadHandoff.ThreadHandoff, (handoff) => handoff.start_())),
+)
+  .pipe(
+    Layer.provideMerge(ThreadHandoff.layer),
+    Layer.provideMerge(RemoteChildTask.layer),
+    Layer.provideMerge(ThreadImportService.layer),
+    Layer.provideMerge(HandoffImport.layer),
+    Layer.provideMerge(HandoffGit.layer),
+    Layer.provideMerge(PeerHandoffTransport.layerHttp),
+    Layer.provideMerge(PendingUploadOwners.layer),
+    Layer.provideMerge(WorkflowAgentThreads.layer),
+    Layer.provideMerge(WorkflowForge.layer.pipe(Layer.provide(layerPullRequestService))),
+    Layer.provideMerge(IssueService.layer.pipe(Layer.provide(TanStackSourceApi.layer))),
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provideMerge(PeerThreadOwnership.layer),
+    Layer.provideMerge(SourceControlDiscovery.layer),
+    Layer.provideMerge(layerRuntimeCoreDependencies),
+  )
+  .pipe(
+    // Misc.
+    Layer.provideMerge(layerBackground),
+    Layer.provideMerge(layerResourceDiagnostics),
+    Layer.provideMerge(layerUsage),
+    Layer.provideMerge(TraceDiagnostics.layer),
+    Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(layerServerSettings))),
+    Layer.provideMerge(ExternalLauncher.layer),
+    Layer.provideMerge(RemoteOpenTargets.layer),
+    Layer.provideMerge(DirectEndpoints.layer),
+    Layer.provideMerge(ServerLifecycleEvents.layer),
+    Layer.provide(NetService.layer),
+  );
 
 const layerCommandReadiness = HttpRouter.middleware(
   (httpEffect) =>
@@ -812,6 +839,28 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    PeerRemoteChildHttp.layerRoutes,
+    PeerHandoffHttp.layerRoutes,
+    GuestShareHttp.layer.pipe(
+      Layer.provide(
+        GuestShareHttpService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              GuestShareRuntime.guestShareRuntimeLayer.pipe(
+                Layer.provide(GuestShareSessionStore.layer),
+              ),
+              Layer.succeed(GuestShareHttpService.GuestShareHostBinding, {
+                get: Effect.succeed({
+                  expectedEnvironmentId: "",
+                  expectedTunnelId: "",
+                  binding: null,
+                }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
     // Read-only project file and Git status for extensions, desktop-only.
     ExtensionBrokerRoutes.layer,
     ExtensionNotebookRoutes.layer,

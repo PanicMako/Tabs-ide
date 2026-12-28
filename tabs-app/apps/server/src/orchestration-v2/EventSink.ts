@@ -31,6 +31,7 @@ import { projectDomainEventForWire } from "./WireProjection.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
+import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -83,6 +84,9 @@ type ThreadProjectPromotion = ProjectCreateFromThreadResult & {
   );
 
 export interface EventSinkV2Shape {
+  readonly consumeProviderEvents: Effect.Success<
+    ReturnType<typeof ProviderCommitBatch.make>
+  >["consume"];
   /** Plan and publish a project's creation and its thread moves as one application transaction. */
   readonly commitThreadProjectPromotion: <E>(
     plan: Effect.Effect<ThreadProjectPromotion, E>,
@@ -215,6 +219,11 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
 /**
  * IMPLEMENTATIONS
  */
+const CurrentProviderPublications = Context.Reference<Array<Effect.Effect<void>> | undefined>(
+  "t3/orchestration-v2/EventSink/CurrentProviderPublications",
+  { defaultValue: () => undefined },
+);
+
 const layerBase: Layer.Layer<
   EventSinkV2,
   never,
@@ -235,6 +244,7 @@ const layerBase: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadViewers = new Map<string, number>();
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     const liveEventsByType = new Map<
       OrchestrationV2DomainEvent["type"],
@@ -261,11 +271,11 @@ const layerBase: Layer.Layer<
     // waits, so a writer that holds the transaction while it waits for the
     // lane is not blocked for long.
     const publishLane = yield* Semaphore.make(1);
-    const commitThenPublish = <A, E, R>(
+    const commitThenPublishNow = <A, E, R>(
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
     ) =>
-      Effect.suspend(() => {
+      Effect.uninterruptibleMask((restore) => {
         let holdsLane = false;
         const takeLane = publishLane.take(1).pipe(
           Effect.andThen(
@@ -276,13 +286,64 @@ const layerBase: Layer.Layer<
           Effect.uninterruptible,
         );
         return sql
-          .withTransaction(Effect.tap(transaction, () => takeLane))
+          .withTransaction(Effect.tap(restore(transaction), () => takeLane))
           .pipe(
             Effect.tap(publish),
             Effect.ensuring(
               Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
             ),
           );
+      });
+
+    const commitFailure = (cause: unknown) =>
+      ProviderCommitBatch.isCommitBatchError(cause)
+        ? cause
+        : new ProviderCommitBatch.CommitBatchError({ cause });
+    const coordinator = yield* ProviderCommitBatch.make(
+      (work) =>
+        Effect.suspend(() => {
+          const publications: Array<Effect.Effect<void>> = [];
+          return commitThenPublishNow(
+            work.pipe(Effect.provideService(CurrentProviderPublications, publications)),
+            () => Effect.forEach(publications, (publish) => publish, { discard: true }),
+          );
+        }).pipe(Effect.mapError(commitFailure)),
+      yield* ProviderCommitBatch.enabled,
+      (work) =>
+        Effect.gen(function* () {
+          const publications = yield* CurrentProviderPublications;
+          const publicationCount = publications?.length ?? 0;
+          return yield* sql.withTransaction(work).pipe(
+            Effect.onError(() =>
+              Effect.sync(() => {
+                if (publications !== undefined) publications.length = publicationCount;
+              }),
+            ),
+            Effect.mapError(commitFailure),
+          );
+        }),
+      (threadId) => threadViewers.has(threadId),
+    );
+
+    const commitThenPublish = <A, E, R>(
+      transaction: Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+      threadIds?: ReadonlyArray<ThreadId>,
+      priority: "command" | "background" = "background",
+    ) =>
+      Effect.gen(function* () {
+        const publications = yield* CurrentProviderPublications;
+        if (publications !== undefined) {
+          const committed = yield* transaction;
+          publications.push(publish(committed));
+          return committed;
+        }
+        const commit = commitThenPublishNow(transaction, publish);
+        // A caller already holding SQLite cannot wait for the provider worker to acquire it.
+        const existing = yield* Effect.serviceOption(sql.transactionService);
+        return yield* Option.isSome(existing)
+          ? commit
+          : coordinator.barrier(commit, threadIds, priority);
       });
 
     // A user can answer after terminal normalization reads the pending request.
@@ -414,6 +475,7 @@ const layerBase: Layer.Layer<
             }
             yield* publishStoredEvents(storedEvents);
           }),
+        input.events.map((event) => event.threadId),
       );
     });
 
@@ -499,6 +561,7 @@ const layerBase: Layer.Layer<
                   yield* publishStoredEvents(result.storedEvents);
                 })
               : Effect.void,
+          [input.threadId, ...input.events.map((event) => event.threadId)],
         );
       },
     );
@@ -556,6 +619,7 @@ const layerBase: Layer.Layer<
           return { committed: true as const, storedEvents };
         }),
         (result) => (result.committed ? publishStoredEvents(result.storedEvents) : Effect.void),
+        input.events.map((event) => event.threadId),
       );
     });
 
@@ -686,6 +750,8 @@ const layerBase: Layer.Layer<
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents);
           }),
+        [input.threadId, ...input.events.map((event) => event.threadId)],
+        "command",
       );
       return {
         receipt: result.receipt,
@@ -755,6 +821,7 @@ const layerBase: Layer.Layer<
           }),
           (result) =>
             result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+          [],
         );
         return { receipt: result.receipt, committed: result.event !== undefined };
       },
@@ -842,6 +909,20 @@ const layerBase: Layer.Layer<
             }
           }
           if (input?.bounded === true) {
+            const threadId = input.threadId;
+            if (threadId !== undefined) {
+              yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                  threadViewers.set(threadId, (threadViewers.get(threadId) ?? 0) + 1),
+                ),
+                () =>
+                  Effect.sync(() => {
+                    const count = threadViewers.get(threadId) ?? 0;
+                    if (count <= 1) threadViewers.delete(threadId);
+                    else threadViewers.set(threadId, count - 1);
+                  }),
+              );
+            }
             return replayAndBufferProjectedLiveEvents({
               subscribe: PubSub.subscribe(pubsub),
               latestSequence: eventStore.latestSequence(),
@@ -863,6 +944,7 @@ const layerBase: Layer.Layer<
     };
 
     return EventSinkV2.of({
+      consumeProviderEvents: coordinator.consume,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
           Effect.mapError(

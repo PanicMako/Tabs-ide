@@ -5,6 +5,7 @@ import {
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpRemoteDelegateTaskResult,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadListInput,
   OrchestratorMcpThreadReadInput,
@@ -15,6 +16,9 @@ import {
 const decodeCreateThreadsInput = Schema.decodeUnknownSync(OrchestratorMcpCreateThreadsInput);
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
+const decodeRemoteDelegateTaskResult = Schema.decodeUnknownSync(
+  OrchestratorMcpRemoteDelegateTaskResult,
+);
 const decodeThreadInterruptInput = Schema.decodeUnknownSync(OrchestratorMcpThreadInterruptInput);
 const decodeThreadListInput = Schema.decodeUnknownSync(OrchestratorMcpThreadListInput);
 const decodeThreadReadInput = Schema.decodeUnknownSync(OrchestratorMcpThreadReadInput);
@@ -26,6 +30,7 @@ describe("orchestrator MCP contracts", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",
       target: {
+        environmentId: "environment-peer",
         providerInstanceId: "claudeAgent",
         model: "claude-sonnet-4-6",
       },
@@ -35,9 +40,15 @@ describe("orchestrator MCP contracts", () => {
       runtimeMode: "inherit",
       interactionMode: "inherit",
     });
-    const result = decodeDelegateTaskResult({
+    const result = decodeRemoteDelegateTaskResult({
       taskId: "node-task-1",
-      childThreadId: "thread-child-1",
+      childThreadId: null,
+      remoteChild: {
+        environmentId: "environment-peer",
+        threadId: "thread-child-1",
+        label: "Build box",
+      },
+      link: "Build box",
       childRunId: "run-child-1",
       childNodeId: "node-task-1",
       status: "completed",
@@ -57,6 +68,13 @@ describe("orchestrator MCP contracts", () => {
     expect(request.target?.providerInstanceId).toBe("claudeAgent");
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("Workspace inspected.");
+    expect(result.remoteChild?.environmentId).toBe("environment-peer");
+    expect(() =>
+      decodeDelegateTaskResult({
+        taskId: "node-task-1",
+        childThreadId: null,
+      }),
+    ).toThrow();
   });
 
   it("decodes target model options in canonical and shorthand shapes", () => {

@@ -8,6 +8,7 @@ import {
   disconnectEnvironmentApi,
   environmentConfig,
   initializePrimaryEnvironmentApi,
+  onEnvironmentApiRegistryEvent,
   remoteEnvironmentConfigsAtom,
   setPrimaryEnvironmentIdForTesting,
 } from "./environmentApiRegistry";
@@ -15,6 +16,7 @@ import {
 type Options = NonNullable<Parameters<typeof createWsNativeApi>[0]>;
 const socket = vi.hoisted(() => ({
   open: vi.fn((listener: () => void) => listener()),
+  close: vi.fn<(listener: () => void) => void>(),
   generation: vi.fn<() => number | null>(),
   create: vi.fn<(options: Options) => void>(),
   getConfig: vi.fn(),
@@ -23,7 +25,7 @@ const socket = vi.hoisted(() => ({
 vi.mock("../wsTransport", () => ({
   WsTransport: class {
     onOpen = socket.open;
-    onClose = vi.fn();
+    onClose = socket.close;
     getOpenConnectionGeneration = socket.generation;
     dispose = vi.fn();
   },
@@ -147,4 +149,28 @@ it("discards unverified readings if the connected server has a different identit
   await expect(connectEnvironmentApi(id)).rejects.toThrow(/identity mismatch/);
   expect(remote()).toBeUndefined();
   expect(environmentConfig(id)).toBeNull();
+});
+
+it("distinguishes transient loss from explicitly removing a saved environment", async () => {
+  const listener = vi.fn();
+  const stop = onEnvironmentApiRegistryEvent(listener);
+  try {
+    await connectEnvironmentApi(id);
+    socket.generation.mockReturnValue(null);
+    socket.close.mock.lastCall![0]();
+    expect(listener).toHaveBeenLastCalledWith({
+      type: "disconnected",
+      environmentId: id,
+      reconnecting: true,
+    });
+
+    disconnectEnvironmentApi(id, "forget");
+    expect(listener).toHaveBeenLastCalledWith({
+      type: "disconnected",
+      environmentId: id,
+      layout: "forget",
+    });
+  } finally {
+    stop();
+  }
 });

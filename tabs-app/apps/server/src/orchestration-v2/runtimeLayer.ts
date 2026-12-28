@@ -53,6 +53,7 @@ import * as ThreadLifecycleService from "./ThreadLifecycleService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as CancellationIntentStore from "./CancellationIntentStore.ts";
+import * as ThreadHandoffStore from "../peer/handoff/ThreadHandoffStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TeammateHome from "../teammates/TeammateHome.ts";
 import * as TeammateService from "../teammates/TeammateService.ts";
@@ -82,10 +83,15 @@ const layerCommandReceiptStoreProvided = CommandReceiptStore.layerFromApplicatio
   Layer.provide(layerEventInfrastructure),
 );
 
+const layerProjectionStoreProvided = ProjectionStore.layer.pipe(
+  Layer.provideMerge(ThreadHandoffStore.layer),
+);
+
 const layerStores = Layer.mergeAll(
   layerEventInfrastructure,
   layerEventStoreProvided,
-  ProjectionStore.layer,
+  layerProjectionStoreProvided,
+  ThreadHandoffStore.layer,
   ProjectStore.layer,
   layerCommandReceiptStoreProvided,
   EffectOutbox.layer,
@@ -384,6 +390,7 @@ export const layer = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
+  ThreadHandoffStore.layer,
   CancellationIntentStore.layer,
   McpAppModelContext.layer,
 );

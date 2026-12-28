@@ -25,10 +25,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@tabs/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -351,6 +353,74 @@ it.effect("keeps other database work runnable while discovering compaction candi
 );
 
 it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
+  it.effect(
+    "publishes successful provider snapshots in order and rolls back a failed sibling",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const initialSequence = yield* sink.latestSequence();
+        const live = yield* sink
+          .stream({ afterSequence: initialSequence })
+          .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const snapshot = (id: string) => ({
+          type: "message.updated" as const,
+          message: { id, threadId: id },
+        });
+        const blocker = yield* sink
+          .consumeProviderEvents(
+            Stream.make(snapshot("batch-blocker")),
+            () =>
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+            Effect.succeed(false),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(entered);
+
+        const started = yield* Queue.unbounded<void>();
+        const start = (id: string, fail: boolean) => {
+          const threadId = ThreadId.make(id);
+          const event = threadCreatedEvent({ id, thread: makeThread(threadId, now), now });
+          return sink
+            .consumeProviderEvents(
+              Stream.make(snapshot(id)).pipe(Stream.tap(() => Queue.offer(started, undefined))),
+              () =>
+                sink
+                  .write({ events: [event] })
+                  .pipe(Effect.andThen(fail ? Effect.fail("snapshot failed") : Effect.void)),
+              Effect.succeed(false),
+            )
+            .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+        };
+        const first = yield* start("batch-first", false);
+        const failed = yield* start("batch-failed", true);
+        const last = yield* start("batch-last", false);
+        yield* Queue.takeN(started, 3);
+        yield* TestClock.adjust(0);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(blocker);
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(first)));
+        const rejected = yield* Fiber.join(failed);
+        assert.isTrue(Exit.isFailure(rejected));
+        if (Exit.isFailure(rejected)) assert.equal(Cause.squash(rejected.cause), "snapshot failed");
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(last)));
+        const published = Array.from(yield* Fiber.join(live));
+        assert.deepEqual(
+          published.map(({ event }) => event.id),
+          ["batch-first", "batch-last"],
+        );
+        assert.deepEqual(
+          published.map(({ sequence }) => sequence),
+          [initialSequence + 1, initialSequence + 2],
+        );
+        assert.isNull(yield* projections.getThreadShell(ThreadId.make("batch-failed")));
+        assert.equal(yield* sink.latestSequence(), initialSequence + 2);
+      }),
+  );
+
   it.effect("projects oversized tool bodies before both replay and live RPC retention", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -8,6 +8,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { GuestMessageId, GuestShareId } from "./guestShare.ts";
 
 /**
  * Inline context records: the typed payload behind every composer chip.
@@ -274,9 +275,18 @@ export type ComposerContextRecord = typeof ComposerContextRecord.Type;
 export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
 const COMPOSER_CONTEXT_MAX_SERIALIZED_CHARS = 16_000_000;
 
+export const GuestMessageAttribution = Schema.Struct({
+  guestMessageId: GuestMessageId,
+  name: TrimmedNonEmptyString,
+  text: Schema.String,
+  shareId: GuestShareId,
+});
+export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
+  guest: Schema.optional(GuestMessageAttribution),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

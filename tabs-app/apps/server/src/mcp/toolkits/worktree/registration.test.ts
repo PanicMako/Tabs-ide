@@ -2,6 +2,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -40,6 +41,14 @@ const layerStubServices = Layer.mergeAll(
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
+  Layer.mock(PeerLinks.PeerLinks)({
+    link: () => Effect.die("unused"),
+    pairClient: () => Effect.die("unused"),
+    list: Effect.succeed([]),
+    names: Effect.succeed([]),
+    unlink: () => Effect.die("unused"),
+    resolve: () => Effect.die("unused"),
+  }),
 );
 
 const ToolsListPayload = Schema.fromJsonString(

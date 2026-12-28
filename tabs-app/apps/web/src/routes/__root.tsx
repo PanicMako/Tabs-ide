@@ -85,6 +85,7 @@ import {
   onEnvironmentApiRegistryEvent,
 } from "../connection/environmentApiRegistry";
 import { onManualConnectionRemoved } from "../connection/manualConnections";
+import { startThreadTriageOutbox } from "../connection/threadTriageOutbox";
 import { Details, Summary } from "../components/ui/disclosure";
 import { useT } from "../i18n/I18nProvider";
 
@@ -710,6 +711,7 @@ function EventRouter() {
 
 function RemoteEnvironmentEventRouter() {
   useEffect(() => {
+    const stopThreadTriageOutbox = startThreadTriageOutbox();
     const cleanups = new Map<string, () => void>();
     const unsubscribeRemoved = onManualConnectionRemoved((id) =>
       disconnectEnvironmentApi(id, "forget"),
@@ -718,7 +720,9 @@ function RemoteEnvironmentEventRouter() {
       if (event.type === "disconnected") {
         cleanups.get(event.environmentId)?.();
         cleanups.delete(event.environmentId);
-        removeEnvironmentReadModelFromAtoms(event.environmentId, event.layout);
+        if (!event.reconnecting) {
+          removeEnvironmentReadModelFromAtoms(event.environmentId, event.layout);
+        }
         return;
       }
       if (event.primary || cleanups.has(event.environmentId)) return;
@@ -747,6 +751,7 @@ function RemoteEnvironmentEventRouter() {
     });
 
     return () => {
+      stopThreadTriageOutbox();
       unsubscribeRemoved();
       unsubscribeRegistry();
       for (const cleanup of cleanups.values()) cleanup();

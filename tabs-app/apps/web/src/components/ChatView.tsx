@@ -4,6 +4,11 @@ import {
   appendCodexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
 } from "@tabs/client-runtime/codex-artifact-templates";
+import {
+  resolveThreadHandoffSnapshot,
+  resolveScopedThreadHandoffSnapshot,
+  resolveThreadLinkOriginSnapshot,
+} from "../state/threadHandoff";
 import { compareSemverVersions } from "@tabs/shared/semver";
 import {
   collectProviderUsageLimits,
@@ -42,6 +47,7 @@ import { visibleChatTimeline } from "./chat/visibleChatTimeline";
 import { withoutActiveLimitError, withoutDisabledMcpSignIns } from "../state/turnItemActivities";
 import { WorkspaceAgents, type WorkspaceAgentContext } from "./chat/WorkspaceAgents";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
+import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { MotionEnter } from "./ui/motion-enter";
 import { ensureDraftThreadExists, type DraftThreadCreation } from "../stores/ensureDraftThread";
 import { AgentCliSurface } from "./chat/AgentCliSurface";
@@ -532,12 +538,23 @@ import {
 } from "./chat/composerModelMentions";
 import { composerPullRequestLink, useComposerPullRequests } from "./chat/useComposerPullRequests";
 import { OvermindComposerChip } from "./chat/OvermindComposerChip";
+import { ReadAloudBar } from "./chat/ReadAloudControls";
 import { UltrathinkComposerBanner } from "./chat/UltrathinkComposerBanner";
 import { ComposerPendingApprovalActions } from "./chat/ComposerPendingApprovalActions";
 import { ComposerPendingApprovalPanel } from "./chat/ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./chat/ComposerPendingUserInputPanel";
 import { QuestionAttachmentItem } from "./chat/QuestionAttachmentItem";
 import { ComposerPlanFollowUpBanner } from "./chat/ComposerPlanFollowUpBanner";
+import { HandoffRequestCard } from "./chat/HandoffRequestCard";
+import { GuestShareControls } from "./guest/GuestShareControls";
+import {
+  ThreadHandoffBanner,
+  ThreadHandoffFollower,
+  threadHandoffSendBlockReason,
+} from "./chat/ThreadHandoffBanner";
+import type { ThreadHandoffLiveSnapshot } from "@tabs/contracts";
+import { connectedEnvironmentIds } from "~/connection/environmentApiRegistry";
+import { openLinkedThread } from "~/connection/peerLinks";
 import { TaskListPanel } from "./chat/TaskListPanel";
 import { getComposerProviderState } from "./chat/composerProviderRegistry";
 import { TraitsMenuContent, TraitsPicker } from "./chat/TraitsPicker";
@@ -2908,6 +2925,44 @@ export default function ChatView({
   }, [serverMessages, attachmentPreviewHandoffByMessageId, optimisticUserMessages]);
   const activeEnvironmentId =
     environmentId ?? activeThread?.environmentId ?? EnvironmentId.make("local");
+  const [scopedLiveHandoffSnapshot, setScopedLiveHandoffSnapshot] = useState<{
+    readonly scopeKey: string;
+    readonly snapshot: ThreadHandoffLiveSnapshot;
+  } | null>(null);
+  const handoffScopeKey = JSON.stringify([activeEnvironmentId, activeThreadId]);
+  useEffect(() => {
+    const subscribe = threadApi?.threadHandoff?.subscribe;
+    if (!subscribe || !activeThreadId || !isServerThread) return;
+    let subscribed = true;
+    const unsubscribe = subscribe({ threadId: activeThreadId }, (snapshot) => {
+      if (subscribed) setScopedLiveHandoffSnapshot({ scopeKey: handoffScopeKey, snapshot });
+    });
+    return () => {
+      subscribed = false;
+      unsubscribe();
+    };
+  }, [activeEnvironmentId, activeThreadId, handoffScopeKey, isServerThread, threadApi]);
+  const liveHandoffSnapshot = resolveScopedThreadHandoffSnapshot(
+    scopedLiveHandoffSnapshot,
+    handoffScopeKey,
+    activeThreadId,
+  );
+  const activeThreadHandoff = resolveThreadHandoffSnapshot(
+    liveHandoffSnapshot,
+    serverThread?.handoff,
+  );
+  const activeThreadLinkOrigin = resolveThreadLinkOriginSnapshot(
+    liveHandoffSnapshot,
+    serverThread?.linkOrigin,
+  );
+  const activeHandoffRequests =
+    liveHandoffSnapshot?.requests ??
+    (loadedProjectionKey === projectionKey ? projectionRef.current?.handoffRequests : undefined) ??
+    [];
+  const handoffSendBlockReason = threadHandoffSendBlockReason({
+    handoff: activeThreadHandoff,
+    linkOrigin: activeThreadLinkOrigin,
+  });
   const activeThreadKey = activeThreadId
     ? scopedThreadKey(scopeThreadRef(activeEnvironmentId, activeThreadId))
     : null;
@@ -6981,6 +7036,11 @@ export default function ChatView({
   };
 
   const onSend = async (e?: { preventDefault: () => void }, queued?: QueuedMessage) => {
+    if (handoffSendBlockReason !== null) {
+      e?.preventDefault();
+      toastManager.add({ type: "info", title: handoffSendBlockReason });
+      return false;
+    }
     try {
       const finishing = !queued && finishComposerDictationForSend(freshSessionKey);
       if (!finishing) return await sendMessage(e, queued);
@@ -9727,6 +9787,62 @@ export default function ChatView({
             attachToDraft={(file) => addSurfaceFileToDraft(composerAttachmentLocation, file)}
           />
         ) : null}
+        {activeThreadId ? (
+          <>
+            <ThreadHandoffFollower
+              threadId={activeThreadId}
+              sourceEnvironmentId={activeEnvironmentId}
+              handoff={activeThreadHandoff}
+              connectedEnvironmentIds={
+                new Set(connectedEnvironmentIds() as ReadonlyArray<EnvironmentId>)
+              }
+            />
+            <div className="space-y-2 pb-2">
+              <ThreadHandoffBanner
+                threadId={activeThreadId}
+                environmentId={activeEnvironmentId}
+                handoff={activeThreadHandoff}
+                linkOrigin={activeThreadLinkOrigin}
+                onOpenMovedThread={(target) => {
+                  const isConnected = connectedEnvironmentIds().includes(target.environmentId);
+                  if (isConnected) {
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: {
+                        environmentId: target.environmentId,
+                        threadId: target.threadId,
+                      },
+                    });
+                  } else {
+                    openLinkedThread({
+                      environmentId: target.environmentId,
+                      threadId: target.threadId,
+                      viaEnvironmentId: activeEnvironmentId,
+                    });
+                  }
+                }}
+              />
+              {activeHandoffRequests.map((request) => (
+                <HandoffRequestCard
+                  key={request.id}
+                  request={request}
+                  environmentId={activeEnvironmentId}
+                />
+              ))}
+            </div>
+          </>
+        ) : null}
+        {activeThreadId &&
+        serverThread &&
+        loadedActiveProjection &&
+        isPrimaryEnvironment(activeEnvironmentId) &&
+        threadApi ? (
+          <GuestShareControls
+            threadId={activeThreadId}
+            share={projectionRef.current?.thread.guestShare ?? null}
+            dispatchCommand={(command) => threadApi.orchestration.dispatchCommand(command)}
+          />
+        ) : null}
         {serverThread && (
           <ThreadBackgroundWork
             key={projectionKey}
@@ -9856,7 +9972,12 @@ export default function ChatView({
                 : undefined
             }
             slots={{
-              banner: composerBannerSlot,
+              banner: (
+                <>
+                  {composerBannerSlot}
+                  <ReadAloudBar scopeKey={displayedTimelineKey ?? null} />
+                </>
+              ),
               model: composerModelSlot,
               runtime: composerRuntimeSlot,
               modeAccess: composerModeAccessSlot,
@@ -10244,6 +10365,7 @@ export default function ChatView({
                       paintOnlyDisplayedTimeline ? undefined : streamingAssistantText
                     }
                     onTimelineResize={scheduleStickToBottom}
+                    onManualNavigation={pauseAutoScrollForUserNavigation}
                     htmlPreviewWidth={settings.htmlPreviewWidth}
                     completionDividerBeforeEntryId={
                       paintOnlyDisplayedTimeline ? null : completionDividerBeforeEntryId
@@ -10404,6 +10526,28 @@ export default function ChatView({
               </div>
 
               <div className="relative w-full">
+                <ChildThreadApprovals
+                  parentThreadId={activeThreadId}
+                  environmentId={resolvedEnvironmentId}
+                  onOpenThread={(childThreadId, childEnvironmentId) => {
+                    if (
+                      compact &&
+                      onRequestThread &&
+                      (childEnvironmentId === undefined ||
+                        childEnvironmentId === resolvedEnvironmentId)
+                    ) {
+                      onRequestThread(childThreadId);
+                      return;
+                    }
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: {
+                        environmentId: childEnvironmentId ?? resolvedEnvironmentId,
+                        threadId: childThreadId,
+                      },
+                    });
+                  }}
+                />
                 <div className="w-full">
                   {loadedProjectionKey === projectionKey &&
                   workspaceAgentContext &&

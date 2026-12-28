@@ -238,6 +238,14 @@
     "./voice-input": {
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"
+    },
+    "./handoff-request": {
+      "types": "./src/handoffRequest.ts",
+      "default": "./src/handoffRequest.ts"
+    },
+    "./state/thread-handoff": {
+      "types": "./src/state/threadHandoff.ts",
+      "default": "./src/state/threadHandoff.ts"
     }
   },
   "scripts": {

@@ -260,6 +260,7 @@ export const make = Effect.gen(function* () {
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
       threadSnooze: true,
+      threadTriageReplay: true,
       environmentThemes: true,
       usageLimitSources: true,
       httpUsageLimitSources: true,

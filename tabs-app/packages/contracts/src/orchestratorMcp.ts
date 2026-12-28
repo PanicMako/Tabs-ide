@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   ContextTransferId,
+  EnvironmentId,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -100,6 +101,10 @@ export const OrchestratorMcpTargetOptions = Schema.Union([
 export type OrchestratorMcpTargetOptions = typeof OrchestratorMcpTargetOptions.Type;
 
 export const OrchestratorMcpTarget = Schema.Struct({
+  /** Run the delegated task on this linked environment. */
+  environmentId: Schema.optional(EnvironmentId),
+  /** Required with environmentId unless the destination is discovered by peer capabilities. */
+  projectId: Schema.optional(ProjectId),
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
       description: "Configured provider instance id from orchestrator_capabilities.",
@@ -192,9 +197,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
-export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+const OrchestratorMcpDelegateTaskResultFields = {
   taskId: NodeId,
   childThreadId: ThreadId,
+  remoteChild: Schema.optional(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
+  ),
+  link: Schema.optional(Schema.String),
   childRunId: Schema.NullOr(RunId),
   childNodeId: NodeId,
   status: OrchestratorMcpDelegatedTaskStatus,
@@ -212,8 +221,21 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "True only on that mode=wait call when timeoutMs elapsed. The timeout does not cancel the child. Later task_status reads return false and use status for liveness.",
   }),
-});
+};
+
+/** Result shape for local delegated tasks. Remote scope metadata is additive. */
+export const OrchestratorMcpDelegateTaskResult = Schema.Struct(
+  OrchestratorMcpDelegateTaskResultFields,
+);
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
+
+/** Remote delegated tasks may not have a child thread in this environment. */
+export const OrchestratorMcpRemoteDelegateTaskResult = Schema.Struct({
+  ...OrchestratorMcpDelegateTaskResultFields,
+  childThreadId: Schema.NullOr(ThreadId),
+});
+export type OrchestratorMcpRemoteDelegateTaskResult =
+  typeof OrchestratorMcpRemoteDelegateTaskResult.Type;
 
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,

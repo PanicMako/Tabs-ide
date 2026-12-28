@@ -86,7 +86,19 @@ layer("OrchestrationEventStore", (it) => {
             },
           ],
         });
+        assert.isUndefined(yield* store.shellChangesAfter(replayed!.sequence));
         yield* store.publishCommitted([live!]);
+        assert.deepEqual(yield* store.shellChangesAfter(replayed!.sequence), {
+          throughSequence: live!.sequence,
+          changes: [
+            {
+              threadId,
+              sequence: live!.sequence,
+              subagentSequence: 0,
+              subagentCreatedSequence: 0,
+            },
+          ],
+        });
         assert.deepEqual(yield* pull, [{ sequence: live!.sequence, event: { threadId } }]);
         const durable = yield* store
           .readAgentEvents({ threadId, afterSequence })

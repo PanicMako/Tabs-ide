@@ -2,14 +2,22 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import type { Thread } from "../types";
 import { EMPTY_SIDEBAR_WORKING_THREADS, updateSidebarWorkingThreads } from "./Sidebar.logic";
 
-export function useSidebarWorkingThreads(enabled: boolean, threads: readonly Thread[]) {
-  const [working, setWorking] = useState(EMPTY_SIDEBAR_WORKING_THREADS);
+export function useSidebarWorkingThreads(
+  enabled: boolean,
+  projectKey: string,
+  threads: readonly Thread[],
+) {
+  const [state, setState] = useState({ projectKey, working: EMPTY_SIDEBAR_WORKING_THREADS });
+  // Continuation grace belongs to one project, even if another machine reuses a thread id.
+  const working = state.projectKey === projectKey ? state.working : EMPTY_SIDEBAR_WORKING_THREADS;
   useLayoutEffect(() => {
     const now = Date.now();
-    setWorking((previous) =>
-      enabled ? updateSidebarWorkingThreads(previous, threads, now) : EMPTY_SIDEBAR_WORKING_THREADS,
-    );
-  }, [enabled, threads]);
+    const next = enabled
+      ? updateSidebarWorkingThreads(working, threads, now)
+      : EMPTY_SIDEBAR_WORKING_THREADS;
+    if (state.projectKey !== projectKey || next !== working)
+      setState({ projectKey, working: next });
+  }, [enabled, threads, projectKey, state.projectKey, working]);
 
   useEffect(() => {
     const deadline = Math.min(Infinity, ...working.values());
@@ -17,12 +25,12 @@ export function useSidebarWorkingThreads(enabled: boolean, threads: readonly Thr
     const timer = window.setTimeout(
       () => {
         const now = Date.now();
-        setWorking((previous) => updateSidebarWorkingThreads(previous, threads, now));
+        setState({ projectKey, working: updateSidebarWorkingThreads(working, threads, now) });
       },
       Math.max(0, deadline - Date.now()),
     );
     return () => window.clearTimeout(timer);
-  }, [threads, working]);
+  }, [threads, working, projectKey]);
 
   return working;
 }

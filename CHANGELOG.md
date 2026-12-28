@@ -4,6 +4,14 @@ All notable changes to Tabs IDE will be documented in this file.
 
 ## [Unreleased]
 
+## [v2.18.0] - 2026-12-28
+
+- Move a thread and its workspace changes to a linked machine, then adopt it there to continue working. Delegate tasks to other linked machines and follow progress or questions from the original conversation.
+- Find text across a conversation and jump between messages with the timeline minimap. Read completed responses aloud and keep Markdown readable while responses stream.
+- Organize the agent sidebar around work that needs attention, running threads, and settled threads, with warnings when a connected machine is under memory or CPU pressure.
+- Save named pull request views with their filters, search, and sort order for each project on this device.
+- Guest live links and mobile push notifications are not available in production yet.
+
 ## [v2.17.0] - 2026-12-23
 
 - Organize remote machines and local projects into customer profiles, and switch between them from the tab bar or command palette.

@@ -41,6 +41,17 @@ import {
   NativeComputerError,
 } from "./computerUse.ts";
 import { TESTING_WS_METHODS, TestingRpcs } from "./testingRpc.ts";
+import {
+  ThreadHandoffAdoptInput,
+  ThreadHandoffCancelInput,
+  ThreadHandoffError,
+  ThreadHandoffLiveSnapshot,
+  ThreadHandoffOptionsInput,
+  ThreadHandoffOptionsResult,
+  ThreadHandoffStartInput,
+  ThreadHandoffState,
+  ThreadHandoffSubscribeInput,
+} from "./threadHandoff.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   ChatGptReconnectProfileInput,
@@ -969,6 +980,13 @@ export const WS_METHODS = {
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeBackgroundPolicy: "subscribeBackgroundPolicy",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  // Cross-machine thread handoff methods
+  threadHandoffOptions: "threadHandoff.options",
+  threadHandoffStart: "threadHandoff.start",
+  threadHandoffCancel: "threadHandoff.cancel",
+  threadHandoffAdopt: "threadHandoff.adopt",
+  threadHandoffSubscribe: "threadHandoff.subscribe",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3561,12 +3579,52 @@ export const ThreadFindRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetThreadFindContextRpc,
 ).middleware(RpcScopeAuthorization);
 
+const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
+  payload: ThreadHandoffOptionsInput,
+  success: ThreadHandoffOptionsResult,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
+  payload: ThreadHandoffStartInput,
+  success: ThreadHandoffState,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
+  payload: ThreadHandoffCancelInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
+  payload: ThreadHandoffAdoptInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffSubscribeRpc = Rpc.make(WS_METHODS.threadHandoffSubscribe, {
+  payload: ThreadHandoffSubscribeInput,
+  success: ThreadHandoffLiveSnapshot,
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+export const ThreadHandoffRpcGroup = RpcGroup.make(
+  WsThreadHandoffOptionsRpc,
+  WsThreadHandoffStartRpc,
+  WsThreadHandoffCancelRpc,
+  WsThreadHandoffAdoptRpc,
+  WsThreadHandoffSubscribeRpc,
+).middleware(RpcScopeAuthorization);
+
 export const WsRpcGroup = CoreWsRpcGroup.merge(
   BrowserWorkflowRpcGroup,
   TerminalInputReviewRpcGroup,
   TerminalInputDeclineRpcGroup,
   VcsBranchRpcGroup,
   ThreadFindRpcGroup,
+  ThreadHandoffRpcGroup,
   SourceControlAccountRpcGroup,
   TerminalObservationRpcGroup,
   PreviewControlsRpcGroup,

@@ -16,6 +16,7 @@ import {
   UsageLimitSourceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ApplicationStoredEvent,
 } from "@tabs/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { HostProcessPlatform } from "@tabs/shared/hostProcess";
@@ -47,6 +48,8 @@ import type { SessionCredentialChange } from "./auth/SessionStore.ts";
 import { figmaCanvasJournal } from "./mcp/toolkits/figmaCanvas/journal.ts";
 import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import * as Config from "./config.ts";
+import { makeShellChangeLog } from "./orchestration-v2/ShellChangeLog.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import {
   hasCompatibleOrchestrationProtocol,
@@ -56,9 +59,104 @@ import {
   serveSessionWebSocket,
   SNAPSHOT_EDITOR_DISCOVERY_TIMEOUT,
   shouldUseBoundedThreadSnapshot,
+  subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   withLateEditorConfig,
 } from "./ws.ts";
+
+it.effect.each([
+  { mode: "replay", highWater: 2, payloadBytes: 1, contiguous: true },
+  { mode: "changed rows", highWater: 1_500, payloadBytes: 1, contiguous: true },
+  {
+    mode: "changed rows over the byte budget",
+    highWater: 2,
+    payloadBytes: 9_000_000,
+    contiguous: true,
+  },
+  { mode: "snapshot", highWater: 1_500, payloadBytes: 1, contiguous: false },
+])("resumes a shell with $mode", ({ mode, highWater, payloadBytes, contiguous }) =>
+  Effect.gen(function* () {
+    const Threads = yield* Effect.promise(
+      () => import("./orchestration-v2/ThreadManagementService.ts"),
+    );
+    const Events = yield* Effect.promise(() => import("./persistence/OrchestrationEventStore.ts"));
+    const Projects = yield* Effect.promise(() => import("./orchestration-v2/ProjectStore.ts"));
+    const Project = yield* Effect.promise(() => import("./project/ProjectService.ts"));
+    const Enrichment = yield* Effect.promise(() => import("./project/ProjectEnrichmentService.ts"));
+    const changes = makeShellChangeLog();
+    const projectId = ProjectId.make("removed-project");
+    const event = (sequence: number) =>
+      ({
+        sequence,
+        aggregateKind: "project",
+        aggregateId: projectId,
+        type: "project.deleted",
+      }) as ApplicationStoredEvent;
+    changes.record(
+      Array.from({ length: highWater }, (_, index) => event(index + 1)).filter(
+        (stored) => contiguous || stored.sequence !== 2,
+      ),
+    );
+    const loaded = {
+      deltaReplay: false,
+      snapshot: false,
+      liveAfter: undefined as number | undefined,
+    };
+    const enrichment = yield* PubSub.unbounded<never>();
+    const dependencies = Layer.mergeAll(
+      SqlitePersistence.layerMemory,
+      Layer.mock(Threads.ThreadManagementService)({
+        getShellSnapshot: () =>
+          Effect.sync(() => {
+            loaded.snapshot = true;
+            return {
+              schemaVersion: 1,
+              snapshotSequence: highWater,
+              threads: [],
+              archivedThreads: [],
+            };
+          }),
+      }),
+      Layer.mock(Events.OrchestrationEventStore)({
+        latestApplicationSequence: Effect.succeed(highWater),
+        getReplayStats: () =>
+          Effect.succeed({ eventCount: highWater, rawPayloadBytes: payloadBytes }),
+        shellChangesAfter: (afterSequence) =>
+          Effect.sync(() => changes.changesAfter(afterSequence)),
+        readApplicationEvents: () =>
+          Stream.suspend(() => {
+            loaded.deltaReplay = true;
+            return Stream.make(event(highWater));
+          }),
+        streamProjectedApplicationEvents: ({ afterSequence, project }) =>
+          Stream.suspend(() => {
+            loaded.liveAfter = afterSequence;
+            return Stream.make(project(event(highWater + 1)));
+          }),
+      }),
+      Layer.mock(Projects.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
+      Layer.mock(Project.ProjectService)({}),
+      Layer.mock(Enrichment.ProjectEnrichmentService)({
+        subscribeChanges: PubSub.subscribe(enrichment),
+      }),
+    );
+    const stream = yield* subscribeOrchestrationV2Shell({
+      afterSequence: 0,
+      requestCompletionMarker: true,
+    }).pipe(Effect.provide(dependencies));
+    const items = yield* stream.pipe(Stream.take(3), Stream.runCollect);
+    expect(items).toMatchObject([
+      mode === "snapshot"
+        ? { kind: "snapshot", snapshot: { snapshotSequence: highWater } }
+        : { kind: "project.removed", sequence: highWater, projectId },
+      { kind: "synchronized" },
+      { kind: "project.removed", sequence: highWater + 1, projectId },
+    ]);
+    expect(loaded.deltaReplay).toBe(mode === "replay");
+    expect(loaded.snapshot).toBe(mode === "snapshot");
+    expect(loaded.liveAfter).toBe(highWater);
+  }).pipe(Effect.scoped),
+);
 
 it("accepts only the current orchestration protocol before websocket RPC setup", () => {
   assert.isTrue(

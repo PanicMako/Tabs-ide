@@ -183,6 +183,7 @@ export const PendingRequestTool = Tool.make("t3_pending_request", {
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
     OrchestrationV2DispatchCommandResult,
+    Schema.Struct({ replayed: Schema.Boolean }),
   ]),
 })
   .annotate(Tool.Destructive, true)
@@ -218,6 +219,10 @@ export const PendingRequestRespondTool = Tool.make("t3_pending_request_respond",
   description:
     "Answer a pending user-input request using the existing runtime response command. This cannot approve a permission request.",
   parameters: Schema.Struct({ ...requestTarget, answers: ProviderUserInputAnswers }),
+  success: Schema.Union([
+    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({ replayed: Schema.Boolean }),
+  ]),
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);

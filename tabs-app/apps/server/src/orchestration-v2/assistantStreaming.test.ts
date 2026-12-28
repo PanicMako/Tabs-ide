@@ -62,6 +62,19 @@ describe("V2 assistant streaming", () => {
     const final = message("First word, still no paragraph.", false);
     expect(filter(final, 51)).toBe(final);
   });
+  it("can check whether an update is held without changing its delivery deadline", () => {
+    const filter = makeAssistantStreamingFilter("token", 1_000);
+    const first = message("First");
+    const second = message("First word");
+    expect(filter.holds(first, 0)).toBe(false);
+    expect(filter(first, 0)).toBe(first);
+    expect(filter.holds(second, 10)).toBe(true);
+    expect(filter.nextIdleFlushAt()).toBeNull();
+    expect(filter(second, 10)).toBeNull();
+    expect(filter.nextIdleFlushAt()).toBe(1_010);
+    expect(filter.holds(second, 50)).toBe(false);
+    expect(filter.holds(message("Final", false), 11)).toBe(false);
+  });
   it("delivers completed paragraphs, coalesces rapid updates, and flushes final text", () => {
     const filter = makeAssistantStreamingFilter("paragraph");
     expect(filter(message("First"), 0)).toBeNull();

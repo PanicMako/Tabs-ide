@@ -105,13 +105,12 @@ export function makeAssistantStreamingFilter(
 ) {
   const delivered = new Map<string, { text: string; at: number }>();
   const held = new Map<string, { event: ProviderAdapterV2Event; dueAt: number }>();
+  const holdsNode = (event: ProviderAdapterV2Event) =>
+    event.type === "node.updated" &&
+    event.node.kind === "assistant_message" &&
+    event.node.status === "running";
   const filter = (event: ProviderAdapterV2Event, now: number): ProviderAdapterV2Event | null => {
-    if (
-      event.type === "node.updated" &&
-      event.node.kind === "assistant_message" &&
-      event.node.status === "running"
-    )
-      return null;
+    if (holdsNode(event)) return null;
     const message = streamedMessage(event);
     if (!message) return event;
     const key = `${event.type}:${message.id}`;
@@ -148,6 +147,16 @@ export function makeAssistantStreamingFilter(
     return withText(event, ready);
   };
   return Object.assign(filter, {
+    /** Cheap, read-only hint to keep updates that will write nothing out of a transaction. */
+    holds: (event: ProviderAdapterV2Event, now: number): boolean => {
+      if (holdsNode(event)) return true;
+      const message = streamedMessage(event);
+      if (message === null || !message.streaming) return false;
+      if (mode === "turn") return true;
+      const previous = delivered.get(`${event.type}:${message.id}`);
+      if (mode === "token" && (!message.text || message.text === previous?.text)) return true;
+      return previous !== undefined && now - previous.at < (mode === "token" ? 50 : 400);
+    },
     /** The earliest time a held snapshot comes due, or null when nothing is held. */
     nextIdleFlushAt: (): number | null => {
       let next: number | null = null;

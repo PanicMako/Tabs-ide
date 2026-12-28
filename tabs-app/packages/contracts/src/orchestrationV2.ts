@@ -21,6 +21,7 @@ import {
   ContextHandoffId,
   ContextTransferId,
   EventId,
+  EnvironmentId,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -45,6 +46,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { GuestMessageId, GuestShareId, ThreadGuestShare } from "./guestShare.ts";
 import {
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetFullThreadDiffResult,
@@ -63,6 +65,11 @@ import {
   ThreadPullRequestWatch,
 } from "./threadPullRequest.ts";
 import { IssueLink, IssueRef } from "./issue.ts";
+import {
+  ThreadHandoffRequestRecord,
+  ThreadHandoffState,
+  ThreadLinkOrigin,
+} from "./threadHandoff.ts";
 import {
   ProviderApprovalDecision,
   ProviderApprovalOption,
@@ -469,6 +476,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -501,6 +509,9 @@ export const OrchestrationV2AppThread = Schema.Struct({
       }),
     ),
   ),
+  handoff: Schema.optionalKey(ThreadHandoffState),
+  guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
+  linkOrigin: Schema.optionalKey(ThreadLinkOrigin),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
@@ -796,6 +807,19 @@ export const OrchestrationV2SubagentWorkflow = Schema.Struct({
 });
 export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWorkflow.Type;
 
+/** Where an app-owned delegated task runs when its child is hosted by a linked environment. */
+export const OrchestrationV2RemoteTaskChild = Schema.Struct({
+  environmentId: EnvironmentId,
+  /** Absent between durable reservation and verification of the destination response. */
+  threadId: Schema.optional(ThreadId),
+  label: Schema.String,
+  title: Schema.optional(Schema.String),
+  runId: Schema.optional(RunId),
+  stoppedThere: Schema.optional(Schema.Boolean),
+  stopCount: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   bodySourceSequence: Schema.optionalKey(NonNegativeInt),
   promptOmitted: DedupedBodyMarker,
@@ -810,6 +834,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
+  remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+  remoteResultRunId: Schema.optional(RunId),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -1861,6 +1887,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
+      "thread.guest-share-updated",
     ]),
     payload: OrchestrationV2AppThread,
   }),
@@ -1996,6 +2023,7 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
       item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
     })),
   ),
+  handoffRequests: Schema.optionalKey(Schema.Array(ThreadHandoffRequestRecord)),
   updatedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
@@ -2118,6 +2146,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
       }),
     ),
   ),
+  handoff: Schema.optionalKey(ThreadHandoffState),
+  linkOrigin: Schema.optionalKey(ThreadLinkOrigin),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
@@ -2255,6 +2285,7 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
@@ -2765,6 +2796,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
+      "thread.guest-share-updated",
     ]),
     payload: OrchestrationV2AppThreadJson,
   }),
@@ -2917,6 +2949,17 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
   }),
   Schema.Struct({
+    type: Schema.Literal("thread.guest-share.close"),
+    commandId: CommandId,
+    threadId: ThreadId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-message.dismiss"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    guestMessageId: GuestMessageId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.unarchive"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -2931,6 +2974,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     settledAt: Schema.optional(Schema.DateTimeUtc),
+    expectedSnapshotSequence: Schema.optionalKey(NonNegativeInt),
   }),
   /**
    * Server-internal settlement (#8600): dispatched by the settlement sweep,
@@ -2956,6 +3000,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     snoozedUntil: IsoDateTime,
+    expectedSnapshotSequence: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.unsnooze"),
@@ -3153,6 +3198,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     text: Schema.String,
+    /** Owner approval of one pending guest message; the server supplies its text and attribution. */
+    guestMessageId: Schema.optional(GuestMessageId),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     scheduledFor: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3402,6 +3449,72 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
  * send them.
  */
 const OrchestrationV2InternalCommand = Schema.Union([
+  /** Reserve an app-owned parent task before starting work on a linked environment. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.reserve"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    parentRunId: RunId,
+    parentNodeId: NodeId,
+    task: TrimmedNonEmptyString,
+    title: Schema.optional(TrimmedNonEmptyString),
+    driver: ProviderDriverKind,
+    modelSelection: ModelSelection,
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+  }),
+  /** Bind only the destination thread returned by the authenticated scoped create route. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.bind"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    environmentId: EnvironmentId,
+    childThreadId: ThreadId,
+    label: Schema.String,
+  }),
+  /** Apply a lifecycle report only to the reserved child in the stated environment. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.update"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    environmentId: EnvironmentId,
+    childThreadId: ThreadId,
+    status: Schema.Literals([
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+    ]),
+    result: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-share.open"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    host: TrimmedNonEmptyString,
+    expiresAt: IsoDateTime,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-share.redeem"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    guestName: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-message.submit"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    guestMessageId: GuestMessageId,
+    text: Schema.String,
+  }),
   Schema.Struct({
     type: Schema.Literal("subagent.stop"),
     commandId: CommandId,

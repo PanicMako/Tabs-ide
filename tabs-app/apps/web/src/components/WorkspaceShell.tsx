@@ -147,7 +147,24 @@ import {
   parseLoopbackUrlPort,
 } from "../browser/browserTargetResolver";
 import { connectedEnvironmentApi } from "../connection/environmentApiRegistry";
-import { preloadThreadProjection } from "../connection/threadProjectionSubscriptions";
+import {
+  assignGroup,
+  emptyGroups,
+  groupForThread,
+  GroupPreferences,
+  organizeRows,
+  selectRows,
+  type Selection as RowSelection,
+} from "./agents/sidebarOrganization";
+import {
+  pendingThreadTriagesAtom,
+  pendingThreadTriageKey,
+  queueThreadTriageIfOffline,
+  cancelQueuedThreadTriage,
+} from "../connection/threadTriageOutbox";
+import { SidebarTriageDropTargets } from "./agents/SidebarTriageDropTargets";
+import { SidebarHostPressure } from "./agents/SidebarHostPressure";
+import { useThreadIntentPrefetch } from "./agents/useThreadIntentPrefetch";
 import { threadFindNavigationState } from "../lib/threadFindNavigation";
 import { useThreadHistorySearch } from "../hooks/useThreadHistorySearch";
 import { useDiscoveredPortsState } from "../portDiscoveryState";
@@ -165,11 +182,15 @@ import {
 } from "~/state/scopedStateStore";
 import { agentsLayoutActions } from "../state/agentsLayout";
 import {
+  ACTIVE_THREAD_DRAG_MIME,
   AGENT_THREAD_DRAG_MIME,
   PINNED_THREAD_DRAG_MIME,
+  parseAgentThreadDrag,
   serializeAgentThreadDrag,
   setActiveAgentDrag,
   clearActiveAgentDrag,
+  validateAgentDragPayload,
+  type AgentThreadDragPayload,
 } from "./agents/agentDragPayload";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -196,6 +217,9 @@ import { SettingsLoadingState } from "./settings/SettingsLoadingState";
 import { IssuesDialog } from "./issues/IssuesDialog";
 import { LinkedThreadsHost } from "./chat/LinkedThreadsHost";
 import { PeerThreadShareDialog } from "./chat/PeerThreadShareDialog";
+import { ThreadHandoffDialog } from "./chat/ThreadHandoffDialog";
+import { openThreadHandoffDialog } from "../state/threadHandoff";
+import { linkOriginIsFenced, threadCanStartHandoff } from "@tabs/shared/threadHandoff";
 import { issueAgentPrompt, issueRef } from "./issues/issueLogic";
 import { threadIssueIdentity, threadIssueLinksOf } from "@tabs/shared/threadIssueLinks";
 import { matchesIssueTracker, registerIssueLinkHost, resolveIssueLink } from "../lib/openIssueLink";
@@ -272,6 +296,7 @@ import {
 } from "lucide-react";
 import {
   Activity,
+  memo,
   Fragment,
   type ReactNode,
   useContext,
@@ -493,9 +518,22 @@ import { NotificationHistoryPanel } from "./NotificationHistoryPanel";
 import { threadsForProject } from "../lib/projectThreadIndex";
 import { resolveTabActivityIndicator } from "../lib/tabActivityIndicator";
 import { WorkspaceProjectFavicon } from "./ProjectFavicon";
-import { isSnoozed, isSettled } from "../state/threadLifecycle";
-import { resolveSnoozePresets } from "../state/snoozePresets";
-import { planPinnedMove, planPinnedReorder, sortPinnedThreads } from "../state/pinnedThreadOrder";
+import {
+  INDEFINITE_SNOOZE_UNTIL,
+  isSnoozed,
+  isSettled,
+  threadWokeAt,
+} from "../state/threadLifecycle";
+import { resolveSnoozePresets, selectedSnoozeTime } from "../state/snoozePresets";
+import {
+  activeOrderKeyAt,
+  activeThreadSortKey,
+  planActiveTierReorder,
+  planPinnedMove,
+  planPinnedReorder,
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreads,
+} from "../state/pinnedThreadOrder";
 // Lazy: ChatView pulls in heavy markdown/syntax-highlight deps (react-markdown,
 // @pierre/diffs). It is only needed when the Agents tab or the Code-tab AI side
 // chat is actually opened, so keep it out of the always-loaded shell bundle.
@@ -556,6 +594,7 @@ import { BrowserPlanetIcon } from "./BrowserPlanetIcon";
 import { AssistantBubbleIcon } from "./AssistantBubbleIcon";
 import { SidebarSquircleIcon } from "./SidebarSquircleIcon";
 import { useAgentsSidebarLayout } from "./useAgentsSidebarLayout";
+import { SettledThreadAge, useSnoozeWakeClock } from "./sidebarClock";
 import { useSidebarWorkingThreads } from "./useSidebarWorkingThreads";
 import { NewThreadComposeIcon } from "./NewThreadComposeIcon";
 import { CodeHeaderBar } from "./code/CodeHeaderBar";
@@ -1920,7 +1959,10 @@ function deriveThreadAttention(thread: Thread): {
   const state = thread.latestTurn?.state;
   const sessionStatus = thread.session?.status;
 
-  if (state === "running" || sessionStatus === "running") {
+  if (thread.sidebarWork?.needsAttention) {
+    return { tone: state === "error" || sessionStatus === "error" ? "red" : "amber", spin: false };
+  }
+  if (thread.sidebarWork?.running ?? (state === "running" || sessionStatus === "running")) {
     return { tone: "pulse", spin: true };
   }
   if (state === "error" || sessionStatus === "error") {
@@ -1974,6 +2016,1095 @@ const threadWakeTimeFormat = new Intl.DateTimeFormat(undefined, {
 const threadLastWorkedFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
+});
+
+// Base UI mounts popup children on demand. Keep inspector formatting and menu construction
+// (especially the locale-dependent snooze presets) out of every closed row's render.
+function ThreadPopupContent({ children }: { children: () => ReactNode }) {
+  return children();
+}
+
+// Event handlers read the latest committed actions. Only display inputs invalidate sibling rows.
+interface AgentsRowActions {
+  selectRows: (id: ThreadId, range: boolean) => void;
+  beginGroup: (ids: ThreadId[], name?: string) => void;
+  selectThread: (id: ThreadId) => void;
+  toggleParentCollapsed: (id: string) => void;
+  startRename: (thread: Thread) => void;
+  commitRename: (thread: Thread, title: string, original: string) => Promise<void>;
+  cancelRename: () => void;
+  setRenamingTitle: (title: string) => void;
+  setDraggedPinnedThreadId: (id: ThreadId | null) => void;
+  draggedPinnedThreadId: ThreadId | null;
+  dropPinnedThread: (id: ThreadId) => Promise<void>;
+  setDraggedActiveThread: (payload: AgentThreadDragPayload | null) => void;
+  canDropActiveThread: (target: Thread) => boolean;
+  dropActiveThread: (
+    target: Thread,
+    placement: "before" | "after",
+    event: React.DragEvent,
+  ) => Promise<void>;
+  setOpenThreadMenuId: (id: ThreadId | null) => void;
+  dispatchLifecycle: (
+    thread: Thread,
+    action: "pin" | "settle" | "snooze",
+    until?: string,
+  ) => Promise<void>;
+  movePinnedThread: (thread: Thread, direction: "up" | "down") => Promise<void>;
+  moveActiveThread: (thread: Thread, direction: "up" | "down") => Promise<void>;
+  toggleAutoSettle: (thread: Thread) => Promise<void>;
+  copyConversationLink: (value: string, context: void) => void;
+  setShareThreadId: (id: ThreadId) => void;
+  resetPromotion: () => void;
+  setThreadToPromote: (thread: Thread) => void;
+  setThreadPendingDelete: (thread: Thread) => void;
+  onOpenThreadToSide: ((id: ThreadId) => void) | undefined;
+  onArchiveThread: (thread: Thread) => void | Promise<void>;
+  onUnarchiveThread: (thread: Thread) => void | Promise<void>;
+}
+
+const AgentsThreadRow = memo(function AgentsThreadRow({
+  cachedBranch,
+  selected,
+  groupName,
+  thread,
+  section,
+  first,
+  depth,
+  lastChild,
+  active,
+  projectFolderLayout,
+  inProjectFolder,
+  multiline,
+  rowIndent,
+  helperLabel,
+  waitingHelpers,
+  deviceSharingAvailable,
+  scratchRoot,
+  remoteMachineLabel,
+  collapsed,
+  snoozePresets,
+  renamingInputRef,
+  renamingCommittedRef,
+  canBlurCommitRef,
+  actions,
+  project,
+  childCount,
+  childrenCollapsed,
+  snoozedCount,
+  familyBar,
+  railLit,
+  elbowLit,
+  folderAgent,
+  folderPr,
+  folderBranch,
+  isRenaming,
+  renamingTitle,
+  menuOpen,
+  threadIsSnoozed,
+  activeReorderEnabled,
+  canMoveActiveUp,
+  canMoveActiveDown,
+}: {
+  thread: Thread;
+  project: Project;
+  section: string;
+  cachedBranch: string | null | undefined;
+  selected: boolean;
+  groupName: string | undefined;
+  first: boolean;
+  depth: number;
+  lastChild: boolean;
+  active: boolean;
+  projectFolderLayout: boolean;
+  inProjectFolder: boolean;
+  multiline: boolean;
+  rowIndent: number;
+  helperLabel: string | null;
+  waitingHelpers: number;
+  deviceSharingAvailable: boolean;
+  scratchRoot: string | null | undefined;
+  remoteMachineLabel: string | null;
+  collapsed: boolean;
+  snoozePresets: Parameters<typeof resolveSnoozePresets>[1];
+  renamingInputRef: React.RefObject<HTMLInputElement | null>;
+  renamingCommittedRef: React.RefObject<boolean>;
+  canBlurCommitRef: React.RefObject<boolean>;
+  actions: React.RefObject<AgentsRowActions>;
+  childCount: number;
+  childrenCollapsed: boolean;
+  snoozedCount: number;
+  familyBar: boolean;
+  railLit: boolean;
+  elbowLit: boolean;
+  folderAgent: string | undefined;
+  folderPr: string | null | undefined;
+  folderBranch: string | null | undefined;
+  isRenaming: boolean;
+  renamingTitle: string;
+  menuOpen: boolean;
+  threadIsSnoozed: boolean;
+  activeReorderEnabled: boolean;
+  canMoveActiveUp: boolean;
+  canMoveActiveDown: boolean;
+}) {
+  const t = useT();
+  const [activeDropPlacement, setActiveDropPlacement] = useState<"before" | "after" | null>(null);
+  const prefetch = useThreadIntentPrefetch(
+    thread.environmentId ?? project.environmentId,
+    thread.id,
+    active,
+  );
+  const isArchived = thread.archivedAt !== null;
+  const lifecycleEntry = thread;
+
+  const threadIsSettled = isSettled(thread, thread.updatedAt ?? thread.createdAt);
+  const attention = deriveThreadAttention(thread);
+  const indefinite = lifecycleEntry.snoozedUntil === INDEFINITE_SNOOZE_UNTIL;
+  const wakeLabel =
+    lifecycleEntry.snoozedUntil == null || indefinite
+      ? null
+      : threadWakeTimeFormat.format(new Date(lifecycleEntry.snoozedUntil));
+  // Nested threads follow the lead's position but keep their own state and actions.
+  const accessibleState = isArchived
+    ? "archived"
+    : threadIsSnoozed
+      ? indefinite
+        ? "snoozed indefinitely"
+        : `snoozed until ${wakeLabel ?? "later"}`
+      : threadIsSettled
+        ? "settled"
+        : attention?.spin
+          ? "working"
+          : attention
+            ? "needs attention"
+            : lifecycleEntry.pinnedAt
+              ? "pinned"
+              : "active";
+  const accessibleRowLabel = [
+    thread.title,
+    accessibleState,
+    project.name,
+    remoteMachineLabel,
+    folderBranch,
+    folderPr,
+    folderAgent,
+    inProjectFolder && helperLabel,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const threadInspector = (
+    <ThreadPopupContent>
+      {() => {
+        const lastWorkedDate = new Date(thread.updatedAt ?? thread.createdAt);
+        const lastWorkedLabel = Number.isNaN(lastWorkedDate.getTime())
+          ? "Unknown"
+          : threadLastWorkedFormat.format(lastWorkedDate);
+        return (
+          <div className="space-y-2 text-xs">
+            <div className="flex items-start justify-between gap-3 border-b border-border/50 pb-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-foreground shadow-sm">
+                  <ProviderIcon
+                    instanceId={thread.modelSelection.instanceId}
+                    provider={thread.session?.provider}
+                    className="size-4"
+                  />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold leading-5 text-foreground">
+                    {overmindDisplayTitle(thread.title)}
+                  </span>
+                  <span className="block truncate text-[10px] text-muted-foreground/70">
+                    {thread.modelSelection.instanceId} · {thread.modelSelection.model}
+                  </span>
+                </span>
+              </div>
+              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
+                {accessibleState}
+              </span>
+            </div>
+            <WorkspaceThreadCheckout
+              cwd={thread.worktreePath ?? project.cwd}
+              environmentId={thread.environmentId ?? project.environmentId}
+              worktree={thread.worktreePath !== null}
+              taskBranch={thread.branch}
+              cachedBranch={thread.worktreePath ? thread.branch : cachedBranch}
+            />
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <FolderSearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="truncate">{project.name}</span>
+            </p>
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <HistoryIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="truncate">Last worked {lastWorkedLabel}</span>
+            </p>
+            {thread.branch && (
+              <p className="flex items-center gap-2 text-muted-foreground">
+                <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="truncate">Thread branch: {thread.branch}</span>
+              </p>
+            )}
+            <p className="flex items-center gap-2 text-muted-foreground">
+              <MonitorIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="truncate">{thread.worktreePath ?? project.cwd}</span>
+            </p>
+            <p className="truncate text-muted-foreground/70">
+              {remoteMachineLabel ?? t("Local workspace")} · {thread.runtimeMode}
+            </p>
+            {threadIsSnoozed && wakeLabel && (
+              <div className="flex items-center gap-2 rounded-[calc(var(--radius-surface)-12px)] border border-blue-500/25 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-700 dark:text-blue-300">
+                <Clock3Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>Wakes automatically at {wakeLabel}</span>
+              </div>
+            )}
+          </div>
+        );
+      }}
+    </ThreadPopupContent>
+  );
+
+  return (
+    <Fragment key={`${section}:${thread.id}`}>
+      {!collapsed && first && section === "pinned" && (
+        <div className="flex items-center gap-2 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/55">
+          <PinIcon aria-hidden="true" className="size-3" />
+          Pinned
+        </div>
+      )}
+      {!collapsed && !projectFolderLayout && first && section === "snoozed" && (
+        <div className="mt-2 flex w-full items-center gap-2 border-t border-border/40 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/55">
+          <Clock3Icon aria-hidden="true" className="size-3.5" />
+          <span>Snoozed</span>
+          <span className="text-muted-foreground/45">{snoozedCount}</span>
+        </div>
+      )}
+      <div
+        draggable={true}
+        onDragStart={(event) => {
+          const envId =
+            thread.environmentId ??
+            project.environmentId ??
+            (getPrimaryEnvironmentId()
+              ? EnvironmentId.makeUnsafe(getPrimaryEnvironmentId()!)
+              : EnvironmentId.makeUnsafe("primary"));
+          const payload: AgentThreadDragPayload = {
+            type: "tabs:agent-thread",
+            environmentId: envId,
+            projectId: thread.projectId,
+            threadId: thread.id,
+          };
+          if (section === "pinned") {
+            actions.current.setDraggedPinnedThreadId(thread.id);
+            event.dataTransfer.setData(PINNED_THREAD_DRAG_MIME, thread.id);
+          } else if (section === "active" && depth === 0 && activeReorderEnabled) {
+            actions.current.setDraggedActiveThread(payload);
+            event.dataTransfer.setData(ACTIVE_THREAD_DRAG_MIME, thread.id);
+          }
+          event.dataTransfer.setData(AGENT_THREAD_DRAG_MIME, serializeAgentThreadDrag(payload));
+          event.dataTransfer.effectAllowed = "copyMove";
+          setActiveAgentDrag(payload);
+        }}
+        onDragEnd={() => {
+          setActiveDropPlacement(null);
+          actions.current.setDraggedPinnedThreadId(null);
+          actions.current.setDraggedActiveThread(null);
+          clearActiveAgentDrag();
+        }}
+        onDragOver={(event) => {
+          if (section === "pinned" && actions.current.draggedPinnedThreadId !== null) {
+            event.preventDefault();
+            return;
+          }
+          if (
+            section === "active" &&
+            depth === 0 &&
+            activeReorderEnabled &&
+            actions.current.canDropActiveThread(thread)
+          ) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            const rect = event.currentTarget.getBoundingClientRect();
+            const placement =
+              event.clientY >= rect.top &&
+              event.clientY <= rect.bottom &&
+              event.clientY >= rect.top + rect.height / 2
+                ? "after"
+                : "before";
+            setActiveDropPlacement((current) => (current === placement ? current : placement));
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setActiveDropPlacement(null);
+          }
+        }}
+        onDrop={(event) => {
+          if (section === "pinned" && actions.current.draggedPinnedThreadId !== null) {
+            event.preventDefault();
+            void actions.current.dropPinnedThread(thread.id);
+            return;
+          }
+          if (
+            section !== "active" ||
+            depth !== 0 ||
+            !activeReorderEnabled ||
+            !actions.current.canDropActiveThread(thread)
+          ) {
+            return;
+          }
+          const rect = event.currentTarget.getBoundingClientRect();
+          const placement =
+            event.clientY >= rect.top &&
+            event.clientY <= rect.bottom &&
+            event.clientY >= rect.top + rect.height / 2
+              ? "after"
+              : "before";
+          setActiveDropPlacement(null);
+          event.preventDefault();
+          event.stopPropagation();
+          void actions.current.dropActiveThread(thread, placement, event);
+        }}
+        data-sidebar-folder-row={
+          inProjectFolder ? (multiline ? "multiline" : "compact") : undefined
+        }
+        style={rowIndent > 0 && !collapsed ? { marginLeft: `${rowIndent}px` } : undefined}
+        className={cn(
+          "group relative flex items-center rounded-lg transition duration-150",
+          collapsed ? "justify-center" : "",
+          selected ? "bg-accent text-foreground" : "bg-transparent hover:bg-accent/30",
+          !collapsed && section === "settled" && "opacity-75",
+          activeDropPlacement === "before" &&
+            "before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-px before:bg-foreground/50",
+          activeDropPlacement === "after" &&
+            "after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-foreground/50",
+        )}
+      >
+        {/* Single tall left line marks the open thread; the row itself stays unfilled. */}
+        {depth > 0 && !collapsed && (
+          <ThreadTreeGuide
+            last={lastChild}
+            railLit={railLit}
+            branchLit={elbowLit}
+            branchY={inProjectFolder ? (multiline ? 12 : 16) : THREAD_TREE_TITLE_CENTER_PX}
+          />
+        )}
+        {/* An open nested thread keeps the bar on its family's top thread; its own row is marked by the lit guide. */}
+        {!collapsed && ((active && depth === 0) || familyBar) && (
+          <span
+            className={cn(
+              "absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full",
+              active ? "bg-foreground" : "bg-foreground/55",
+            )}
+          />
+        )}
+        {collapsed ? (
+          // ── Icon-rail: provider logo chip + tooltip matching prototype ──
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={`${thread.title}, ${accessibleState}, ${project.name}`}
+                  {...prefetch}
+                  onClick={(event) => {
+                    if (event.altKey || event.metaKey || event.ctrlKey) {
+                      actions.current.onOpenThreadToSide?.(thread.id);
+                      return;
+                    }
+                    actions.current.selectThread(thread.id);
+                  }}
+                  className={cn(
+                    "relative flex size-9 items-center justify-center rounded-lg transition-colors",
+                    active
+                      ? "text-foreground"
+                      : "text-muted-foreground/60 hover:bg-accent/40 hover:text-foreground",
+                  )}
+                />
+              }
+            >
+              {active && (
+                <span className="absolute -left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-foreground" />
+              )}
+              <span
+                aria-hidden="true"
+                className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-muted/35 text-muted-foreground"
+              >
+                <ProviderIcon
+                  instanceId={thread.modelSelection.instanceId}
+                  provider={thread.session?.provider}
+                  className="size-4"
+                />
+              </span>
+              {/* ── Status dot badge (only for active attention like running/error/interrupted) ── */}
+              {(() => {
+                if (!attention) return null;
+                return (
+                  <span className="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-background border border-border/40">
+                    {attention.spin ? (
+                      <Spinner className="size-2.5 text-foreground" />
+                    ) : (
+                      <span
+                        className={cn(
+                          "size-2 rounded-full",
+                          attention.tone === "red"
+                            ? "bg-red-400"
+                            : attention.tone === "amber"
+                              ? "bg-amber-400"
+                              : "bg-primary",
+                        )}
+                      />
+                    )}
+                  </span>
+                );
+              })()}
+            </TooltipTrigger>
+            <TooltipPopup side="right" align="start" className="w-72 p-3">
+              {threadInspector}
+            </TooltipPopup>
+          </Tooltip>
+        ) : (
+          // ── Full expanded row matching prototype ──
+          <>
+            {isRenaming ? (
+              <div
+                className={cn(
+                  "min-w-0 flex-1 text-left",
+                  section === "settled" ? "px-1.5 py-1" : "px-1.5 py-1.5",
+                )}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <div className="group/rename-capsule relative flex items-center w-full rounded-lg border border-primary/40 bg-zinc-900/90 shadow-sm ring-1 ring-primary/30 transition-all focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 pl-2 pr-1 py-0.5 gap-1.5">
+                  {section === "pinned" && (
+                    <PinIcon
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-muted-foreground/55"
+                    />
+                  )}
+                  {(section === "settled" || section === "snoozed") && (
+                    <AssistantBubbleIcon className="size-3.5 shrink-0 text-muted-foreground/50" />
+                  )}
+                  <input
+                    ref={renamingInputRef}
+                    type="text"
+                    value={renamingTitle}
+                    onChange={(event) => actions.current.setRenamingTitle(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        renamingCommittedRef.current = true;
+                        void actions.current.commitRename(thread, renamingTitle, thread.title);
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        renamingCommittedRef.current = true;
+                        actions.current.cancelRename();
+                      }
+                    }}
+                    onBlur={() => {
+                      if (canBlurCommitRef.current && !renamingCommittedRef.current) {
+                        void actions.current.commitRename(thread, renamingTitle, thread.title);
+                      }
+                    }}
+                    onClick={(event) => event.stopPropagation()}
+                    aria-label={t("Rename thread")}
+                    className="h-6 w-full min-w-0 flex-1 bg-transparent border-none p-0 text-xs font-semibold text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-0"
+                  />
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        renamingCommittedRef.current = true;
+                        actions.current.cancelRename();
+                      }}
+                      aria-label={t("Cancel rename")}
+                      title={t("Cancel (Esc)")}
+                      className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
+                    >
+                      <XIcon className="size-3 stroke-[2.5]" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={renamingTitle.trim().length === 0}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        renamingCommittedRef.current = true;
+                        void actions.current.commitRename(thread, renamingTitle, thread.title);
+                      }}
+                      aria-label={t("Confirm rename")}
+                      title={t("Save (Enter)")}
+                      className={cn(
+                        "flex size-5 items-center justify-center rounded-md transition active:scale-95 cursor-pointer",
+                        renamingTitle.trim().length === 0
+                          ? "opacity-30 cursor-not-allowed text-muted-foreground"
+                          : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
+                      )}
+                    >
+                      <CheckIcon className="size-3 stroke-[2.5]" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      {...prefetch}
+                      aria-pressed={selected}
+                      onClick={(event) => {
+                        if (!isArchived && event.shiftKey && !event.altKey) {
+                          actions.current.selectRows(thread.id, !event.metaKey && !event.ctrlKey);
+                          return;
+                        }
+                        if (event.altKey || event.metaKey || event.ctrlKey) {
+                          actions.current.onOpenThreadToSide?.(thread.id);
+                          return;
+                        }
+                        actions.current.selectThread(thread.id);
+                      }}
+                      onDoubleClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        actions.current.startRename(thread);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "F2") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          actions.current.startRename(thread);
+                        }
+                      }}
+                      className={cn(
+                        "min-w-0 flex-1 text-left",
+                        inProjectFolder
+                          ? "min-h-8 px-2.5 py-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                          : section === "settled"
+                            ? "px-2.5 py-1.5"
+                            : "px-2.5 py-2",
+                      )}
+                      aria-current={active ? "page" : undefined}
+                      aria-label={accessibleRowLabel}
+                    />
+                  }
+                >
+                  <div className="flex items-center gap-2">
+                    {section === "pinned" && (
+                      <PinIcon
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-muted-foreground/55"
+                      />
+                    )}
+                    {(section === "settled" || section === "snoozed") && (
+                      <AssistantBubbleIcon className="size-3.5 shrink-0 text-muted-foreground/50" />
+                    )}
+                    {/* Status dot or spinner for active attention */}
+                    {(() => {
+                      if (!attention) return null;
+                      if (attention.spin) {
+                        return <Spinner className="size-3 shrink-0 text-foreground" />;
+                      }
+                      return (
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            attention.tone === "red"
+                              ? "bg-red-400"
+                              : attention.tone === "amber"
+                                ? "bg-amber-400"
+                                : "bg-primary",
+                          )}
+                        />
+                      );
+                    })()}
+                    <div
+                      onDoubleClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        actions.current.startRename(thread);
+                      }}
+                      className={cn(
+                        "truncate text-sm font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
+                        inProjectFolder ? "text-xs" : "text-sm",
+                        active
+                          ? "text-foreground font-semibold"
+                          : isArchived
+                            ? "text-muted-foreground/40"
+                            : "text-muted-foreground/60 group-hover:text-foreground",
+                      )}
+                    >
+                      {overmindDisplayTitle(thread.title)}
+                    </div>
+                    {inProjectFolder && helperLabel && (
+                      <span
+                        aria-hidden="true"
+                        title={helperLabel}
+                        className="shrink-0 text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+                      >
+                        <BotIcon className="size-3.5" />
+                      </span>
+                    )}
+                    {childCount > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="shrink-0 text-muted-foreground/50 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+                      >
+                        {childrenCollapsed ? (
+                          <ChevronRightIcon className="size-3.5" />
+                        ) : (
+                          <ChevronDownIcon className="size-3.5" />
+                        )}
+                      </span>
+                    )}
+                    {section === "settled" && (
+                      <span className="shrink-0 text-[11px] font-normal text-muted-foreground/45 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+                        <SettledThreadAge timestamp={thread.updatedAt ?? thread.createdAt} />
+                      </span>
+                    )}
+                  </div>
+                  {multiline && (
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pr-2 text-[11px] leading-4 text-muted-foreground group-hover:pr-[170px] group-focus-within:pr-[170px]">
+                      {folderBranch && (
+                        <>
+                          <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+                          <span className="truncate" title={folderBranch}>
+                            {folderBranch}
+                          </span>
+                        </>
+                      )}
+                      {folderPr && <span className="shrink-0">{folderPr}</span>}
+                      <span className="max-w-[45%] shrink-0 truncate" title={folderAgent}>
+                        {folderAgent}
+                      </span>
+                    </div>
+                  )}
+                  {!inProjectFolder && section !== "settled" && (
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/55 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px] transition-all">
+                      {section === "snoozed" ? (
+                        <Clock3Icon className="size-3 shrink-0 text-muted-foreground/60" />
+                      ) : thread.branch ? (
+                        <GitBranchIcon className="size-3 shrink-0 text-muted-foreground/60 group-hover:text-foreground/75" />
+                      ) : (
+                        <AssistantBubbleIcon className="size-3 shrink-0 text-muted-foreground/60 group-hover:text-foreground/75" />
+                      )}
+                      <span className="truncate">
+                        {section === "snoozed"
+                          ? indefinite
+                            ? t("Snoozed indefinitely")
+                            : `Wakes at ${wakeLabel ?? "the scheduled time"}`
+                          : (thread.branch ??
+                            (attention?.spin
+                              ? "Working"
+                              : thread.error
+                                ? "Needs attention"
+                                : threadIsSnoozed
+                                  ? "Snoozed"
+                                  : lifecycleEntry.pinnedAt
+                                    ? "Pinned"
+                                    : "Active"))}
+                      </span>
+                      {helperLabel !== null && (
+                        <span
+                          className={cn("shrink-0", waitingHelpers > 0 && "text-foreground/80")}
+                        >
+                          · {helperLabel}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </TooltipTrigger>
+                <TooltipPopup side="right" align="start" className="w-72 p-3">
+                  {threadInspector}
+                </TooltipPopup>
+              </Tooltip>
+            )}
+            <div
+              className={cn(
+                "absolute right-1.5 top-1/2 z-10 flex h-7 -translate-y-1/2 items-stretch overflow-hidden rounded-full border border-border/80 bg-card/95 shadow-md shadow-black/15 backdrop-blur-md transition duration-150 dark:border-zinc-700/80 dark:bg-zinc-800/95 dark:shadow-black/50",
+                isRenaming
+                  ? "hidden"
+                  : menuOpen
+                    ? "pointer-events-auto opacity-100"
+                    : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+              )}
+            >
+              {childCount > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={!childrenCollapsed}
+                  aria-label={
+                    childrenCollapsed
+                      ? `Show nested under ${thread.title}`
+                      : `Hide nested under ${thread.title}`
+                  }
+                  title={childrenCollapsed ? "Show nested" : "Hide nested"}
+                  onClick={() => actions.current.toggleParentCollapsed(thread.id)}
+                  className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                >
+                  {childrenCollapsed ? (
+                    <ChevronRightIcon aria-hidden="true" className="size-3.5" />
+                  ) : (
+                    <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+                  )}
+                </button>
+              )}
+              {!isArchived && (
+                <>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
+                          aria-pressed={lifecycleEntry.pinnedAt !== null}
+                          className={cn(
+                            "flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors",
+                            lifecycleEntry.pinnedAt &&
+                              "bg-primary/15 text-foreground hover:bg-primary/25 hover:text-foreground",
+                          )}
+                          onClick={() => void actions.current.dispatchLifecycle(thread, "pin")}
+                        />
+                      }
+                    >
+                      <PinIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
+                    </TooltipPopup>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={threadIsSettled ? t("Reopen thread") : t("Mark thread done")}
+                          className="flex h-full items-center gap-1.5 px-2 text-[11px] font-semibold text-foreground/90 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                          onClick={() => void actions.current.dispatchLifecycle(thread, "settle")}
+                        />
+                      }
+                    >
+                      <CircleCheckIcon className="size-3.5 shrink-0" />
+                      <span>{threadIsSettled ? t("Reopen") : t("Mark done")}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      {threadIsSettled ? t("Reopen") : t("Mark as done")}
+                    </TooltipPopup>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={threadIsSnoozed ? t("Wake thread now") : t("Snooze thread")}
+                          className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
+                          disabled={thread.sidebarWork?.pendingRequest?.approval}
+                          onClick={() => void actions.current.dispatchLifecycle(thread, "snooze")}
+                        />
+                      }
+                    >
+                      <Clock3Icon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      {threadIsSnoozed ? t("Wake now") : t("Snooze for 1 hour")}
+                    </TooltipPopup>
+                  </Tooltip>
+                  <div className="my-auto h-3.5 w-px bg-border/60 shrink-0" />
+                </>
+              )}
+              <Menu
+                open={menuOpen}
+                onOpenChange={(open) =>
+                  actions.current.setOpenThreadMenuId(open ? thread.id : null)
+                }
+              >
+                <MenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={t("Thread actions for {title}", {
+                        title: thread.title,
+                      })}
+                      className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
+                    />
+                  }
+                >
+                  <MoreHorizontalIcon className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup
+                  align="end"
+                  side="bottom"
+                  onPointerLeave={(event) => {
+                    if (event.pointerType !== "mouse") return;
+                    actions.current.setOpenThreadMenuId(null);
+                    const focused = document.activeElement;
+                    if (focused instanceof HTMLElement && event.currentTarget.contains(focused)) {
+                      focused.blur();
+                    }
+                  }}
+                  className="min-w-48 rounded-xl border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
+                >
+                  <ThreadPopupContent>
+                    {() => (
+                      <>
+                        {!isArchived && (
+                          <>
+                            <MenuItem
+                              onClick={() => actions.current.onOpenThreadToSide?.(thread.id)}
+                            >
+                              <Columns2Icon className="size-3.5" />
+                              {t("Open to the side")}
+                            </MenuItem>
+                            <MenuItem
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                actions.current.setOpenThreadMenuId(null);
+                                actions.current.startRename(thread);
+                              }}
+                            >
+                              <PencilIcon className="size-3.5" />
+                              {t("Rename thread")}
+                            </MenuItem>
+                            <MenuItem
+                              onClick={() => void actions.current.dispatchLifecycle(thread, "pin")}
+                            >
+                              <PinIcon className="size-3.5" />
+                              {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
+                            </MenuItem>
+                            {lifecycleEntry.pinnedAt && (
+                              <>
+                                <MenuItem
+                                  onClick={() =>
+                                    void actions.current.movePinnedThread(thread, "up")
+                                  }
+                                >
+                                  <ArrowUpIcon className="size-3.5" />
+                                  {t("Move pinned thread up")}
+                                </MenuItem>
+                                <MenuItem
+                                  onClick={() =>
+                                    void actions.current.movePinnedThread(thread, "down")
+                                  }
+                                >
+                                  <ArrowDownIcon className="size-3.5" />
+                                  {t("Move pinned thread down")}
+                                </MenuItem>
+                              </>
+                            )}
+                            {section === "active" &&
+                              depth === 0 &&
+                              activeReorderEnabled &&
+                              (canMoveActiveUp || canMoveActiveDown) && (
+                                <>
+                                  <MenuItem
+                                    disabled={!canMoveActiveUp}
+                                    onClick={() =>
+                                      void actions.current.moveActiveThread(thread, "up")
+                                    }
+                                  >
+                                    <ArrowUpIcon className="size-3.5" />
+                                    {t("Move active thread up")}
+                                  </MenuItem>
+                                  <MenuItem
+                                    disabled={!canMoveActiveDown}
+                                    onClick={() =>
+                                      void actions.current.moveActiveThread(thread, "down")
+                                    }
+                                  >
+                                    <ArrowDownIcon className="size-3.5" />
+                                    {t("Move active thread down")}
+                                  </MenuItem>
+                                </>
+                              )}
+                            {threadIsSettled ? (
+                              <MenuItem
+                                onClick={() =>
+                                  void actions.current.dispatchLifecycle(thread, "settle")
+                                }
+                              >
+                                <CircleCheckIcon className="size-3.5" />
+                                {t("Reopen")}
+                              </MenuItem>
+                            ) : (
+                              <MenuItem
+                                onClick={() =>
+                                  void actions.current.dispatchLifecycle(thread, "settle")
+                                }
+                              >
+                                <CircleCheckIcon className="size-3.5" />
+                                {t("Mark as done")}
+                              </MenuItem>
+                            )}
+                            {depth === 0 && !projectFolderLayout && (
+                              <MenuItem
+                                onClick={() => actions.current.beginGroup([thread.id], groupName)}
+                              >
+                                <FolderIcon className="size-3.5" />
+                                {groupName ? t("Move to group…") : t("Add to group…")}
+                              </MenuItem>
+                            )}
+                            <MenuItem onClick={() => void actions.current.toggleAutoSettle(thread)}>
+                              <Clock3Icon className="size-3.5" />
+                              {thread.autoSettleDisabledAt
+                                ? t("Use automatic settlement rules")
+                                : t("Never auto-settle this thread")}
+                            </MenuItem>
+                            {threadIsSnoozed ? (
+                              <MenuItem
+                                onClick={() =>
+                                  void actions.current.dispatchLifecycle(thread, "snooze")
+                                }
+                              >
+                                <Clock3Icon className="size-3.5" />
+                                {t("Wake now")}
+                              </MenuItem>
+                            ) : (
+                              <MenuSub>
+                                <MenuSubTrigger
+                                  disabled={thread.sidebarWork?.pendingRequest?.approval}
+                                >
+                                  <Clock3Icon className="size-3.5" />
+                                  {t("Snooze")}
+                                </MenuSubTrigger>
+                                <MenuSubPopup>
+                                  {resolveSnoozePresets(new Date(), snoozePresets).map((preset) => (
+                                    <MenuItem
+                                      key={preset.id}
+                                      onClick={() => {
+                                        const until = selectedSnoozeTime(preset);
+                                        if (until)
+                                          void actions.current.dispatchLifecycle(
+                                            thread,
+                                            "snooze",
+                                            until,
+                                          );
+                                        else
+                                          toastManager.add({
+                                            type: "error",
+                                            title: t(
+                                              "That snooze time has passed. Choose another time.",
+                                            ),
+                                          });
+                                      }}
+                                    >
+                                      {preset.label} ({preset.whenLabel})
+                                    </MenuItem>
+                                  ))}
+                                  <MenuItem
+                                    onClick={() =>
+                                      void actions.current.dispatchLifecycle(
+                                        thread,
+                                        "snooze",
+                                        INDEFINITE_SNOOZE_UNTIL,
+                                      )
+                                    }
+                                  >
+                                    {t("Indefinitely")}
+                                  </MenuItem>
+                                </MenuSubPopup>
+                              </MenuSub>
+                            )}
+                            <MenuSeparator />
+                          </>
+                        )}
+                        {isArchived ? (
+                          <>
+                            <MenuItem
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                actions.current.setOpenThreadMenuId(null);
+                                actions.current.startRename(thread);
+                              }}
+                            >
+                              <PencilIcon className="size-3.5" />
+                              {t("Rename thread")}
+                            </MenuItem>
+                            <MenuItem
+                              onClick={() => void actions.current.onUnarchiveThread(thread)}
+                            >
+                              <ArchiveRestoreIcon className="size-3.5" />
+                              {t("Unarchive thread")}
+                            </MenuItem>
+                          </>
+                        ) : (
+                          <MenuItem onClick={() => void actions.current.onArchiveThread(thread)}>
+                            <ArchiveIcon className="size-3.5" />
+                            {t("Archive thread")}
+                          </MenuItem>
+                        )}
+                        {(thread.environmentId ?? project.environmentId) && (
+                          <MenuItem
+                            onClick={() => {
+                              const environmentId = thread.environmentId ?? project.environmentId;
+                              if (!environmentId) return;
+                              actions.current.copyConversationLink(
+                                composerThreadReference(environmentId, thread.id, thread.title),
+                                undefined,
+                              );
+                            }}
+                          >
+                            <CopyIcon aria-hidden="true" className="size-3.5" />
+                            {t("Copy conversation link")}
+                          </MenuItem>
+                        )}
+                        {deviceSharingAvailable && isPrimaryEnvironment(thread.environmentId) && (
+                          <MenuItem onClick={() => actions.current.setShareThreadId(thread.id)}>
+                            <Share2Icon aria-hidden="true" className="size-3.5" />
+                            {t("Share with device…")}
+                          </MenuItem>
+                        )}
+                        {threadCanStartHandoff(thread.handoff) &&
+                          !linkOriginIsFenced(thread.linkOrigin) && (
+                            <MenuItem
+                              onClick={() =>
+                                openThreadHandoffDialog({
+                                  threadId: thread.id,
+                                  ...(thread.environmentId === undefined
+                                    ? {}
+                                    : { sourceEnvironmentId: thread.environmentId }),
+                                })
+                              }
+                            >
+                              <ArrowRightIcon aria-hidden="true" className="size-3.5" />
+                              {t("Continue on another machine…")}
+                            </MenuItem>
+                          )}
+                        {scratchRoot &&
+                          project.cwd === scratchRoot &&
+                          thread.worktreePath &&
+                          thread.worktreePath !== scratchRoot && (
+                            <MenuItem
+                              onClick={() => {
+                                actions.current.resetPromotion();
+                                actions.current.setThreadToPromote(thread);
+                              }}
+                            >
+                              <FolderIcon aria-hidden="true" className="size-3.5" />
+                              {t("Create Project from Thread…")}
+                            </MenuItem>
+                          )}
+                        <MenuItem
+                          variant="destructive"
+                          onClick={() => actions.current.setThreadPendingDelete(thread)}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          {t("Delete thread")}
+                        </MenuItem>
+                      </>
+                    )}
+                  </ThreadPopupContent>
+                </MenuPopup>
+              </Menu>
+            </div>
+          </>
+        )}
+      </div>
+    </Fragment>
+  );
 });
 
 export function AgentsThreadList(props: {
@@ -2095,12 +3226,15 @@ export function AgentsThreadList(props: {
     deleteWorktreeStatus = t("This worktree is linked to multiple threads.");
   }
   const serverConfig = useServerConfig();
+  const projectEnvironmentId = props.project.environmentId ?? getPrimaryEnvironmentId();
   const projectIsLocal = isPrimaryEnvironment(props.project.environmentId);
   const remoteConfig = useQuery({
     ...serverConfigQueryOptions(props.project.environmentId),
     enabled: !projectIsLocal,
   });
   const projectConfig = projectIsLocal ? serverConfig : remoteConfig.data;
+  const localPresets = useSettings((settings) => settings.snoozePresets);
+  const snoozePresets = projectIsLocal ? localPresets : projectConfig?.settings?.snoozePresets;
   const remoteMachineLabel = projectIsLocal
     ? null
     : projectConfig?.environment.label.trim() || props.project.environmentId || t("Remote machine");
@@ -2126,11 +3260,7 @@ export function AgentsThreadList(props: {
       : undefined;
   const boringSidebarEnabled = useSettings((settings) => settings.boringSidebarEnabled);
   const workingShelfEnabled = useSettings((settings) => settings.sidebarWorkingShelfEnabled);
-  const [workingShelfOpen, setWorkingShelfOpen] = useLocalStorage(
-    "tabs:agents-working-shelf-expanded:v1",
-    true,
-    Schema.Boolean,
-  );
+  const [workingProject, setWorkingProject] = useState<string | null>(null);
   const multilineFolderRows = useSettings((settings) => settings.boringSidebarMultilineRows);
   const [collapsedFolders, setCollapsedFolders] = useLocalStorage(
     "tabs:collapsed-agent-project-folders:v1",
@@ -2139,9 +3269,22 @@ export function AgentsThreadList(props: {
   );
   const projectKey = projectUiStateKey(props.project.environmentId, props.project.id);
   const folderCollapsed = collapsedFolders.includes(projectKey);
+  const [groups, setGroups] = useLocalStorage(
+    `tabs:thread-groups:v1:${projectKey}`,
+    emptyGroups,
+    GroupPreferences,
+  );
+  const [selection, setSelection] = useState<RowSelection | null>(null);
+  const [groupEditor, setGroupEditor] = useState<{
+    project: string;
+    ids: ThreadId[];
+    name: string;
+  } | null>(null);
+  const beginGroup = (ids: ThreadId[], name = "") =>
+    setGroupEditor({ project: projectKey, ids, name });
   const [snoozedShelfOpen, setSnoozedShelfOpen] = useState(false);
   const [settledShelfOpen, setSettledShelfOpen] = useState(false);
-  const [lifecycleNow, setLifecycleNow] = useState(() => Date.now());
+  const lifecycleNow = useSnoozeWakeClock(props.threads);
   const [showSettledView, setShowSettledView] = useState(false);
   const [showSnoozedView, setShowSnoozedView] = useState(false);
   const [threadSearch, setThreadSearch] = useState("");
@@ -2163,6 +3306,10 @@ export function AgentsThreadList(props: {
   const searchListId = useId();
   const [openThreadMenuId, setOpenThreadMenuId] = useState<ThreadId | null>(null);
   const [draggedPinnedThreadId, setDraggedPinnedThreadId] = useState<ThreadId | null>(null);
+  const draggedActiveThreadRef = useRef<AgentThreadDragPayload | null>(null);
+  const setDraggedActiveThread = useCallback((payload: AgentThreadDragPayload | null) => {
+    draggedActiveThreadRef.current = payload;
+  }, []);
   const [renamingThread, setRenamingThread] = useState<Pick<Thread, "id" | "environmentId"> | null>(
     null,
   );
@@ -2265,74 +3412,117 @@ export function AgentsThreadList(props: {
   const projectGitStatusQuery = useQuery(
     gitStatusQueryOptions(props.project.cwd, props.project.environmentId),
   );
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setLifecycleNow(Date.now());
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const toggleAutoSettle = async (thread: Thread) => {
+    try {
+      const api = await environmentApi(thread.environmentId);
+      await api.orchestration.dispatchCommand({
+        type: "thread.auto-settle.set",
+        commandId: newCommandId(),
+        threadId: thread.id,
+        enabled: thread.autoSettleDisabledAt != null,
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: t("Could not update automatic settlement"),
+        description: String(error),
+      });
+    }
+  };
+  const pendingTriages = useAtomValue(pendingThreadTriagesAtom);
+  const pendingRows = useMemo(() => {
+    if (!Object.keys(pendingTriages).length) return [];
+    return props.threads.flatMap((thread) => {
+      const entry = pendingTriages[pendingThreadTriageKey(thread)];
+      return entry && entry.projectId === thread.projectId ? [{ thread, entry }] : [];
+    });
+  }, [props.threads, pendingTriages]);
   const dispatchLifecycle = useCallback(
     async (thread: Thread, action: "pin" | "settle" | "snooze", snoozedUntil?: string) => {
-      const api = await environmentApi(thread.environmentId);
-      const commandId = newCommandId();
-      if (action === "pin") {
-        await api.orchestration.dispatchCommand(
-          thread.pinnedAt
-            ? { type: "thread.unpin", commandId, threadId: thread.id }
-            : { type: "thread.pin", commandId, threadId: thread.id },
-        );
-      } else if (action === "settle") {
-        const settled = isSettled(thread, thread.updatedAt ?? thread.createdAt);
+      try {
+        if (appAtomRegistry.get(pendingThreadTriagesAtom)[pendingThreadTriageKey(thread)]) {
+          throw new Error(t("Cancel the pending change or wait for it to sync."));
+        }
+        const wakeAt = snoozedUntil ?? new Date(Date.now() + 60 * 60 * 1000).toISOString();
         if (
-          !settled &&
-          (thread.activeRunId ||
-            thread.session?.status === "running" ||
-            thread.latestTurn?.state === "running")
-        ) {
-          if (thread.activeRunId) {
-            try {
-              await api.orchestration.dispatchCommand({
-                type: "run.interrupt",
-                commandId: newCommandId(),
-                threadId: thread.id,
-                runId: thread.activeRunId,
-                holdQueue: true,
-                reason: "Thread settled",
-              });
-            } catch {
-              // best-effort run interrupt
+          action === "settle" &&
+          !isSettled(thread, thread.updatedAt ?? thread.createdAt) &&
+          (await queueThreadTriageIfOffline(thread, { type: "settle" }))
+        )
+          return;
+        if (
+          action === "snooze" &&
+          !isSnoozed(thread) &&
+          (await queueThreadTriageIfOffline(thread, { type: "snooze", snoozedUntil: wakeAt }))
+        )
+          return;
+        const api = await environmentApi(thread.environmentId);
+        const commandId = newCommandId();
+        if (action === "pin") {
+          await api.orchestration.dispatchCommand(
+            thread.pinnedAt
+              ? { type: "thread.unpin", commandId, threadId: thread.id }
+              : { type: "thread.pin", commandId, threadId: thread.id },
+          );
+        } else if (action === "settle") {
+          const settled = isSettled(thread, thread.updatedAt ?? thread.createdAt);
+          if (
+            !settled &&
+            (thread.activeRunId ||
+              thread.session?.status === "running" ||
+              thread.latestTurn?.state === "running")
+          ) {
+            if (thread.activeRunId) {
+              try {
+                await api.orchestration.dispatchCommand({
+                  type: "run.interrupt",
+                  commandId: newCommandId(),
+                  threadId: thread.id,
+                  runId: thread.activeRunId,
+                  holdQueue: true,
+                  reason: "Thread settled",
+                });
+              } catch {
+                // best-effort run interrupt
+              }
             }
           }
+          await api.orchestration.dispatchCommand(
+            settled
+              ? {
+                  type: "thread.unsettle",
+                  commandId,
+                  threadId: thread.id,
+                  reason: "user",
+                }
+              : { type: "thread.settle", commandId, threadId: thread.id },
+          );
+        } else {
+          await api.orchestration.dispatchCommand(
+            isSnoozed(thread)
+              ? {
+                  type: "thread.unsnooze",
+                  commandId,
+                  threadId: thread.id,
+                  reason: "user",
+                }
+              : {
+                  type: "thread.snooze",
+                  commandId,
+                  threadId: thread.id,
+                  snoozedUntil: wakeAt,
+                },
+          );
         }
-        await api.orchestration.dispatchCommand(
-          settled
-            ? {
-                type: "thread.unsettle",
-                commandId,
-                threadId: thread.id,
-                reason: "user",
-              }
-            : { type: "thread.settle", commandId, threadId: thread.id },
-        );
-      } else {
-        await api.orchestration.dispatchCommand(
-          isSnoozed(thread)
-            ? {
-                type: "thread.unsnooze",
-                commandId,
-                threadId: thread.id,
-                reason: "user",
-              }
-            : {
-                type: "thread.snooze",
-                commandId,
-                threadId: thread.id,
-                snoozedUntil: snoozedUntil ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-              },
-        );
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("Could not update thread"),
+          description: String(error),
+        });
       }
     },
-    [],
+    [t],
   );
   const movePinnedThread = useCallback(
     async (thread: Thread, direction: "up" | "down") => {
@@ -2452,13 +3642,10 @@ export function AgentsThreadList(props: {
     searching: Boolean(normalizedThreadSearch),
   });
   const showWorkingShelf =
-    activeTaskView &&
-    workingShelfEnabled &&
-    !projectFolderLayout &&
-    !collapsed &&
-    !normalizedThreadSearch;
+    activeTaskView && workingShelfEnabled && !collapsed && !normalizedThreadSearch;
   const sidebarWorkingThreads = useSidebarWorkingThreads(
-    workingShelfEnabled && !boringSidebarEnabled,
+    workingShelfEnabled,
+    projectKey,
     props.threads,
   );
   const matchesThreadSearch = (thread: Thread): boolean => {
@@ -2532,6 +3719,7 @@ export function AgentsThreadList(props: {
       const cached = eventTimes.get(thread);
       if (cached !== undefined) return cached;
       const timestamp = Math.max(
+        threadWokeAt(thread, lifecycleNow) ?? 0,
         ...[
           thread.pinnedAt,
           thread.settledAt,
@@ -2546,21 +3734,19 @@ export function AgentsThreadList(props: {
       eventTimes.set(thread, timestamp);
       return timestamp;
     };
-    const byAttentionThenEvent = (left: Thread, right: Thread): number => {
-      const leftAttention = deriveThreadAttention(left) !== null ? 1 : 0;
-      const rightAttention = deriveThreadAttention(right) !== null ? 1 : 0;
-      return rightAttention - leftAttention || eventTime(right) - eventTime(left);
-    };
-    pinned.splice(0, pinned.length, ...sortPinnedThreads(pinned));
-    active.sort(
+    const activeAttentionTier = (thread: Thread): number =>
       showWorkingShelf
-        ? (left, right) =>
-            (right.sidebarWork?.needsAttention ? 1 : 0) -
-              (left.sidebarWork?.needsAttention ? 1 : 0) ||
-            Math.max(eventTime(right), Date.parse(right.sidebarWork?.lastCompletedAt ?? "") || 0) -
-              Math.max(eventTime(left), Date.parse(left.sidebarWork?.lastCompletedAt ?? "") || 0)
-        : byAttentionThenEvent,
-    );
+        ? thread.sidebarWork?.needsAttention
+          ? 1
+          : 0
+        : deriveThreadAttention(thread) !== null
+          ? 1
+          : 0;
+    const activeByKey = sortActiveThreadsByOrderKey(active);
+    const activeAttention = activeByKey.filter((thread) => activeAttentionTier(thread) === 1);
+    const activeNormal = activeByKey.filter((thread) => activeAttentionTier(thread) === 0);
+    pinned.splice(0, pinned.length, ...sortPinnedThreads(pinned));
+    active.splice(0, active.length, ...activeAttention, ...activeNormal);
     working.sort(
       (left, right) =>
         Date.parse(right.sidebarWork?.lastSentAt ?? right.createdAt) -
@@ -2578,6 +3764,7 @@ export function AgentsThreadList(props: {
         { name: "active" as const, threads: active },
         { name: "snoozed" as const, threads: snoozed },
         { name: "settled" as const, threads: settled },
+        { name: "working" as const, threads: working },
       ];
     }
     if (showSnoozedView) {
@@ -2592,6 +3779,7 @@ export function AgentsThreadList(props: {
       { name: "working" as const, threads: working },
     ];
   }, [
+    lifecycleNow,
     projectFolderLayout,
     roots,
     showSettledView,
@@ -2600,21 +3788,34 @@ export function AgentsThreadList(props: {
     sidebarWorkingThreads,
     view,
   ]);
+  const workingCount = threadSections.find(({ name }) => name === "working")?.threads.length ?? 0;
+  const showingWorking = workingProject === projectKey && workingCount > 0;
+  // A finished batch must not reopen the filter when a later run starts.
+  useEffect(() => {
+    if (!showingWorking && workingProject !== null) setWorkingProject(null);
+  }, [showingWorking, workingProject]);
+
   const visibleThreads = useMemo(() => {
+    const sections = showWorkingShelf
+      ? threadSections.filter(({ name }) => (name === "working") === showingWorking)
+      : threadSections;
     const seenSections = new Set<string>();
-    return buildThreadTree(threadSections, sidebarThreadPool, collapsedParents).map((entry) => {
+    return buildThreadTree(sections, sidebarThreadPool, collapsedParents).map((entry) => {
       const first = !seenSections.has(entry.section);
       seenSections.add(entry.section);
       return { ...entry, first };
     });
-  }, [threadSections, sidebarThreadPool, collapsedParents]);
+  }, [threadSections, sidebarThreadPool, collapsedParents, showWorkingShelf, showingWorking]);
   const threadPathMark = useMemo(
     () => markActiveThreadPath(visibleThreads, sidebarThreadPool, props.activeThreadId),
     [visibleThreads, sidebarThreadPool, props.activeThreadId],
   );
   const snoozedCount = roots.snoozed.length;
+  useEffect(() => {
+    if (showSnoozedView && snoozedCount === 0) setShowSnoozedView(false);
+  }, [showSnoozedView, snoozedCount]);
   const settledCount = roots.settled.length + olderHistory.unloaded;
-  const actionableCount = roots.active.length;
+  const actionableCount = roots.active.length - workingCount;
   const searchedSettledCount = normalizedThreadSearch
     ? roots.settled.filter(matchesThreadSearch).length
     : 0;
@@ -2625,18 +3826,14 @@ export function AgentsThreadList(props: {
     ? roots.archived.filter(matchesThreadSearch).length
     : 0;
   type SidebarItem =
-    | { kind: "disclosure"; section: "active" | "working" | "snoozed" | "settled" }
+    | { kind: "disclosure"; section: "active" | "snoozed" | "settled" }
     | (typeof visibleThreads)[number];
-  const workingCount = visibleThreads.filter(
-    (entry) => entry.kind === "thread" && entry.section === "working" && entry.depth === 0,
-  ).length;
-  const sidebarItems =
-    projectFolderLayout || showWorkingShelf
+  const ungroupedItems =
+    projectFolderLayout && !showingWorking
       ? threadSections.flatMap<SidebarItem>(({ name }) => {
           const rows = visibleThreads.filter((entry) => entry.section === name);
           if (name === "pinned" || name === "archived") return rows;
-          if (name === "active" && !projectFolderLayout) return rows;
-          if (name === "working" && rows.length === 0) return [];
+          if (name === "working") return [];
           if (name === "snoozed" && snoozedCount === 0) return [];
           if (
             name === "settled" &&
@@ -2650,7 +3847,6 @@ export function AgentsThreadList(props: {
           const items: SidebarItem[] = [{ kind: "disclosure", section: name }];
           const open = {
             active: !folderCollapsed,
-            working: workingShelfOpen,
             snoozed: snoozedShelfOpen,
             settled: settledShelfOpen,
           }[name];
@@ -2664,57 +3860,302 @@ export function AgentsThreadList(props: {
         })
       : visibleThreads;
 
-  const { active, activeThreadId, onSelectThread } = props;
-  const navigationHits = normalizedThreadSearch ? searchHits : null;
-  useEffect(() => {
-    if (!active) return;
-    const threadIds = navigationHits
-      ? navigationHits.map((hit) => hit.threadId)
-      : sidebarItems.flatMap((item) => (item.kind === "thread" ? [item.thread.id] : []));
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || isCommandPaletteOpen()) {
-        return;
-      }
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('[aria-modal="true"]')) return;
-      const command = resolveShortcutCommand(event, keybindings, {
-        context: {
-          editableFocus: isEditableTarget(target),
-          shellChromeFocus: document.hasFocus(),
-          terminalFocus: isTerminalFocused(),
-        },
+  const showGroups = !collapsed && view === "current";
+  const activeReorderSupported =
+    projectConfig?.environment?.capabilities?.threadActiveReorder === true;
+  const activeReorderEnabled =
+    activeReorderSupported &&
+    !collapsed &&
+    view === "current" &&
+    !normalizedThreadSearch &&
+    !showingWorking &&
+    !showSettledView &&
+    !showSnoozedView;
+  const activeAttentionTier = useCallback(
+    (thread: Thread): number =>
+      showWorkingShelf
+        ? thread.sidebarWork?.needsAttention
+          ? 1
+          : 0
+        : deriveThreadAttention(thread) !== null
+          ? 1
+          : 0,
+    [showWorkingShelf],
+  );
+  const activeReorderState = useMemo(() => {
+    const activeRows = threadSections.find(({ name }) => name === "active")?.threads ?? [];
+    const byId = new Map(activeRows.map((thread) => [thread.id, thread] as const));
+    const keysById = new Map(
+      activeRows.map((thread) => [thread.id, activeThreadSortKey(thread)] as const),
+    );
+    const tierRows = new Map<number, Thread[]>();
+    const groupFor = (id: ThreadId) => (showGroups ? groupForThread(groups, id) : undefined);
+    const buckets = new Map<string, Thread[]>();
+    for (const thread of activeRows) {
+      const tier = activeAttentionTier(thread);
+      const list = tierRows.get(tier);
+      if (list) list.push(thread);
+      else tierRows.set(tier, [thread]);
+      const bucketKey = JSON.stringify([tier, groupFor(thread.id) ?? null]);
+      const bucket = buckets.get(bucketKey);
+      if (bucket) bucket.push(thread);
+      else buckets.set(bucketKey, [thread]);
+    }
+    const availability = new Map<ThreadId, { canMoveUp: boolean; canMoveDown: boolean }>();
+    for (const bucket of buckets.values()) {
+      bucket.forEach((thread, index) => {
+        availability.set(thread.id, {
+          canMoveUp: index > 0,
+          canMoveDown: index < bucket.length - 1,
+        });
       });
-      if (command === "sidebar.toggle" && !isEditableTarget(target)) {
-        event.preventDefault();
-        event.stopPropagation();
-        toggleCollapsed();
-        return;
+    }
+    return { byId, keysById, tierRows, buckets, availability, groupFor };
+  }, [activeAttentionTier, groups, showGroups, threadSections]);
+  const activeDragEnvironmentId = projectEnvironmentId ?? EnvironmentId.makeUnsafe("primary");
+  const canDropActiveThread = useCallback(
+    (target: Thread): boolean => {
+      if (!activeReorderEnabled) return false;
+      const validDrag = validateAgentDragPayload(
+        draggedActiveThreadRef.current,
+        activeDragEnvironmentId,
+        props.project.id,
+      );
+      if (!validDrag || validDrag.threadId === target.id) return false;
+      const moved = activeReorderState.byId.get(validDrag.threadId);
+      if (!moved || !activeReorderState.byId.has(target.id)) return false;
+      if (activeAttentionTier(moved) !== activeAttentionTier(target)) return false;
+      return activeReorderState.groupFor(moved.id) === activeReorderState.groupFor(target.id);
+    },
+    [
+      activeAttentionTier,
+      activeDragEnvironmentId,
+      activeReorderEnabled,
+      activeReorderState,
+      props.project.id,
+    ],
+  );
+  const dispatchActiveReorder = useCallback(
+    async (movedId: ThreadId, targetId: ThreadId, placement: "before" | "after") => {
+      if (!activeReorderEnabled) return;
+      const moved = activeReorderState.byId.get(movedId);
+      const target = activeReorderState.byId.get(targetId);
+      if (!moved || !target || movedId === targetId) return;
+      const tier = activeAttentionTier(moved);
+      if (tier !== activeAttentionTier(target)) return;
+      const groupName = activeReorderState.groupFor(movedId);
+      if (groupName !== activeReorderState.groupFor(targetId)) return;
+      const bucket =
+        activeReorderState.buckets.get(JSON.stringify([tier, groupName ?? null])) ?? [];
+      const sameTier = activeReorderState.tierRows.get(tier) ?? [];
+      const assignments = planActiveTierReorder({
+        sameTierIds: sameTier.map((candidate) => candidate.id),
+        keysById: activeReorderState.keysById,
+        movedId,
+        targetId,
+        placement,
+        topKey: activeOrderKeyAt(Date.now()),
+        groupMemberIds:
+          groupName === undefined ? undefined : bucket.map((candidate) => candidate.id),
+      });
+      if (assignments.length === 0) return;
+      try {
+        for (const assignment of assignments) {
+          const assignedThread = activeReorderState.byId.get(ThreadId.makeUnsafe(assignment.id));
+          if (!assignedThread) continue;
+          const api = await environmentApi(
+            assignedThread.environmentId ?? props.project.environmentId,
+          );
+          await api.orchestration.dispatchCommand({
+            type: "thread.active.reorder",
+            commandId: newCommandId(),
+            threadId: assignedThread.id,
+            orderKey: assignment.orderKey,
+          });
+        }
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("Could not reorder active threads"),
+          description: String(error),
+        });
       }
-      const direction = threadTraversalDirectionFromCommand(command);
-      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
-      const threadId = direction
-        ? resolveAdjacentThreadId(threadIds, activeThreadId, direction)
-        : jumpIndex === null
-          ? null
-          : threadIds[jumpIndex];
-      if (!threadId || threadId === activeThreadId) return;
+    },
+    [activeAttentionTier, activeReorderEnabled, activeReorderState, props.project.environmentId, t],
+  );
+  const moveActiveThread = useCallback(
+    async (thread: Thread, direction: "up" | "down") => {
+      if (!activeReorderEnabled) return;
+      const tier = activeAttentionTier(thread);
+      const groupName = activeReorderState.groupFor(thread.id);
+      const bucket =
+        activeReorderState.buckets.get(JSON.stringify([tier, groupName ?? null])) ?? [];
+      const from = bucket.findIndex((candidate) => candidate.id === thread.id);
+      const to = from + (direction === "up" ? -1 : 1);
+      if (from < 0 || to < 0 || to >= bucket.length) return;
+      await dispatchActiveReorder(
+        thread.id,
+        bucket[to]!.id,
+        direction === "up" ? "before" : "after",
+      );
+    },
+    [activeAttentionTier, activeReorderEnabled, activeReorderState, dispatchActiveReorder],
+  );
+  const dropActiveThread = useCallback(
+    async (target: Thread, placement: "before" | "after", event: React.DragEvent) => {
+      const dragged = draggedActiveThreadRef.current;
+      draggedActiveThreadRef.current = null;
+      if (!activeReorderEnabled) return;
+      const rawPayload = event.dataTransfer.getData(AGENT_THREAD_DRAG_MIME);
+      if (rawPayload) {
+        const parsed = validateAgentDragPayload(
+          parseAgentThreadDrag(rawPayload),
+          activeDragEnvironmentId,
+          props.project.id,
+        );
+        if (!parsed || parsed.threadId !== dragged?.threadId) return;
+      }
+      const validDrag = validateAgentDragPayload(
+        dragged,
+        activeDragEnvironmentId,
+        props.project.id,
+      );
+      if (!validDrag || validDrag.threadId === target.id) return;
+      await dispatchActiveReorder(validDrag.threadId, target.id, placement);
+    },
+    [activeDragEnvironmentId, activeReorderEnabled, dispatchActiveReorder, props.project.id],
+  );
+  const sidebarItems = useMemo(
+    () =>
+      showGroups
+        ? organizeRows<SidebarItem>(ungroupedItems, groups, props.activeThreadId)
+        : ungroupedItems,
+    [showGroups, ungroupedItems, groups, props.activeThreadId],
+  );
+  const selectionScope = JSON.stringify([
+    projectKey,
+    view,
+    showingWorking,
+    showSettledView,
+    showSnoozedView,
+    collapsed,
+    normalizedThreadSearch,
+  ]);
+  const selectedIds = useMemo(
+    () => new Set(selection?.scope === selectionScope ? selection.ids : []),
+    [selection, selectionScope],
+  );
+  const selectedRows = selectedIds.size
+    ? sidebarItems.flatMap((item) =>
+        item.kind === "thread" && selectedIds.has(item.thread.id) ? [item] : [],
+      )
+    : [];
+  useEffect(() => {
+    setSelection(null);
+  }, [selectionScope]);
+  const chooseRows = (id: ThreadId, range: boolean) => {
+    const order = sidebarItems.flatMap((item) => (item.kind === "thread" ? [item.thread.id] : []));
+    setSelection((previous) =>
+      selectRows(previous, selectionScope, order, id, props.activeThreadId, range),
+    );
+  };
+  const runForSelection = async (action: "pin" | "settle" | "snooze") => {
+    const matches = (thread: Thread) =>
+      action === "pin"
+        ? !!thread.pinnedAt
+        : action === "settle"
+          ? isSettled(thread, thread.updatedAt ?? thread.createdAt)
+          : isSnoozed(thread);
+    const remove = selectedRows.every(({ thread }) => matches(thread));
+    setSelection(null);
+    for (const { thread } of selectedRows) {
+      if (matches(thread) === remove) await dispatchLifecycle(thread, action);
+    }
+  };
+  const rowActions = {
+    selectRows: chooseRows,
+    beginGroup,
+    selectThread: (id: ThreadId) => {
+      setSelection(null);
+      selectThread(id);
+    },
+    toggleParentCollapsed,
+    startRename,
+    commitRename,
+    cancelRename,
+    setRenamingTitle,
+    setDraggedPinnedThreadId,
+    dropPinnedThread,
+    setDraggedActiveThread,
+    canDropActiveThread,
+    dropActiveThread,
+    setOpenThreadMenuId,
+    dispatchLifecycle,
+    movePinnedThread,
+    moveActiveThread,
+    toggleAutoSettle,
+    copyConversationLink,
+    setShareThreadId,
+    setThreadToPromote,
+    setThreadPendingDelete,
+    draggedPinnedThreadId,
+    resetPromotion: promoteThread.reset,
+    onOpenThreadToSide: props.onOpenThreadToSide,
+    onArchiveThread: props.onArchiveThread,
+    onUnarchiveThread: props.onUnarchiveThread,
+  };
+  const actions = useRef(rowActions);
+  useLayoutEffect(() => {
+    actions.current = rowActions;
+  });
+
+  const { active, activeThreadId, onSelectThread } = props;
+  const handleSidebarKeyDown = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || isCommandPaletteOpen()) {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('[aria-modal="true"]')) return;
+    if (event.key === "Escape" && selectedIds.size > 0 && !isEditableTarget(target)) {
+      setSelection(null);
+      event.preventDefault();
+      return;
+    }
+    const command = resolveShortcutCommand(event, keybindings, {
+      context: {
+        editableFocus: isEditableTarget(target),
+        shellChromeFocus: document.hasFocus(),
+        terminalFocus: isTerminalFocused(),
+      },
+    });
+    if (command === "sidebar.toggle" && !isEditableTarget(target)) {
       event.preventDefault();
       event.stopPropagation();
-      closeDrawer();
-      onSelectThread(threadId);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    active,
-    activeThreadId,
-    keybindings,
-    navigationHits,
-    onSelectThread,
-    closeDrawer,
-    sidebarItems,
-    toggleCollapsed,
-  ]);
+      toggleCollapsed();
+      return;
+    }
+    const direction = threadTraversalDirectionFromCommand(command);
+    const jumpIndex = threadJumpIndexFromCommand(command ?? "");
+    if (!direction && jumpIndex === null) return;
+    const threadIds = normalizedThreadSearch
+      ? searchHits.map((hit) => hit.threadId)
+      : sidebarItems.flatMap((item) => (item.kind === "thread" ? [item.thread.id] : []));
+    const threadId = direction
+      ? resolveAdjacentThreadId(threadIds, activeThreadId, direction)
+      : jumpIndex === null
+        ? null
+        : threadIds[jumpIndex];
+    if (!threadId || threadId === activeThreadId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeDrawer();
+    onSelectThread(threadId);
+  });
+  useEffect(() => {
+    if (!active) return;
+    window.addEventListener("keydown", handleSidebarKeyDown);
+    return () => window.removeEventListener("keydown", handleSidebarKeyDown);
+  }, [active]);
 
   return (
     <div
@@ -2919,22 +4360,23 @@ export function AgentsThreadList(props: {
                   type="button"
                   role="tab"
                   id="tab-active"
-                  aria-selected={activeTaskView}
+                  aria-selected={activeTaskView && !showingWorking}
                   onClick={() => {
+                    setWorkingProject(null);
                     setView("current");
                     setShowSettledView(false);
                     setShowSnoozedView(false);
                   }}
                   className={cn(
                     "group relative flex items-center pb-2 text-xs font-sans transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-md",
-                    activeTaskView
+                    activeTaskView && !showingWorking
                       ? "font-semibold text-foreground"
                       : "font-medium text-muted-foreground/75 hover:text-foreground",
                   )}
                 >
                   <span className="relative inline-flex items-center">
                     <span>{t("Active")}</span>
-                    {activeTaskView && (
+                    {activeTaskView && !showingWorking && (
                       <span className="absolute -bottom-2 -left-2 -right-2 -mb-px h-0.5 rounded-full bg-foreground" />
                     )}
                   </span>
@@ -3096,6 +4538,174 @@ export function AgentsThreadList(props: {
           </div>
         )}
 
+        {!collapsed && pendingRows.length > 0 && (
+          <div
+            className="max-h-28 overflow-y-auto px-3 pb-2 text-xs text-muted-foreground"
+            aria-live="polite"
+          >
+            {pendingRows.map(({ thread, entry }) => (
+              <div key={entry.commandId} className="flex items-center gap-2 py-1">
+                <span className="min-w-0 flex-1 truncate" title={thread.title}>
+                  {entry.attempted
+                    ? t("Syncing")
+                    : entry.action.type === "settle"
+                      ? t("Pending settlement")
+                      : t("Pending snooze")}{" "}
+                  · {thread.title}
+                </span>
+                {!entry.attempted && (
+                  <button
+                    type="button"
+                    className="hover:text-foreground"
+                    aria-label={t("Cancel pending change for {title}", { title: thread.title })}
+                    onClick={() =>
+                      void cancelQueuedThreadTriage(thread, entry.action.type).catch((error) => {
+                        toastManager.add({
+                          type: "error",
+                          title: t("Could not cancel change"),
+                          description: String(error),
+                        });
+                      })
+                    }
+                  >
+                    {t("Cancel")}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {selectedRows.length > 0 && (
+          <div className="flex items-center gap-1 px-3 pb-2 text-xs">
+            <span className="mr-auto tabular-nums">{selectedRows.length} selected</span>
+            <Menu>
+              <MenuTrigger
+                className="rounded-md px-2 py-1 hover:bg-accent"
+                aria-label={t("Selected thread actions")}
+              >
+                {t("Actions")} <ChevronDownIcon className="inline size-3" />
+              </MenuTrigger>
+              <MenuPopup>
+                <MenuItem onClick={() => void runForSelection("pin")}>
+                  {selectedRows.every(({ thread }) => thread.pinnedAt)
+                    ? t("Unpin selected")
+                    : t("Pin selected")}
+                </MenuItem>
+                <MenuItem
+                  disabled={selectedRows.some(
+                    ({ thread }) => thread.sidebarWork?.pendingRequest?.approval,
+                  )}
+                  onClick={() => void runForSelection("snooze")}
+                >
+                  {selectedRows.every(({ thread }) => isSnoozed(thread))
+                    ? t("Wake selected")
+                    : t("Snooze selected for 1 hour")}
+                </MenuItem>
+                <MenuItem
+                  disabled={selectedRows.some(
+                    ({ thread }) =>
+                      thread.sidebarWork?.pendingRequest ||
+                      thread.sidebarWork?.running ||
+                      thread.activeRunId ||
+                      thread.session?.status === "running" ||
+                      thread.latestTurn?.state === "running",
+                  )}
+                  onClick={() => void runForSelection("settle")}
+                >
+                  {selectedRows.every(({ thread }) =>
+                    isSettled(thread, thread.updatedAt ?? thread.createdAt),
+                  )
+                    ? t("Reopen selected")
+                    : t("Mark selected as done")}
+                </MenuItem>
+                {showGroups && selectedRows.every((row) => row.depth === 0) && (
+                  <MenuItem onClick={() => beginGroup(selectedRows.map((row) => row.thread.id))}>
+                    {t("Add to group…")}
+                  </MenuItem>
+                )}
+              </MenuPopup>
+            </Menu>
+            <button
+              type="button"
+              aria-label={t("Clear selection")}
+              onClick={() => setSelection(null)}
+              className="rounded-md p-1 hover:bg-accent"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          </div>
+        )}
+        <Dialog
+          open={groupEditor?.project === projectKey}
+          onOpenChange={(open) => {
+            if (!open) setGroupEditor(null);
+          }}
+        >
+          <DialogPopup>
+            <DialogHeader>
+              <DialogTitle>{t("Thread group")}</DialogTitle>
+              <DialogDescription>
+                {t("Choose a group or enter a new name for this project on this device.")}
+              </DialogDescription>
+            </DialogHeader>
+            {groupEditor?.project === projectKey && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const name = groupEditor.name.trim();
+                  if (!name) return;
+                  setGroups((previous) => assignGroup(previous, groupEditor.ids, name));
+                  setGroupEditor(null);
+                  setSelection(null);
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label={t("Group name")}
+                  maxLength={70}
+                  list={searchListId + "-groups"}
+                  className="my-3 h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                  value={groupEditor.name}
+                  onChange={(event) => setGroupEditor({ ...groupEditor, name: event.target.value })}
+                />
+                <datalist id={searchListId + "-groups"}>
+                  {Array.from(new Set(Object.values(groups.members))).map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <DialogFooter>
+                  {groupEditor.ids.some((id) => groupForThread(groups, id)) && (
+                    <button
+                      type="button"
+                      className="mr-auto text-xs"
+                      onClick={() => {
+                        setGroups((previous) => assignGroup(previous, groupEditor.ids, ""));
+                        setGroupEditor(null);
+                        setSelection(null);
+                      }}
+                    >
+                      {t("Remove from group")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setGroupEditor(null)}
+                    className="px-3 py-2 text-sm"
+                  >
+                    {t("Cancel")}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!groupEditor.name.trim()}
+                    className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50"
+                  >
+                    {t("Save")}
+                  </button>
+                </DialogFooter>
+              </form>
+            )}
+          </DialogPopup>
+        </Dialog>
         {/* ── Thread list ── */}
         <ScrollArea hideScrollbars className="min-h-0 flex-1">
           <div className={cn("space-y-0.5", collapsed ? "p-1.5" : "px-2 pb-2")}>
@@ -3223,7 +4833,7 @@ export function AgentsThreadList(props: {
                 ? snoozedCount === 0
                 : showSettledView
                   ? settledCount === 0
-                  : actionableCount === 0) &&
+                  : actionableCount === 0 && !showingWorking) &&
               !normalizedThreadSearch &&
               !collapsed &&
               !projectFolderLayout && (
@@ -3234,11 +4844,57 @@ export function AgentsThreadList(props: {
                       ? t("No snoozed threads.")
                       : showSettledView
                         ? t("Nothing is done yet.")
-                        : t("Nothing open. Start a new thread above.")}
+                        : workingCount > 0
+                          ? t("All tasks are working.")
+                          : t("Nothing open. Start a new thread above.")}
                 </div>
               )}
 
             {(!normalizedThreadSearch ? sidebarItems : []).map((entry) => {
+              if (entry.kind === "group") {
+                const closed = groups.closed.includes(entry.name);
+                return (
+                  <div
+                    key={JSON.stringify([entry.section, entry.name])}
+                    className="flex items-center"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <AgentsSidebarDisclosure
+                        icon={FolderIcon}
+                        label={entry.name}
+                        count={entry.ids.length}
+                        open={!closed}
+                        onToggle={() =>
+                          setGroups((previous) => ({
+                            ...previous,
+                            closed: closed
+                              ? previous.closed.filter((name) => name !== entry.name)
+                              : [...previous.closed, entry.name],
+                          }))
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="mt-2 rounded-md p-1.5 text-muted-foreground hover:bg-accent"
+                      aria-label={t("Select group {name}", { name: entry.name })}
+                      onClick={() => {
+                        setGroups((previous) => ({
+                          ...previous,
+                          closed: previous.closed.filter((name) => name !== entry.name),
+                        }));
+                        setSelection({
+                          scope: selectionScope,
+                          ids: entry.ids,
+                          anchor: entry.ids[0] ?? null,
+                        });
+                      }}
+                    >
+                      <CheckIcon className="size-3.5" />
+                    </button>
+                  </div>
+                );
+              }
               if (entry.kind === "disclosure") {
                 const { section } = entry;
                 if (section === "active") {
@@ -3262,18 +4918,6 @@ export function AgentsThreadList(props: {
                         </p>
                       )}
                     </Fragment>
-                  );
-                }
-                if (section === "working") {
-                  return (
-                    <AgentsSidebarDisclosure
-                      key={section}
-                      icon={ZapIcon}
-                      label={t("Working")}
-                      count={workingCount}
-                      open={workingShelfOpen}
-                      onToggle={() => setWorkingShelfOpen((previous) => !previous)}
-                    />
                   );
                 }
                 const snoozed = section === "snoozed";
@@ -3316,20 +4960,15 @@ export function AgentsThreadList(props: {
               }
               const lastChild = entry.lastChild;
               const active = props.activeThreadId === thread.id;
-              const prepareSelection = (event: React.PointerEvent<HTMLButtonElement>) => {
-                if (active || event.button !== 0 || !props.project.environmentId) return;
-                const api = connectedEnvironmentApi(props.project.environmentId);
-                if (api) preloadThreadProjection(api, thread.id, props.project.environmentId);
-              };
               const pathMark = threadPathMark(thread.id);
               const helpers = sidebarHelpers.get(thread.id) ?? [];
-              const workingHelpers = helpers.filter(
-                (helper) => deriveThreadAttention(helper)?.spin === true,
-              ).length;
-              const waitingHelpers = helpers.filter((helper) => {
+              let workingHelpers = 0;
+              let waitingHelpers = 0;
+              for (const helper of helpers) {
                 const helperAttention = deriveThreadAttention(helper);
-                return helperAttention !== null && helperAttention.spin !== true;
-              }).length;
+                if (helperAttention?.spin) workingHelpers++;
+                else if (helperAttention) waitingHelpers++;
+              }
               const helperLabel =
                 waitingHelpers > 0
                   ? `${waitingHelpers} sub-agent${waitingHelpers === 1 ? "" : "s"} need${waitingHelpers === 1 ? "s" : ""} you`
@@ -3360,830 +4999,62 @@ export function AgentsThreadList(props: {
                   agent: provider ? resolveProviderInstanceDisplayName(provider) : instanceId,
                 };
               }
-              const isArchived = thread.archivedAt !== null;
               const isRenaming =
                 renamingThread?.id === thread.id &&
                 renamingThread.environmentId === thread.environmentId;
-              const lifecycleEntry = thread;
-              const threadIsSnoozed = isSnoozed(lifecycleEntry, lifecycleNow);
-              const threadIsSettled = isSettled(thread, thread.updatedAt ?? thread.createdAt);
-              const attention = deriveThreadAttention(thread);
-              const wakeLabel =
-                lifecycleEntry.snoozedUntil == null
-                  ? null
-                  : threadWakeTimeFormat.format(new Date(lifecycleEntry.snoozedUntil));
-              const lastWorkedDate = new Date(thread.updatedAt ?? thread.createdAt);
-              const lastWorkedLabel = Number.isNaN(lastWorkedDate.getTime())
-                ? "Unknown"
-                : threadLastWorkedFormat.format(lastWorkedDate);
-              // Nested threads follow the lead's position but keep their own state and actions.
-              const accessibleState = isArchived
-                ? "archived"
-                : threadIsSnoozed
-                  ? `snoozed until ${wakeLabel ?? "later"}`
-                  : threadIsSettled
-                    ? "settled"
-                    : attention?.spin
-                      ? "working"
-                      : attention
-                        ? "needs attention"
-                        : lifecycleEntry.pinnedAt
-                          ? "pinned"
-                          : "active";
-              const accessibleRowLabel = [
-                thread.title,
-                accessibleState,
-                props.project.name,
-                remoteMachineLabel,
-                folderMetadata?.branch,
-                folderMetadata?.pr,
-                folderMetadata?.agent,
-                inProjectFolder && helperLabel,
-              ]
-                .filter(Boolean)
-                .join(", ");
-              const threadInspector = (
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start justify-between gap-3 border-b border-border/50 pb-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-foreground shadow-sm">
-                        <ProviderIcon
-                          instanceId={thread.modelSelection.instanceId}
-                          provider={thread.session?.provider}
-                          className="size-4"
-                        />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block truncate font-semibold leading-5 text-foreground">
-                          {overmindDisplayTitle(thread.title)}
-                        </span>
-                        <span className="block truncate text-[10px] text-muted-foreground/70">
-                          {thread.modelSelection.instanceId} · {thread.modelSelection.model}
-                        </span>
-                      </span>
-                    </div>
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
-                      {accessibleState}
-                    </span>
-                  </div>
-                  <WorkspaceThreadCheckout
-                    cwd={thread.worktreePath ?? props.project.cwd}
-                    environmentId={thread.environmentId ?? props.project.environmentId}
-                    worktree={thread.worktreePath !== null}
-                    taskBranch={thread.branch}
-                    cachedBranch={
-                      thread.worktreePath ? thread.branch : projectGitStatusQuery.data?.branch
-                    }
-                  />
-                  <p className="flex items-center gap-2 text-muted-foreground">
-                    <FolderSearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span className="truncate">{props.project.name}</span>
-                  </p>
-                  <p className="flex items-center gap-2 text-muted-foreground">
-                    <HistoryIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span className="truncate">Last worked {lastWorkedLabel}</span>
-                  </p>
-                  {thread.branch && (
-                    <p className="flex items-center gap-2 text-muted-foreground">
-                      <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="truncate">Thread branch: {thread.branch}</span>
-                    </p>
-                  )}
-                  <p className="flex items-center gap-2 text-muted-foreground">
-                    <MonitorIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span className="truncate">{thread.worktreePath ?? props.project.cwd}</span>
-                  </p>
-                  <p className="truncate text-muted-foreground/70">
-                    {remoteMachineLabel ?? t("Local workspace")} · {thread.runtimeMode}
-                  </p>
-                  {threadIsSnoozed && wakeLabel && (
-                    <div className="flex items-center gap-2 rounded-[calc(var(--radius-surface)-12px)] border border-blue-500/25 bg-blue-500/10 px-3.5 py-2 text-xs text-blue-700 dark:text-blue-300">
-                      <Clock3Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span>Wakes automatically at {wakeLabel}</span>
-                    </div>
-                  )}
-                </div>
-              );
-
               return (
-                <Fragment key={`${section}:${thread.id}`}>
-                  {!collapsed && first && section === "pinned" && (
-                    <div className="flex items-center gap-2 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/55">
-                      <PinIcon aria-hidden="true" className="size-3" />
-                      Pinned
-                    </div>
-                  )}
-                  {!collapsed && !projectFolderLayout && first && section === "snoozed" && (
-                    <div className="mt-2 flex w-full items-center gap-2 border-t border-border/40 px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/55">
-                      <Clock3Icon aria-hidden="true" className="size-3.5" />
-                      <span>Snoozed</span>
-                      <span className="text-muted-foreground/45">{snoozedCount}</span>
-                    </div>
-                  )}
-                  <div
-                    draggable={true}
-                    onDragStart={(event) => {
-                      if (section === "pinned") {
-                        setDraggedPinnedThreadId(thread.id);
-                        event.dataTransfer.setData(PINNED_THREAD_DRAG_MIME, thread.id);
-                      }
-                      const envId =
-                        thread.environmentId ??
-                        props.project.environmentId ??
-                        EnvironmentId.makeUnsafe("primary");
-                      const payload = {
-                        type: "tabs:agent-thread" as const,
-                        environmentId: envId,
-                        projectId: thread.projectId,
-                        threadId: thread.id,
-                      };
-                      event.dataTransfer.setData(
-                        AGENT_THREAD_DRAG_MIME,
-                        serializeAgentThreadDrag(payload),
-                      );
-                      event.dataTransfer.effectAllowed = "copyMove";
-                      setActiveAgentDrag(payload);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedPinnedThreadId(null);
-                      clearActiveAgentDrag();
-                    }}
-                    onDragOver={(event) => {
-                      if (section === "pinned" && draggedPinnedThreadId !== null)
-                        event.preventDefault();
-                    }}
-                    onDrop={(event) => {
-                      if (section !== "pinned" || draggedPinnedThreadId === null) return;
-                      event.preventDefault();
-                      void dropPinnedThread(thread.id);
-                    }}
-                    data-sidebar-folder-row={
-                      inProjectFolder ? (multiline ? "multiline" : "compact") : undefined
-                    }
-                    style={
-                      rowIndent > 0 && !collapsed ? { marginLeft: `${rowIndent}px` } : undefined
-                    }
-                    className={cn(
-                      "group relative flex items-center rounded-lg transition duration-150",
-                      collapsed ? "justify-center" : "",
-                      "bg-transparent hover:bg-accent/30",
-                      !collapsed && section === "settled" && "opacity-75",
-                    )}
-                  >
-                    {/* Single tall left line marks the open thread; the row itself stays unfilled. */}
-                    {depth > 0 && !collapsed && (
-                      <ThreadTreeGuide
-                        last={lastChild}
-                        railLit={pathMark.railLit}
-                        branchLit={pathMark.elbowLit}
-                        branchY={
-                          inProjectFolder ? (multiline ? 12 : 16) : THREAD_TREE_TITLE_CENTER_PX
-                        }
-                      />
-                    )}
-                    {/* An open nested thread keeps the bar on its family's top thread; its own row is marked by the lit guide. */}
-                    {!collapsed && ((active && depth === 0) || pathMark.familyBar) && (
-                      <span
-                        className={cn(
-                          "absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full",
-                          active ? "bg-foreground" : "bg-foreground/55",
-                        )}
-                      />
-                    )}
-                    {collapsed ? (
-                      // ── Icon-rail: provider logo chip + tooltip matching prototype ──
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <button
-                              type="button"
-                              aria-label={`${thread.title}, ${accessibleState}, ${props.project.name}`}
-                              onPointerDown={prepareSelection}
-                              onClick={(event) => {
-                                if (event.altKey || event.metaKey || event.ctrlKey) {
-                                  props.onOpenThreadToSide?.(thread.id);
-                                  return;
-                                }
-                                selectThread(thread.id);
-                              }}
-                              className={cn(
-                                "relative flex size-9 items-center justify-center rounded-lg transition-colors",
-                                active
-                                  ? "text-foreground"
-                                  : "text-muted-foreground/60 hover:bg-accent/40 hover:text-foreground",
-                              )}
-                            />
-                          }
-                        >
-                          {active && (
-                            <span className="absolute -left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-foreground" />
-                          )}
-                          <span
-                            aria-hidden="true"
-                            className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-muted/35 text-muted-foreground"
-                          >
-                            <ProviderIcon
-                              instanceId={thread.modelSelection.instanceId}
-                              provider={thread.session?.provider}
-                              className="size-4"
-                            />
-                          </span>
-                          {/* ── Status dot badge (only for active attention like running/error/interrupted) ── */}
-                          {(() => {
-                            const attn = deriveThreadAttention(thread);
-                            if (!attn) return null;
-                            return (
-                              <span className="absolute -bottom-1 -right-1 flex size-3.5 items-center justify-center rounded-full bg-background border border-border/40">
-                                {attn.spin ? (
-                                  <Spinner className="size-2.5 text-foreground" />
-                                ) : (
-                                  <span
-                                    className={cn(
-                                      "size-2 rounded-full",
-                                      attn.tone === "red"
-                                        ? "bg-red-400"
-                                        : attn.tone === "amber"
-                                          ? "bg-amber-400"
-                                          : "bg-primary",
-                                    )}
-                                  />
-                                )}
-                              </span>
-                            );
-                          })()}
-                        </TooltipTrigger>
-                        <TooltipPopup side="right" align="start" className="w-72 p-3">
-                          {threadInspector}
-                        </TooltipPopup>
-                      </Tooltip>
-                    ) : (
-                      // ── Full expanded row matching prototype ──
-                      <>
-                        {isRenaming ? (
-                          <div
-                            className={cn(
-                              "min-w-0 flex-1 text-left",
-                              section === "settled" ? "px-1.5 py-1" : "px-1.5 py-1.5",
-                            )}
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <div className="group/rename-capsule relative flex items-center w-full rounded-lg border border-primary/40 bg-zinc-900/90 shadow-sm ring-1 ring-primary/30 transition-all focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 pl-2 pr-1 py-0.5 gap-1.5">
-                              {section === "pinned" && (
-                                <PinIcon
-                                  aria-hidden="true"
-                                  className="size-3.5 shrink-0 text-muted-foreground/55"
-                                />
-                              )}
-                              {(section === "settled" || section === "snoozed") && (
-                                <AssistantBubbleIcon className="size-3.5 shrink-0 text-muted-foreground/50" />
-                              )}
-                              <input
-                                ref={renamingInputRef}
-                                type="text"
-                                value={renamingTitle}
-                                onChange={(event) => setRenamingTitle(event.target.value)}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter") {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    renamingCommittedRef.current = true;
-                                    void commitRename(thread, renamingTitle, thread.title);
-                                  } else if (event.key === "Escape") {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    renamingCommittedRef.current = true;
-                                    cancelRename();
-                                  }
-                                }}
-                                onBlur={() => {
-                                  if (canBlurCommitRef.current && !renamingCommittedRef.current) {
-                                    void commitRename(thread, renamingTitle, thread.title);
-                                  }
-                                }}
-                                onClick={(event) => event.stopPropagation()}
-                                aria-label={t("Rename thread")}
-                                className="h-6 w-full min-w-0 flex-1 bg-transparent border-none p-0 text-xs font-semibold text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-0"
-                              />
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onMouseDown={(event) => {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    renamingCommittedRef.current = true;
-                                    cancelRename();
-                                  }}
-                                  aria-label={t("Cancel rename")}
-                                  title={t("Cancel (Esc)")}
-                                  className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted/80 hover:text-foreground transition active:scale-95 cursor-pointer"
-                                >
-                                  <XIcon className="size-3 stroke-[2.5]" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={renamingTitle.trim().length === 0}
-                                  onMouseDown={(event) => {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    renamingCommittedRef.current = true;
-                                    void commitRename(thread, renamingTitle, thread.title);
-                                  }}
-                                  aria-label={t("Confirm rename")}
-                                  title={t("Save (Enter)")}
-                                  className={cn(
-                                    "flex size-5 items-center justify-center rounded-md transition active:scale-95 cursor-pointer",
-                                    renamingTitle.trim().length === 0
-                                      ? "opacity-30 cursor-not-allowed text-muted-foreground"
-                                      : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs",
-                                  )}
-                                >
-                                  <CheckIcon className="size-3 stroke-[2.5]" />
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  onPointerDown={prepareSelection}
-                                  onClick={(event) => {
-                                    if (event.altKey || event.metaKey || event.ctrlKey) {
-                                      props.onOpenThreadToSide?.(thread.id);
-                                      return;
-                                    }
-                                    selectThread(thread.id);
-                                  }}
-                                  onDoubleClick={(event) => {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    startRename(thread);
-                                  }}
-                                  onKeyDown={(event) => {
-                                    if (event.key === "F2") {
-                                      event.preventDefault();
-                                      event.stopPropagation();
-                                      startRename(thread);
-                                    }
-                                  }}
-                                  className={cn(
-                                    "min-w-0 flex-1 text-left",
-                                    inProjectFolder
-                                      ? "min-h-8 px-2.5 py-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                                      : section === "settled"
-                                        ? "px-2.5 py-1.5"
-                                        : "px-2.5 py-2",
-                                  )}
-                                  aria-current={active ? "page" : undefined}
-                                  aria-label={accessibleRowLabel}
-                                />
-                              }
-                            >
-                              <div className="flex items-center gap-2">
-                                {section === "pinned" && (
-                                  <PinIcon
-                                    aria-hidden="true"
-                                    className="size-3.5 shrink-0 text-muted-foreground/55"
-                                  />
-                                )}
-                                {(section === "settled" || section === "snoozed") && (
-                                  <AssistantBubbleIcon className="size-3.5 shrink-0 text-muted-foreground/50" />
-                                )}
-                                {/* Status dot or spinner for active attention */}
-                                {(() => {
-                                  const attn = deriveThreadAttention(thread);
-                                  if (!attn) return null;
-                                  if (attn.spin) {
-                                    return <Spinner className="size-3 shrink-0 text-foreground" />;
-                                  }
-                                  return (
-                                    <span
-                                      className={cn(
-                                        "size-1.5 shrink-0 rounded-full",
-                                        attn.tone === "red"
-                                          ? "bg-red-400"
-                                          : attn.tone === "amber"
-                                            ? "bg-amber-400"
-                                            : "bg-primary",
-                                      )}
-                                    />
-                                  );
-                                })()}
-                                <div
-                                  onDoubleClick={(event) => {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    startRename(thread);
-                                  }}
-                                  className={cn(
-                                    "truncate text-sm font-semibold tracking-tight transition-colors flex-1 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px]",
-                                    inProjectFolder ? "text-xs" : "text-sm",
-                                    active
-                                      ? "text-foreground font-semibold"
-                                      : isArchived
-                                        ? "text-muted-foreground/40"
-                                        : "text-muted-foreground/60 group-hover:text-foreground",
-                                  )}
-                                >
-                                  {overmindDisplayTitle(thread.title)}
-                                </div>
-                                {inProjectFolder && helperLabel && (
-                                  <span
-                                    aria-hidden="true"
-                                    title={helperLabel}
-                                    className="shrink-0 text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
-                                  >
-                                    <BotIcon className="size-3.5" />
-                                  </span>
-                                )}
-                                {entry.childCount > 0 && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="shrink-0 text-muted-foreground/50 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
-                                  >
-                                    {entry.collapsed ? (
-                                      <ChevronRightIcon className="size-3.5" />
-                                    ) : (
-                                      <ChevronDownIcon className="size-3.5" />
-                                    )}
-                                  </span>
-                                )}
-                                {section === "settled" && (
-                                  <span className="shrink-0 text-[11px] font-normal text-muted-foreground/45 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
-                                    {(() => {
-                                      const age =
-                                        Date.now() -
-                                        new Date(thread.updatedAt ?? thread.createdAt).getTime();
-                                      const days = Math.floor(age / 86_400_000);
-                                      if (days > 0) return `${days}d`;
-                                      const hours = Math.floor(age / 3_600_000);
-                                      if (hours > 0) return `${hours}h`;
-                                      return `${Math.max(1, Math.floor(age / 60_000))}m`;
-                                    })()}
-                                  </span>
-                                )}
-                              </div>
-                              {folderMetadata && (
-                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pr-2 text-[11px] leading-4 text-muted-foreground group-hover:pr-[170px] group-focus-within:pr-[170px]">
-                                  {folderMetadata.branch && (
-                                    <>
-                                      <GitBranchIcon
-                                        aria-hidden="true"
-                                        className="size-3 shrink-0"
-                                      />
-                                      <span className="truncate" title={folderMetadata.branch}>
-                                        {folderMetadata.branch}
-                                      </span>
-                                    </>
-                                  )}
-                                  {folderMetadata.pr && (
-                                    <span className="shrink-0">{folderMetadata.pr}</span>
-                                  )}
-                                  <span
-                                    className="max-w-[45%] shrink-0 truncate"
-                                    title={folderMetadata.agent}
-                                  >
-                                    {folderMetadata.agent}
-                                  </span>
-                                </div>
-                              )}
-                              {!inProjectFolder && section !== "settled" && (
-                                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground/55 pr-2 group-hover:pr-[170px] group-focus-within:pr-[170px] transition-all">
-                                  {section === "snoozed" ? (
-                                    <Clock3Icon className="size-3 shrink-0 text-muted-foreground/60" />
-                                  ) : thread.branch ? (
-                                    <GitBranchIcon className="size-3 shrink-0 text-muted-foreground/60 group-hover:text-foreground/75" />
-                                  ) : (
-                                    <AssistantBubbleIcon className="size-3 shrink-0 text-muted-foreground/60 group-hover:text-foreground/75" />
-                                  )}
-                                  <span className="truncate">
-                                    {section === "snoozed"
-                                      ? `Wakes at ${wakeLabel ?? "the scheduled time"}`
-                                      : (thread.branch ??
-                                        (deriveThreadAttention(thread)?.spin
-                                          ? "Working"
-                                          : thread.error
-                                            ? "Needs attention"
-                                            : threadIsSnoozed
-                                              ? "Snoozed"
-                                              : lifecycleEntry.pinnedAt
-                                                ? "Pinned"
-                                                : "Active"))}
-                                  </span>
-                                  {helperLabel !== null && (
-                                    <span
-                                      className={cn(
-                                        "shrink-0",
-                                        waitingHelpers > 0 && "text-foreground/80",
-                                      )}
-                                    >
-                                      · {helperLabel}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </TooltipTrigger>
-                            <TooltipPopup side="right" align="start" className="w-72 p-3">
-                              {threadInspector}
-                            </TooltipPopup>
-                          </Tooltip>
-                        )}
-                        <div
-                          className={cn(
-                            "absolute right-1.5 top-1/2 z-10 flex h-7 -translate-y-1/2 items-stretch overflow-hidden rounded-full border border-border/80 bg-card/95 shadow-md shadow-black/15 backdrop-blur-md transition duration-150 dark:border-zinc-700/80 dark:bg-zinc-800/95 dark:shadow-black/50",
-                            isRenaming
-                              ? "hidden"
-                              : openThreadMenuId === thread.id
-                                ? "pointer-events-auto opacity-100"
-                                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
-                          )}
-                        >
-                          {entry.childCount > 0 && (
-                            <button
-                              type="button"
-                              aria-expanded={!entry.collapsed}
-                              aria-label={
-                                entry.collapsed
-                                  ? `Show nested under ${thread.title}`
-                                  : `Hide nested under ${thread.title}`
-                              }
-                              title={entry.collapsed ? "Show nested" : "Hide nested"}
-                              onClick={() => toggleParentCollapsed(thread.id)}
-                              className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
-                            >
-                              {entry.collapsed ? (
-                                <ChevronRightIcon aria-hidden="true" className="size-3.5" />
-                              ) : (
-                                <ChevronDownIcon aria-hidden="true" className="size-3.5" />
-                              )}
-                            </button>
-                          )}
-                          {!isArchived && (
-                            <>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <button
-                                      type="button"
-                                      aria-label={
-                                        lifecycleEntry.pinnedAt
-                                          ? t("Unpin thread")
-                                          : t("Pin thread")
-                                      }
-                                      aria-pressed={lifecycleEntry.pinnedAt !== null}
-                                      className={cn(
-                                        "flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors",
-                                        lifecycleEntry.pinnedAt &&
-                                          "bg-primary/15 text-foreground hover:bg-primary/25 hover:text-foreground",
-                                      )}
-                                      onClick={() => void dispatchLifecycle(thread, "pin")}
-                                    />
-                                  }
-                                >
-                                  <PinIcon className="size-3.5" />
-                                </TooltipTrigger>
-                                <TooltipPopup side="top">
-                                  {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
-                                </TooltipPopup>
-                              </Tooltip>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <button
-                                      type="button"
-                                      aria-label={
-                                        threadIsSettled ? t("Reopen thread") : t("Mark thread done")
-                                      }
-                                      className="flex h-full items-center gap-1.5 px-2 text-[11px] font-semibold text-foreground/90 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
-                                      onClick={() => void dispatchLifecycle(thread, "settle")}
-                                    />
-                                  }
-                                >
-                                  <CircleCheckIcon className="size-3.5 shrink-0" />
-                                  <span>{threadIsSettled ? t("Reopen") : t("Mark done")}</span>
-                                </TooltipTrigger>
-                                <TooltipPopup side="top">
-                                  {threadIsSettled ? t("Reopen") : t("Mark as done")}
-                                </TooltipPopup>
-                              </Tooltip>
-                              <Tooltip>
-                                <TooltipTrigger
-                                  render={
-                                    <button
-                                      type="button"
-                                      aria-label={
-                                        threadIsSnoozed ? t("Wake thread now") : t("Snooze thread")
-                                      }
-                                      className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors"
-                                      onClick={() => void dispatchLifecycle(thread, "snooze")}
-                                    />
-                                  }
-                                >
-                                  <Clock3Icon className="size-3.5" />
-                                </TooltipTrigger>
-                                <TooltipPopup side="top">
-                                  {threadIsSnoozed ? t("Wake now") : t("Snooze for 1 hour")}
-                                </TooltipPopup>
-                              </Tooltip>
-                              <div className="my-auto h-3.5 w-px bg-border/60 shrink-0" />
-                            </>
-                          )}
-                          <Menu
-                            open={openThreadMenuId === thread.id}
-                            onOpenChange={(open) => setOpenThreadMenuId(open ? thread.id : null)}
-                          >
-                            <MenuTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  aria-label={t("Thread actions for {title}", {
-                                    title: thread.title,
-                                  })}
-                                  className="flex h-full w-7 items-center justify-center text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors data-[popup-open]:bg-accent data-[popup-open]:text-foreground"
-                                />
-                              }
-                            >
-                              <MoreHorizontalIcon className="size-3.5" />
-                            </MenuTrigger>
-                            <MenuPopup
-                              align="end"
-                              side="bottom"
-                              onPointerLeave={(event) => {
-                                if (event.pointerType !== "mouse") return;
-                                setOpenThreadMenuId(null);
-                                const focused = document.activeElement;
-                                if (
-                                  focused instanceof HTMLElement &&
-                                  event.currentTarget.contains(focused)
-                                ) {
-                                  focused.blur();
-                                }
-                              }}
-                              className="min-w-48 rounded-xl border border-white/20 bg-popover/75 p-1.5 shadow-[0_18px_50px_-18px_rgba(0,0,0,0.55)] ring-1 ring-black/5 backdrop-blur-2xl supports-[backdrop-filter]:bg-popover/65 dark:border-white/10 dark:ring-white/5"
-                            >
-                              {!isArchived && (
-                                <>
-                                  <MenuItem onClick={() => props.onOpenThreadToSide?.(thread.id)}>
-                                    <Columns2Icon className="size-3.5" />
-                                    {t("Open to the side")}
-                                  </MenuItem>
-                                  <MenuItem
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      setOpenThreadMenuId(null);
-                                      startRename(thread);
-                                    }}
-                                  >
-                                    <PencilIcon className="size-3.5" />
-                                    {t("Rename thread")}
-                                  </MenuItem>
-                                  <MenuItem onClick={() => void dispatchLifecycle(thread, "pin")}>
-                                    <PinIcon className="size-3.5" />
-                                    {lifecycleEntry.pinnedAt ? t("Unpin thread") : t("Pin thread")}
-                                  </MenuItem>
-                                  {lifecycleEntry.pinnedAt && (
-                                    <>
-                                      <MenuItem onClick={() => void movePinnedThread(thread, "up")}>
-                                        <ArrowUpIcon className="size-3.5" />
-                                        {t("Move pinned thread up")}
-                                      </MenuItem>
-                                      <MenuItem
-                                        onClick={() => void movePinnedThread(thread, "down")}
-                                      >
-                                        <ArrowDownIcon className="size-3.5" />
-                                        {t("Move pinned thread down")}
-                                      </MenuItem>
-                                    </>
-                                  )}
-                                  {threadIsSettled ? (
-                                    <MenuItem
-                                      onClick={() => void dispatchLifecycle(thread, "settle")}
-                                    >
-                                      <CircleCheckIcon className="size-3.5" />
-                                      {t("Reopen")}
-                                    </MenuItem>
-                                  ) : (
-                                    <MenuItem
-                                      onClick={() => void dispatchLifecycle(thread, "settle")}
-                                    >
-                                      <CircleCheckIcon className="size-3.5" />
-                                      {t("Mark as done")}
-                                    </MenuItem>
-                                  )}
-                                  {threadIsSnoozed ? (
-                                    <MenuItem
-                                      onClick={() => void dispatchLifecycle(thread, "snooze")}
-                                    >
-                                      <Clock3Icon className="size-3.5" />
-                                      {t("Wake now")}
-                                    </MenuItem>
-                                  ) : (
-                                    <MenuSub>
-                                      <MenuSubTrigger>
-                                        <Clock3Icon className="size-3.5" />
-                                        {t("Snooze")}
-                                      </MenuSubTrigger>
-                                      <MenuSubPopup>
-                                        {resolveSnoozePresets().map((preset) => (
-                                          <MenuItem
-                                            key={preset.id}
-                                            onClick={() =>
-                                              void dispatchLifecycle(
-                                                thread,
-                                                "snooze",
-                                                preset.snoozedUntil,
-                                              )
-                                            }
-                                          >
-                                            {preset.label} ({preset.whenLabel})
-                                          </MenuItem>
-                                        ))}
-                                      </MenuSubPopup>
-                                    </MenuSub>
-                                  )}
-                                  <MenuSeparator />
-                                </>
-                              )}
-                              {isArchived ? (
-                                <>
-                                  <MenuItem
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      setOpenThreadMenuId(null);
-                                      startRename(thread);
-                                    }}
-                                  >
-                                    <PencilIcon className="size-3.5" />
-                                    {t("Rename thread")}
-                                  </MenuItem>
-                                  <MenuItem onClick={() => void props.onUnarchiveThread(thread)}>
-                                    <ArchiveRestoreIcon className="size-3.5" />
-                                    {t("Unarchive thread")}
-                                  </MenuItem>
-                                </>
-                              ) : (
-                                <MenuItem onClick={() => void props.onArchiveThread(thread)}>
-                                  <ArchiveIcon className="size-3.5" />
-                                  {t("Archive thread")}
-                                </MenuItem>
-                              )}
-                              {(thread.environmentId ?? props.project.environmentId) && (
-                                <MenuItem
-                                  onClick={() => {
-                                    const environmentId =
-                                      thread.environmentId ?? props.project.environmentId;
-                                    if (!environmentId) return;
-                                    copyConversationLink(
-                                      composerThreadReference(
-                                        environmentId,
-                                        thread.id,
-                                        thread.title,
-                                      ),
-                                      undefined,
-                                    );
-                                  }}
-                                >
-                                  <CopyIcon aria-hidden="true" className="size-3.5" />
-                                  {t("Copy conversation link")}
-                                </MenuItem>
-                              )}
-                              {deviceSharingAvailable &&
-                                isPrimaryEnvironment(thread.environmentId) && (
-                                  <MenuItem onClick={() => setShareThreadId(thread.id)}>
-                                    <Share2Icon aria-hidden="true" className="size-3.5" />
-                                    {t("Share with device…")}
-                                  </MenuItem>
-                                )}
-                              {scratchRoot &&
-                                props.project.cwd === scratchRoot &&
-                                thread.worktreePath &&
-                                thread.worktreePath !== scratchRoot && (
-                                  <MenuItem
-                                    onClick={() => {
-                                      promoteThread.reset();
-                                      setThreadToPromote(thread);
-                                    }}
-                                  >
-                                    <FolderIcon aria-hidden="true" className="size-3.5" />
-                                    {t("Create Project from Thread…")}
-                                  </MenuItem>
-                                )}
-                              <MenuItem
-                                variant="destructive"
-                                onClick={() => setThreadPendingDelete(thread)}
-                              >
-                                <Trash2Icon className="size-3.5" />
-                                {t("Delete thread")}
-                              </MenuItem>
-                            </MenuPopup>
-                          </Menu>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </Fragment>
+                <AgentsThreadRow
+                  key={JSON.stringify([projectKey, thread.id])}
+                  groupName={groupForThread(groups, thread.id)}
+                  selected={selectedIds.has(thread.id)}
+                  cachedBranch={projectGitStatusQuery.data?.branch}
+                  thread={thread}
+                  section={section}
+                  first={first}
+                  depth={depth}
+                  lastChild={lastChild}
+                  active={active}
+                  projectFolderLayout={projectFolderLayout}
+                  inProjectFolder={inProjectFolder}
+                  multiline={multiline}
+                  rowIndent={rowIndent}
+                  helperLabel={helperLabel}
+                  waitingHelpers={waitingHelpers}
+                  deviceSharingAvailable={deviceSharingAvailable}
+                  scratchRoot={scratchRoot}
+                  remoteMachineLabel={remoteMachineLabel}
+                  collapsed={collapsed}
+                  snoozePresets={snoozePresets}
+                  renamingInputRef={renamingInputRef}
+                  renamingCommittedRef={renamingCommittedRef}
+                  canBlurCommitRef={canBlurCommitRef}
+                  actions={actions}
+                  project={props.project}
+                  childCount={entry.childCount}
+                  childrenCollapsed={entry.collapsed}
+                  snoozedCount={section === "snoozed" && first ? snoozedCount : 0}
+                  familyBar={pathMark.familyBar}
+                  railLit={pathMark.railLit}
+                  elbowLit={pathMark.elbowLit}
+                  folderAgent={folderMetadata?.agent}
+                  folderPr={folderMetadata?.pr}
+                  folderBranch={folderMetadata?.branch}
+                  isRenaming={isRenaming}
+                  renamingTitle={isRenaming ? renamingTitle : ""}
+                  menuOpen={openThreadMenuId === thread.id}
+                  threadIsSnoozed={isSnoozed(thread, lifecycleNow)}
+                  activeReorderEnabled={activeReorderEnabled}
+                  canMoveActiveUp={
+                    section === "active" &&
+                    depth === 0 &&
+                    (activeReorderState.availability.get(thread.id)?.canMoveUp ?? false)
+                  }
+                  canMoveActiveDown={
+                    section === "active" &&
+                    depth === 0 &&
+                    (activeReorderState.availability.get(thread.id)?.canMoveDown ?? false)
+                  }
+                />
               );
             })}
             {!normalizedThreadSearch &&
@@ -4212,6 +5083,43 @@ export function AgentsThreadList(props: {
               )}
           </div>
         </ScrollArea>
+        {props.active && !collapsed && projectEnvironmentId && (
+          <SidebarTriageDropTargets
+            environmentId={projectEnvironmentId}
+            projectId={props.project.id}
+            roots={roots}
+            dispatch={(thread, action) => {
+              setDraggedPinnedThreadId(null);
+              setDraggedActiveThread(null);
+              return dispatchLifecycle(thread, action);
+            }}
+          />
+        )}
+        {props.active && !collapsed && projectEnvironmentId && (
+          <SidebarHostPressure
+            environmentId={projectEnvironmentId}
+            label={projectConfig?.environment.label || remoteMachineLabel || t("Local machine")}
+          />
+        )}
+        {workingCount > 0 && (
+          <div className="shrink-0 border-t border-border/50 px-2 py-1">
+            <button
+              type="button"
+              aria-pressed={showingWorking}
+              onClick={() => setWorkingProject(showingWorking ? null : projectKey)}
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent/50 aria-pressed:text-foreground"
+            >
+              <ZapIcon aria-hidden="true" className="size-3.5" />
+              {t("Working")}
+              <span className="ml-auto tabular-nums">{workingCount}</span>
+              {showingWorking ? (
+                <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+              ) : (
+                <ChevronUpIcon aria-hidden="true" className="size-3.5" />
+              )}
+            </button>
+          </div>
+        )}
         {!projectFolderLayout && activeTaskView && snoozedCount > 0 && (
           <div className={cn("shrink-0 border-t border-border/50", collapsed ? "p-1.5" : "p-2")}>
             <Tooltip>
@@ -4291,6 +5199,7 @@ export function AgentsThreadList(props: {
           onClose={() => setShareThreadId(null)}
         />
       )}
+      <ThreadHandoffDialog />
       <AlertDialog
         open={threadToPromote !== null}
         onOpenChange={(open) => {

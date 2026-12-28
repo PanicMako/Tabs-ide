@@ -19,6 +19,10 @@ import {
 import type { ThreadFindTarget } from "~/lib/threadFindNavigation";
 import ChatMarkdown from "./ChatMarkdown";
 import { UserMessageBody } from "./chat/MessagesTimeline";
+import {
+  getVirtualTimelineFind,
+  subscribeVirtualTimelineFindRegistry,
+} from "./chat/timelineVirtualFind";
 
 type HistoryMatch = OrchestrationV2SearchThreadResult["matches"][number];
 type HistoryContext = OrchestrationV2GetThreadFindContextResult;
@@ -301,7 +305,35 @@ export function ChatFindBar({
     match: HistoryMatch;
     value?: HistoryContext | null;
   } | null>(null);
+  const [, setRegistryTick] = useState(0);
+  const [timelineRevision, setTimelineRevision] = useState(0);
+  const [, setVirtualMountTick] = useState(0);
+  const virtualFind = getVirtualTimelineFind(root.current);
+
+  useEffect(() => {
+    const element = root.current;
+    return subscribeVirtualTimelineFindRegistry(element, () => setRegistryTick((tick) => tick + 1));
+  }, [root]);
+
+  useEffect(() => {
+    if (!virtualFind) return;
+    return virtualFind.subscribe(() => setTimelineRevision((revision) => revision + 1));
+  }, [virtualFind]);
+
+  useEffect(
+    () => () => {
+      getVirtualTimelineFind(root.current)?.revealRow(null);
+    },
+    [root],
+  );
+
   const submittedQuery = query.trim();
+  useEffect(() => {
+    if (!submittedQuery) {
+      virtualFind?.revealRow(null);
+    }
+  }, [submittedQuery, virtualFind]);
+
   const ranges = localResults?.query === submittedQuery ? localResults.ranges : NO_RANGES;
   const currentHistory = historyState?.query === submittedQuery ? historyState : null;
   const historyResult = currentHistory?.status === "ready" ? currentHistory : null;
@@ -313,7 +345,29 @@ export function ChatFindBar({
       (total, match) => total + (match.occurrenceCount ?? 1),
       0,
     ) ?? 0;
-  const localIndex = Math.min(index, ranges.length - 1);
+  const useVirtualLocal = !history && Boolean(virtualFind?.isVirtualized);
+  const virtualLocalHits =
+    useVirtualLocal && virtualFind && submittedQuery
+      ? virtualFind.searchLocalRows(submittedQuery, root.current)
+      : [];
+  const localCount = useVirtualLocal ? virtualLocalHits.length : ranges.length;
+  const localIndex = localCount > 0 ? Math.min(index, localCount - 1) : 0;
+  const activeVirtualHit = useVirtualLocal ? virtualLocalHits[localIndex] : undefined;
+  const virtualHistoryLocation =
+    activeMatch && virtualFind
+      ? virtualFind.locateHistoryMatch(
+          activeMatch.role === "plan"
+            ? { role: "plan", planId: activeMatch.planId }
+            : { role: activeMatch.role, messageId: activeMatch.messageId },
+        )
+      : undefined;
+  const virtualHistoryRowId = virtualHistoryLocation?.found
+    ? virtualHistoryLocation.rowId
+    : undefined;
+  const virtualHistoryRowIndex = virtualHistoryLocation?.found
+    ? virtualHistoryLocation.rowIndex
+    : undefined;
+  const inLoadedVirtualTimeline = Boolean(virtualHistoryLocation?.found);
 
   useEffect(() => {
     input.current?.focus();
@@ -400,9 +454,10 @@ export function ChatFindBar({
     };
   }, [history, refresh, submittedQuery]);
 
+  const isActiveMatchMounted = activeMatch !== undefined && mountedMatch === activeMatch;
   useEffect(() => {
     if (!history || !activeMatch) return;
-    if (mountedFindItem(root.current, activeMatch)) {
+    if (mountedFindItem(root.current, activeMatch) || inLoadedVirtualTimeline) {
       setHistoricalContext(null);
       return;
     }
@@ -417,38 +472,143 @@ export function ChatFindBar({
       },
     );
     return () => controller.abort();
-  }, [activeMatch, history, mountedMatch, root]);
+  }, [activeMatch, history, inLoadedVirtualTimeline, isActiveMatchMounted, root]);
 
-  const selectionToReveal = useRef<{ query: string; match?: HistoryMatch; occurrence: number }>(
-    undefined,
-  );
-  useLayoutEffect(() => {
+  const selectionToReveal = useRef<{
+    query: string;
+    match?: HistoryMatch;
+    rowId?: string;
+    occurrence: number;
+  }>(undefined);
+  useEffect(() => {
     const previous = selectionToReveal.current;
-    const mounted = activeMatch ? mountedFindItem(root.current, activeMatch) : undefined;
-    setMountedMatch(mounted ? activeMatch : undefined);
-    const selectedOccurrence = activeMatch ? occurrence : localIndex;
-    const reveal =
-      previous?.query !== submittedQuery ||
-      previous?.match !== activeMatch ||
-      previous?.occurrence !== selectedOccurrence;
-    if (activeMatch && !mounted) {
-      if (previous) clearFindHighlights();
-      selectionToReveal.current = undefined;
+    if (activeMatch) {
+      const mounted = mountedFindItem(root.current, activeMatch);
+      setMountedMatch(mounted ? activeMatch : undefined);
+      const reveal =
+        previous?.query !== submittedQuery ||
+        previous?.match !== activeMatch ||
+        previous?.occurrence !== occurrence;
+      if (!mounted) {
+        if (previous) clearFindHighlights();
+        selectionToReveal.current = undefined;
+        if (
+          virtualHistoryRowId !== undefined &&
+          virtualHistoryRowIndex !== undefined &&
+          virtualFind
+        ) {
+          virtualFind.revealRow(virtualHistoryRowId, virtualHistoryRowIndex, () =>
+            setVirtualMountTick((tick) => tick + 1),
+          );
+        } else {
+          virtualFind?.revealRow(null);
+        }
+        return;
+      }
+      if (
+        virtualHistoryRowId !== undefined &&
+        virtualHistoryRowIndex !== undefined &&
+        virtualFind
+      ) {
+        virtualFind.revealRow(virtualHistoryRowId, virtualHistoryRowIndex, undefined, {
+          scroll: false,
+        });
+      }
+      const current = findTextRanges(mounted, submittedQuery, 1, occurrence)[0];
+      if (current) {
+        selectionToReveal.current = {
+          query: submittedQuery,
+          match: activeMatch,
+          occurrence,
+        };
+      }
+      paintFindHighlights(ranges, current, reveal);
+      if (reveal && !current) mounted.scrollIntoView({ block: "center" });
+      if (reveal && current && virtualFind) {
+        const frame = requestAnimationFrame(() => {
+          const viewport = root.current?.getBoundingClientRect();
+          if (!viewport || !current.startContainer.isConnected) return;
+          const rect = current.getBoundingClientRect();
+          if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+            paintFindHighlights(ranges, current, true);
+          }
+        });
+        return () => cancelAnimationFrame(frame);
+      }
       return;
     }
-    const current = mounted
-      ? findTextRanges(mounted, submittedQuery, 1, occurrence)[0]
-      : ranges[localIndex];
+
+    setMountedMatch(undefined);
+
+    if (activeVirtualHit) {
+      const mounted =
+        root.current?.querySelector<HTMLElement>(
+          `[${activeVirtualHit.attribute}="${CSS.escape(activeVirtualHit.targetId)}"]`,
+        ) ?? undefined;
+      const reveal =
+        previous?.query !== submittedQuery ||
+        previous?.rowId !== activeVirtualHit.rowId ||
+        previous?.occurrence !== activeVirtualHit.occurrence;
+      if (!mounted) {
+        if (previous) clearFindHighlights();
+        selectionToReveal.current = undefined;
+        virtualFind?.revealRow(activeVirtualHit.rowId, activeVirtualHit.rowIndex, () =>
+          setVirtualMountTick((tick) => tick + 1),
+        );
+        return;
+      }
+      virtualFind?.revealRow(activeVirtualHit.rowId, activeVirtualHit.rowIndex, undefined, {
+        scroll: false,
+      });
+      const rowMatches = findTextRanges(mounted, submittedQuery);
+      const current =
+        rowMatches[Math.min(activeVirtualHit.occurrence, Math.max(0, rowMatches.length - 1))];
+      if (current) {
+        selectionToReveal.current = {
+          query: submittedQuery,
+          rowId: activeVirtualHit.rowId,
+          occurrence: activeVirtualHit.occurrence,
+        };
+      }
+      paintFindHighlights(ranges, current, reveal);
+      if (reveal && !current) mounted.scrollIntoView({ block: "center" });
+      if (reveal && current && virtualFind) {
+        const frame = requestAnimationFrame(() => {
+          const viewport = root.current?.getBoundingClientRect();
+          if (!viewport || !current.startContainer.isConnected) return;
+          const rect = current.getBoundingClientRect();
+          if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+            paintFindHighlights(ranges, current, true);
+          }
+        });
+        return () => cancelAnimationFrame(frame);
+      }
+      return;
+    }
+
+    const reveal = previous?.query !== submittedQuery || previous?.occurrence !== localIndex;
+    const current = ranges[localIndex];
     if (current) {
       selectionToReveal.current = {
         query: submittedQuery,
-        ...(activeMatch ? { match: activeMatch } : {}),
-        occurrence: selectedOccurrence,
+        occurrence: localIndex,
       };
     }
     paintFindHighlights(ranges, current, reveal);
-    if (reveal && mounted && !current) mounted.scrollIntoView({ block: "center" });
-  }, [activeMatch, localIndex, occurrence, ranges, root, submittedQuery]);
+  }, [
+    activeMatch,
+    activeVirtualHit,
+    localIndex,
+    occurrence,
+    ranges,
+    root,
+    submittedQuery,
+    timelineRevision,
+    virtualFind,
+    virtualHistoryLocation?.found,
+    virtualHistoryRowId,
+    virtualHistoryRowIndex,
+  ]);
 
   const step = (direction: 1 | -1) => {
     if (historyResult?.counting) return;
@@ -457,8 +617,8 @@ export function ChatFindBar({
         ...historyResult,
         index: nextMatchIndex(historyCount, historyResult.index, direction),
       });
-    } else if (ranges.length > 0) {
-      setIndex(nextMatchIndex(ranges.length, localIndex, direction));
+    } else if (localCount > 0) {
+      setIndex(nextMatchIndex(localCount, localIndex, direction));
     }
   };
 
@@ -468,14 +628,14 @@ export function ChatFindBar({
       ? "Counting matches…"
       : historyResult && activeMatch
         ? `${historyResult.index + 1} of ${historyCount}${historyResult.result.truncated ? "+" : ""}`
-        : ranges.length > 0
-          ? `${localIndex + 1} of ${ranges.length}`
+        : localCount > 0
+          ? `${localIndex + 1} of ${localCount}`
           : history && currentHistory === null
             ? "Searching…"
             : currentHistory?.status === "error"
               ? "History unavailable"
               : "No matches";
-  const canStep = !historyResult?.counting && (activeMatch !== undefined || ranges.length > 0);
+  const canStep = !historyResult?.counting && (activeMatch !== undefined || localCount > 0);
 
   return (
     <div className="absolute top-2 right-3 z-10 flex max-w-[calc(100%_-_1.5rem)] flex-col items-end gap-2">

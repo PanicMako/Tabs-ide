@@ -15,6 +15,8 @@ import type {
   OrchestrationThreadActivity,
   ProjectScript as ContractProjectScript,
   ThreadId,
+  ThreadHandoffState,
+  ThreadLinkOrigin,
   ProjectId,
   RunId,
   ScopedThreadRef,
@@ -167,6 +169,8 @@ export interface Thread {
   messages: ChatMessage[];
   /** Content known from the shell before the thread detail has loaded. */
   visibleItemCount?: number | undefined;
+  /** Work and lifecycle state from the last synchronized shell row. */
+  triageRevision?: string | undefined;
   proposedPlans: ProposedPlan[];
   error: string | null;
   usageLimit?: ThreadUsageLimit | null;
@@ -176,7 +180,10 @@ export interface Thread {
   /** Background work from the owning environment's thread shell. */
   pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined;
   /** Current work from the thread shell, available before loading its conversation. */
+  autoSettleDisabledAt?: string | null;
   sidebarWork?: {
+    readonly pendingRequest?: { readonly approval: boolean; readonly createdAt: string } | null;
+    readonly failed?: boolean;
     readonly running: boolean;
     readonly needsAttention: boolean;
     readonly lastSentAt: string | null;
@@ -191,11 +198,14 @@ export interface Thread {
   snoozedAt?: string | null;
   pinnedAt?: string | null;
   pinOrderKey?: string | null;
+  activeOrderKey?: string | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null;
   linkedIssue?: IssueRef | null;
   issueLinks?: readonly IssueLink[];
   pullRequests?: ThreadPullRequestLink[];
   titleRegeneration?: ThreadTitleRegeneration | null;
+  handoff?: ThreadHandoffState;
+  linkOrigin?: ThreadLinkOrigin;
   branch: string | null;
   worktreePath: string | null;
   turnDiffSummaries: TurnDiffSummary[];

@@ -42,6 +42,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import { consumeSequentially } from "./ProviderCommitBatch.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import {
   ProviderAdapterEventStreamError,
@@ -610,6 +611,7 @@ it.effect("fails the run when its ownership check cannot be read before calling 
         Layer.mergeAll(
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           Layer.mock(EventSink.EventSinkV2)({
+            consumeProviderEvents: consumeSequentially,
             writeIfRunCurrent: (input) =>
               Ref.update(writes, (current) => [...current, ...input.events]).pipe(
                 Effect.as({ committed: true, storedEvents: [] }),
@@ -902,6 +904,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
               ),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            consumeProviderEvents: consumeSequentially,
             writeWithEffects: (input) =>
               Ref.update(writes, (current) => [
                 ...current,
@@ -1017,6 +1020,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
                 scenario === "start-guard" ? Effect.void : Effect.die("not reached"),
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: consumeSequentially,
               writeIfRunCurrent: (input) =>
                 Effect.gen(function* () {
                   assert.equal(input.threadId, threadId);
@@ -1188,6 +1192,7 @@ it.effect("keeps ingesting owned child events after the root turn terminalizes",
         Layer.mergeAll(
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           Layer.mock(EventSink.EventSinkV2)({
+            consumeProviderEvents: consumeSequentially,
             write: () => Effect.succeed([]),
             writeWithEffects: (input) =>
               Effect.gen(function* () {
@@ -1619,6 +1624,7 @@ it.effect(
               captureBaseline: () => Effect.void,
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: consumeSequentially,
               write: () => Effect.succeed([]),
               writeWithEffects: (input) =>
                 Effect.gen(function* () {
@@ -1842,6 +1848,7 @@ it.effect("drops late root provider-thread writes from a superseded attempt", ()
         Layer.mergeAll(
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           Layer.mock(EventSink.EventSinkV2)({
+            consumeProviderEvents: consumeSequentially,
             write: () => Effect.succeed([]),
             writeWithEffects: (input) =>
               Effect.gen(function* () {
@@ -2056,6 +2063,7 @@ it.effect(
               captureBaseline: () => Effect.void,
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: consumeSequentially,
               write: () => Effect.succeed([]),
               writeWithEffects: (input) =>
                 Effect.gen(function* () {
@@ -2235,6 +2243,7 @@ it.effect(
               captureBaseline: () => Effect.void,
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: consumeSequentially,
               write: () => Effect.succeed([]),
               writeWithEffects: (input) =>
                 Effect.gen(function* () {
@@ -2412,6 +2421,7 @@ it.effect(
               captureBaseline: () => Effect.void,
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: consumeSequentially,
               write: () => Effect.succeed([]),
               writeWithEffects: (input) =>
                 Effect.gen(function* () {
@@ -2793,6 +2803,7 @@ it.effect(
               captureBaseline: () => Effect.void,
             }),
             Layer.mock(EventSink.EventSinkV2)({
+              consumeProviderEvents: consumeSequentially,
               write: () => Effect.succeed([]),
               writeWithEffects: (input) =>
                 Effect.gen(function* () {
@@ -3496,6 +3507,7 @@ function captureRootRunTermination(input: {
         Layer.mergeAll(
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           Layer.mock(EventSink.EventSinkV2)({
+            consumeProviderEvents: consumeSequentially,
             write: (payload) =>
               Effect.gen(function* () {
                 for (const event of payload.events) {
@@ -3964,6 +3976,7 @@ function runBackgroundItemScenario(
         Layer.mergeAll(
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           Layer.mock(EventSink.EventSinkV2)({
+            consumeProviderEvents: consumeSequentially,
             write: () => Effect.succeed([]),
             writeWithEffects: (input) =>
               Effect.gen(function* () {

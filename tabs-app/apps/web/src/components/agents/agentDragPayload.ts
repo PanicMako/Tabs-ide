@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@tabs/contracts";
 import { useEffect, useSyncExternalStore } from "react";
 
 export const AGENT_THREAD_DRAG_MIME = "application/x-tabs-agent-thread";
+export const ACTIVE_THREAD_DRAG_MIME = "application/x-tabs-active-thread";
 export const PINNED_THREAD_DRAG_MIME = "application/x-tabs-pinned-thread";
 
 export interface AgentThreadDragPayload {

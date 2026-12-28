@@ -5,9 +5,10 @@ import { Atom } from "@tabs/client-runtime/state";
 import { hiddenThreadTags } from "../lib/threadVisibility";
 import { appAtomRegistry } from "../state/atomRegistry";
 import { environmentTagPreferencesAtom } from "../state/environmentTags";
-import { createWsNativeApi } from "../wsNativeApi";
+import { createWsNativeApi, getWsTransport } from "../wsNativeApi";
 import { WsTransport } from "../wsTransport";
 import { ensureNativeApi } from "../nativeApi";
+import { registerThreadHandoffApi } from "../state/threadHandoff";
 import {
   machineAllowed,
   ProfileMachineError,
@@ -43,6 +44,7 @@ export type EnvironmentApiRegistryEvent =
       readonly type: "disconnected";
       readonly environmentId: EnvironmentId;
       readonly layout?: "forget";
+      readonly reconnecting?: true;
     };
 
 export const remoteEnvironmentConfigsAtom = Atom.make<ReadonlyMap<string, ServerConfig>>(
@@ -74,14 +76,18 @@ function publishConnectedT3Labels() {
   }
 }
 
-function publishRemoteConfig(environmentId: string, config: ServerConfig | null) {
+function publishRemoteConfig(
+  environmentId: string,
+  config: ServerConfig | null,
+  options?: { preserveTags?: boolean },
+) {
   appAtomRegistry.update(remoteEnvironmentConfigsAtom, (current) => {
     const next = new Map(current);
     if (config) next.set(environmentId, config);
     else next.delete(environmentId);
     return next;
   });
-  publishRemoteTags(environmentId, config?.settings);
+  if (!options?.preserveTags) publishRemoteTags(environmentId, config?.settings);
 }
 
 export function applyRemoteSettingsFields(
@@ -162,6 +168,8 @@ export async function initializePrimaryEnvironmentApi(): Promise<EnvironmentId> 
   const environmentId = config.environment.environmentId;
   setPrimaryEnvironmentId(environmentId);
   entries.set(environmentId, { api, transport: null, config });
+  registerThreadHandoffApi(api.threadHandoff ?? null);
+  registerThreadHandoffApi(api.threadHandoff ?? null, environmentId);
   emit({ type: "connected", environmentId, api, primary: true });
   return environmentId;
 }
@@ -334,6 +342,7 @@ async function openRemoteEnvironment(
   const publishVerifiedConnection = () => {
     if (environmentKind === "t3") publishConnectedT3Labels();
     publishRemoteConfig(environmentId, entry.config);
+    registerThreadHandoffApi(api.threadHandoff ?? null, entry.config.environment.environmentId);
     emit({
       type: "connected",
       environmentId: entry.config.environment.environmentId,
@@ -392,9 +401,13 @@ async function openRemoteEnvironment(
     reconnectRevision++;
     if (entry.verifiedGeneration === null) return;
     entry.verifiedGeneration = null;
-    publishRemoteConfig(environmentId, null);
+    publishRemoteConfig(environmentId, null, { preserveTags: true });
     if (environmentKind === "t3") publishConnectedT3Labels();
-    emit({ type: "disconnected", environmentId: environmentId as EnvironmentId });
+    emit({
+      type: "disconnected",
+      environmentId: environmentId as EnvironmentId,
+      reconnecting: true,
+    });
   });
   stillRegistering = false;
   publishVerifiedConnection();
@@ -422,6 +435,14 @@ export function connectedEnvironmentApi(environmentId: string): NativeApi | null
   return entry && isVerifiedEntry(entry) ? entry.api : null;
 }
 
+/** Only returns a transport that is currently open and registered to this environment. */
+export function connectedEnvironmentTransport(environmentId: string): WsTransport | null {
+  const entry = entries.get(environmentId);
+  if (!entry || !isVerifiedEntry(entry)) return null;
+  const transport = entry.transport ?? getWsTransport();
+  return transport?.getOpenConnectionGeneration() != null ? transport : null;
+}
+
 /** Pins work associated with a remote environment to its currently verified socket. */
 export function bindConnectedRemoteEnvironment(environmentId: EnvironmentId) {
   const entry = entries.get(environmentId);
@@ -439,6 +460,11 @@ export function bindConnectedRemoteEnvironment(environmentId: EnvironmentId) {
 export function environmentConfig(environmentId: string): ServerConfig | null {
   const entry = entries.get(environmentId);
   return entry && isVerifiedEntry(entry) ? entry.config : null;
+}
+
+/** The last verified capabilities remain available while the socket reconnects. */
+export function supportsThreadTriageReplay(environmentId: string): boolean {
+  return entries.get(environmentId)?.config.environment.capabilities.threadTriageReplay === true;
 }
 
 export function connectedEnvironmentIds(): ReadonlyArray<string> {
@@ -475,6 +501,7 @@ function closeRemoteEnvironment(environmentId: string, reason: Error, layout?: "
   const entry = entries.get(environmentId);
   entries.delete(environmentId);
   entry?.transport?.dispose();
+  registerThreadHandoffApi(null, environmentId as EnvironmentId);
   setConnectionError(environmentId, null);
   if (entry?.t3Hostname !== undefined) publishConnectedT3Labels();
   publishRemoteConfig(environmentId, null);

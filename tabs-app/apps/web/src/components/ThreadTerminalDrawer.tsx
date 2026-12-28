@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   ProviderInstanceId,
+  type EnvironmentId,
   type ThreadId,
   type NativeApi,
   type TerminalAttachStreamEvent,
@@ -50,10 +51,11 @@ import {
 } from "./TerminalSelectionReview";
 import { handleTerminalMiddleClick } from "~/lib/terminalMiddleClick";
 import { openInPreferredEditor } from "../editorPreferences";
+import { pullRequestLinkOrigin } from "../lib/openPullRequestLink";
 import {
-  extractTerminalLinks,
+  collectTerminalBufferLinks,
   isTerminalLinkActivation,
-  resolvePathLinkTarget,
+  resolveTerminalPathLinkTarget,
 } from "../terminal-links";
 import { useClientSettings, useKeybindings } from "../state/settings";
 import {
@@ -512,14 +514,11 @@ function ConnectedTerminalViewport({
           return;
         }
 
-        const line = activeTerminal.buffer.active.getLine(bufferLineNumber - 1);
-        if (!line) {
-          callback(undefined);
-          return;
-        }
-
-        const lineText = line.translateToString(true);
-        const matches = extractTerminalLinks(lineText);
+        const matches = collectTerminalBufferLinks(
+          activeTerminal.buffer.active,
+          bufferLineNumber,
+          activeTerminal.cols,
+        );
         if (matches.length === 0) {
           callback(undefined);
           return;
@@ -528,10 +527,7 @@ function ConnectedTerminalViewport({
         callback(
           matches.map((match) => ({
             text: match.text,
-            range: {
-              start: { x: match.start + 1, y: bufferLineNumber },
-              end: { x: match.end, y: bufferLineNumber },
-            },
+            range: match.range,
             activate: (event: MouseEvent) => {
               if (!isTerminalLinkActivation(event)) return;
 
@@ -541,7 +537,14 @@ function ConnectedTerminalViewport({
               if (match.kind === "url") {
                 // Terminal links already need a modifier to activate, so the
                 // modifier is not the "system browser" escape hatch here.
-                void openLink(match.text).catch((error) => {
+                const origin = pullRequestLinkOrigin(event.target);
+                void openLink(match.text, {
+                  origin: {
+                    ...(environmentId && origin?.environmentId !== environmentId ? {} : origin),
+                    environmentId:
+                      (environmentId as EnvironmentId | null | undefined) ?? origin?.environmentId,
+                  },
+                }).catch((error) => {
                   writeSystemMessage(
                     latestTerminal,
                     error instanceof Error ? error.message : "Unable to open link",
@@ -550,7 +553,8 @@ function ConnectedTerminalViewport({
                 return;
               }
 
-              const target = resolvePathLinkTarget(match.text, cwd);
+              const target = resolveTerminalPathLinkTarget(match.text, cwd);
+              if (target === null) return;
               void openInPreferredEditor(api, target).catch((error) => {
                 writeSystemMessage(
                   latestTerminal,

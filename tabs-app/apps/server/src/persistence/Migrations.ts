@@ -91,6 +91,7 @@ import Migration0073 from "./Migrations/073_IssueTrackerAdditionalScopes.ts";
 import Migration0074 from "./Migrations/074_AutomaticAgentFeedbackClaims.ts";
 import Migration0075 from "./Migrations/075_ReviewWorkspace.ts";
 import Migration0076 from "./Migrations/076_ProviderPendingTasksIndex.ts";
+import Migration0077 from "./Migrations/077_ThreadHandoff.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -179,6 +180,7 @@ export const migrationEntries = [
   [74, "AutomaticAgentFeedbackClaims", Migration0074],
   [75, "ReviewWorkspace", Migration0075],
   [76, "ProviderPendingTasksIndex", Migration0076],
+  [77, "ThreadHandoff", Migration0077],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -21,6 +21,7 @@ import {
 } from "../../threadAccess.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as PeerRemoteChildTransport from "../../../peer/remoteDelegation/PeerRemoteChildTransport.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -219,6 +220,39 @@ export const layer = ThreadToolkit.toLayer({
       if (input.action === "read")
         return yield* readPendingQuestion({ threadId: input.threadId, requestId });
       const answers = yield* required(input.answers, "answers");
+      const writable = yield* readWritableThread(input.threadId, ["subagents"]);
+      const remoteTransport = yield* Effect.serviceOption(
+        PeerRemoteChildTransport.PeerRemoteChildTransport,
+      );
+      if (remoteTransport._tag === "Some") {
+        for (const task of writable.projection.subagents) {
+          if (
+            task.origin !== "app_owned" ||
+            task.threadId !== writable.projection.thread.id ||
+            task.remoteChild?.environmentId === undefined ||
+            task.remoteChild.threadId === undefined
+          )
+            continue;
+          const answer = yield* remoteTransport.value
+            .answer(task.remoteChild.environmentId, {
+              parentThreadId: writable.projection.thread.id,
+              taskId: task.id,
+              environmentId: task.remoteChild.environmentId,
+              threadId: task.remoteChild.threadId,
+              requestId: task.id,
+              runtimeRequestId: requestId,
+              answers,
+            })
+            .pipe(
+              Effect.match({
+                onSuccess: (value) => ({ ok: true as const, value }),
+                onFailure: (error) => ({ ok: false as const, error }),
+              }),
+            );
+          if (answer.ok) return answer.value;
+          if (answer.error.reason !== "not_found") return yield* unavailable();
+        }
+      }
       const { threads, projection } = yield* readQuestion(
         { threadId: input.threadId, requestId },
         true,

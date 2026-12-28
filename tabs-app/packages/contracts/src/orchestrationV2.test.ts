@@ -862,6 +862,42 @@ describe("orchestration V2 contracts", () => {
     expect(turnItem.progress).toBe("Inspecting package metadata");
   });
 
+  it("decodes a remote app-owned subagent without a local child thread", () => {
+    const subagent = decodeOrchestrationV2Subagent({
+      id: "node-remote-task",
+      threadId: "thread-parent",
+      runId: "run-parent",
+      parentNodeId: "node-root",
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: "codex",
+      providerInstanceId: "codex",
+      providerThreadId: null,
+      childThreadId: null,
+      remoteChild: {
+        environmentId: "environment-peer",
+        threadId: "thread-peer-child",
+        label: "Remote build box",
+        runId: "run-peer-child",
+        stoppedThere: false,
+        stopCount: 2,
+      },
+      nativeTaskRef: null,
+      prompt: "Run the task remotely.",
+      title: "Remote task",
+      model: "gpt-5.4",
+      status: "running",
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    });
+
+    expect(subagent.childThreadId).toBeNull();
+    expect(subagent.remoteChild?.environmentId).toBe("environment-peer");
+    expect(subagent.remoteChild?.stoppedThere).toBe(false);
+  });
+
   it("decodes app-owned subagent parent-wake policies", () => {
     const appOwnedSubagent = {
       id: "node-subagent-2",

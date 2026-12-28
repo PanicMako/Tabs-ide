@@ -35,6 +35,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ExtensionGateway from "./ExtensionMcpGateway.ts";
 import * as ExtensionThreads from "../orchestration-v2/ThreadManagementService.ts";
 import * as ExtensionProjects from "../orchestration-v2/ProjectStore.ts";
+import * as PeerRemoteChildTransport from "../peer/remoteDelegation/PeerRemoteChildTransport.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as PreviewBrowser from "../htmlRender/PreviewBrowser.ts";
@@ -1254,6 +1255,7 @@ export const layer = Layer.merge(
   layerTools,
   toolkit(FeedbackToolkit).pipe(Layer.provide(feedbackHandlers)),
 ).pipe(
+  Layer.provideMerge(PeerRemoteChildTransport.layerHttp),
   Layer.provideMerge(layerMcpTransport),
   Layer.provideMerge(layerMcpServer),
   Layer.tapCause((cause) =>

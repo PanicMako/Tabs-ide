@@ -25,6 +25,7 @@ import { buildUnavailableProviderSnapshot } from "../provider/unavailableProvide
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as PeerRemoteChildTransport from "../peer/remoteDelegation/PeerRemoteChildTransport.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
@@ -894,6 +895,187 @@ describe("OrchestratorMcpService provider resolution", () => {
           Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))),
         );
       }),
+  );
+
+  it.effect("creates a remote delegated child with stable request identity", () =>
+    Effect.gen(function* () {
+      const remoteEnvironmentId = EnvironmentId.make("environment:remote-fixture");
+      const remoteThreadId = ThreadId.make("thread:remote-fixture-child");
+      const remoteProviderId = ProviderInstanceId.make("remote-codex");
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: remoteProviderId,
+        childThreadId: null,
+        remoteChild: { environmentId: remoteEnvironmentId, label: "Remote fixture" },
+        model: "remote-model",
+        status: "pending",
+        result: null,
+      };
+      const dispatches = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const creates = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const createdRequestIds = yield* Ref.make<ReadonlyArray<string>>([]);
+      let remoteStatus: "waiting" | "completed" = "waiting";
+      let remoteAnswer: unknown;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () =>
+            Effect.succeed(
+              parentProjection([
+                {
+                  ...task,
+                  childThreadId: remoteThreadId,
+                  remoteChild: { ...task.remoteChild, threadId: remoteThreadId },
+                  status: remoteStatus,
+                  result: remoteStatus === "completed" ? "Remote fixture complete" : null,
+                },
+              ]),
+            ),
+          dispatch: (command) =>
+            Ref.update(dispatches, (commands) =>
+              commands.some(
+                (existing) =>
+                  (existing as { commandId: string }).commandId ===
+                  (command as { commandId: string }).commandId,
+              )
+                ? commands
+                : [...commands, command],
+            ).pipe(
+              Effect.as({
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                ],
+              } as never),
+            ),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.succeed(
+          PeerRemoteChildTransport.PeerRemoteChildTransport,
+          PeerRemoteChildTransport.PeerRemoteChildTransport.of({
+            create: (_environmentId, input) =>
+              Ref.update(creates, (requests) => [...requests, input]).pipe(
+                Effect.andThen(
+                  Ref.update(createdRequestIds, (requestIds) =>
+                    requestIds.includes(input.requestId)
+                      ? requestIds
+                      : [...requestIds, input.requestId],
+                  ),
+                ),
+                Effect.as({
+                  threadId: remoteThreadId,
+                  createCommandId: "command:create" as never,
+                  dispatchCommandId: "command:dispatch" as never,
+                }),
+              ),
+            status: () =>
+              Effect.succeed(
+                remoteStatus === "waiting"
+                  ? { status: "waiting", pendingRequestIds: ["request:remote-question"] }
+                  : {
+                      status: "completed",
+                      result: "Remote fixture complete",
+                      pendingRequestIds: [],
+                    },
+              ),
+            answer: (_environmentId, answer) =>
+              Effect.sync(() => {
+                remoteAnswer = answer;
+                remoteStatus = "completed";
+                return { replayed: false };
+              }),
+          }),
+        ),
+      );
+      const service = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const input = {
+          task: "Inspect the remote project.",
+          title: "Remote review",
+          target: {
+            environmentId: remoteEnvironmentId,
+            projectId,
+            providerInstanceId: remoteProviderId,
+            model: "remote-model",
+          },
+          clientRequestId: "remote-fixture-request",
+        };
+        const first = yield* service.delegateTask(scope, input);
+        const second = yield* service.delegateTask(scope, input);
+        assert.equal(first.taskId, second.taskId);
+        const waiting = yield* service.taskStatus(scope, first.taskId);
+        assert.equal(waiting.status, "waiting");
+        const pendingNotice = (yield* Ref.get(dispatches)).find(
+          (command) =>
+            (command as { notification?: { summary?: string } }).notification?.summary ===
+            "Delegated task has a question",
+        ) as { text?: string } | undefined;
+        assert.match(pendingNotice?.text ?? "", /request:remote-question/);
+        assert.match(pendingNotice?.text ?? "", new RegExp(remoteThreadId));
+        const delivered = yield* (yield* PeerRemoteChildTransport.PeerRemoteChildTransport).answer(
+          remoteEnvironmentId,
+          {
+            parentThreadId,
+            taskId: first.taskId,
+            environmentId: remoteEnvironmentId,
+            threadId: remoteThreadId,
+            requestId: first.taskId,
+            runtimeRequestId: "request:remote-question" as never,
+            answers: { answer: "Use the fixture boundary" },
+          },
+        );
+        assert.deepEqual(delivered, { replayed: false });
+        assert.deepEqual(remoteAnswer, {
+          parentThreadId,
+          taskId: first.taskId,
+          environmentId: remoteEnvironmentId,
+          threadId: remoteThreadId,
+          requestId: first.taskId,
+          runtimeRequestId: "request:remote-question",
+          answers: { answer: "Use the fixture boundary" },
+        });
+        const completed = yield* service.taskStatus(scope, first.taskId);
+        assert.equal(completed.status, "completed");
+        assert.equal(completed.summary, "Remote fixture complete");
+        return first;
+      }).pipe(
+        Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provideMerge(layerDependencies))),
+      );
+      assert.equal(service.remoteChild?.threadId, remoteThreadId);
+      assert.equal(service.childThreadId, remoteThreadId);
+      const commands = yield* Ref.get(dispatches);
+      assert.deepEqual(
+        commands.map((command) => (command as { type: string }).type),
+        ["delegated_task.remote.reserve", "delegated_task.remote.bind", "message.dispatch"],
+      );
+      const requests = yield* Ref.get(creates);
+      assert.equal(requests.length, 2);
+      assert.equal(
+        (requests[0] as { requestId: string }).requestId,
+        (requests[1] as { requestId: string }).requestId,
+      );
+      assert.equal((yield* Ref.get(createdRequestIds)).length, 1);
+    }),
   );
 
   it.effect("resolves a driverKind target to a capable Antigravity instance", () =>

@@ -35,13 +35,16 @@ import {
   memo,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
   type ComponentProps,
+  type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import { deriveTimelineEntries, formatElapsed } from "../../session-logic";
 import { isScrollContainerNearBottom } from "../../chat-scroll";
 import {
@@ -119,16 +122,47 @@ import {
 } from "./userMessageTerminalContexts";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { parseScopedThreadKey } from "@tabs/client-runtime/environment";
-import { AssistantCitationSource, type AssistantCitationRequest } from "./AssistantCitationSource";
+import {
+  AssistantCitationSource,
+  createDomCitationListHandle,
+  type AssistantCitationListHandle,
+  type AssistantCitationRequest,
+} from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { BrowserWorkflowPendingRelease } from "./BrowserWorkflowPendingRelease";
-import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
+import { readAloudController, toastReadAloudError } from "./readAloud";
+import { ReadAloudButton, useReadAloudCleanup } from "./ReadAloudControls";
+import {
+  AssistantSelectionToolbar,
+  type AssistantSelectionReadAloud,
+} from "./AssistantSelectionToolbar";
 import {
   DockPresetProposalCard,
   type DockPresetProjectScope,
 } from "../dock/DockPresetProposalCard";
 import { useStreamingAssistantText, type StreamingAssistantText } from "./streamingAssistantText";
-import { MIN_VIRTUAL_TIMELINE_SIZE, useTimelineRowWindow } from "./useTimelineRowWindow";
+import { MIN_VIRTUAL_TIMELINE_SIZE, useVirtualTimelineWindow } from "./useVirtualTimelineWindow";
+import { TimelineMinimap, type TimelineMinimapHandle } from "./TimelineMinimap";
+import {
+  deriveTimelineMinimapItems,
+  type MinimapTimelineRow,
+  type TimelineMinimapItem,
+} from "./timelineMinimapItems";
+import {
+  isTimelineMinimapTurnVisible,
+  observeResize,
+  resolveTimelineMinimapCurrentIndex,
+  resolveTimelineMinimapHasPersistentGutter,
+  resolveTimelineMinimapHitStrip,
+  TIMELINE_MINIMAP_MIN_ITEMS,
+  TIMELINE_MINIMAP_TARGET_OFFSET,
+} from "./timelineMinimapLogic";
+import {
+  locateVirtualTimelineHistoryMatch,
+  registerVirtualTimelineFind,
+  searchVirtualTimelineRows,
+  type VirtualTimelineFindHandle,
+} from "./timelineVirtualFind";
 
 function browserWorkflowResultKey(result: BrowserWorkflowResultRef): string {
   return JSON.stringify([
@@ -210,6 +244,13 @@ interface MessagesTimelineProps {
   routeThreadKey?: string | undefined;
   streamingAssistantText?: StreamingAssistantText | undefined;
   onTimelineResize?: (() => void) | undefined;
+  onManualNavigation?: (() => void) | undefined;
+  turnNavigationRef?: Ref<TimelineTurnNavigation> | undefined;
+}
+
+export interface TimelineTurnNavigation {
+  /** Jumps like the minimap arrows; false when there is no turn that way. */
+  step(direction: "previous" | "next"): boolean;
 }
 
 export const MessagesTimeline = memo(function MessagesTimeline({
@@ -262,6 +303,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   routeThreadKey,
   streamingAssistantText,
   onTimelineResize,
+  onManualNavigation,
+  turnNavigationRef,
 }: MessagesTimelineProps) {
   const t = useT();
   const citationThreadRef = useMemo(() => {
@@ -531,20 +574,63 @@ export const MessagesTimeline = memo(function MessagesTimeline({
 
   const seenPromptIds = useMemo(() => seenUserMessageIds(rows), [rows]);
   const timelineRootRef = useRef<HTMLDivElement>(null);
+  const manualNavigationSuppressResizeRef = useRef(false);
+  const manualNavigationTimerRef = useRef<number | null>(null);
+  const citationPositioningRef = useRef(false);
+  const handleManualNavigation = useCallback(() => {
+    onManualNavigation?.();
+    manualNavigationSuppressResizeRef.current = true;
+    if (manualNavigationTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(manualNavigationTimerRef.current);
+    }
+    if (typeof window !== "undefined") {
+      manualNavigationTimerRef.current = window.setTimeout(() => {
+        manualNavigationTimerRef.current = null;
+        manualNavigationSuppressResizeRef.current = false;
+      }, 250);
+    }
+  }, [onManualNavigation]);
+  useEffect(
+    () => () => {
+      if (manualNavigationTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(manualNavigationTimerRef.current);
+      }
+    },
+    [],
+  );
   useEffect(() => {
     const root = timelineRootRef.current;
     if (!root || !onTimelineResize || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(onTimelineResize);
+    const observer = new ResizeObserver(() => {
+      if (manualNavigationSuppressResizeRef.current || citationPositioningRef.current) return;
+      onTimelineResize();
+    });
     observer.observe(root);
     return () => observer.disconnect();
   }, [hasMessages, isWorking, onTimelineResize]);
+
   const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
-  // Find and deep links work with exact DOM ranges, including off-screen matches.
-  const virtual =
-    Boolean(scrollContainer) &&
-    rows.length >= MIN_VIRTUAL_TIMELINE_SIZE &&
-    !findActive &&
-    !citationRequest;
+  const [pinnedFindRowId, setPinnedFindRowId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!findActive) setPinnedFindRowId(null);
+  }, [findActive]);
+  const pinnedCitationRowId = useMemo(() => {
+    if (!citationRequest) return null;
+    const row = rows.find(
+      (candidate) =>
+        candidate.kind === "message" && candidate.message.id === citationRequest.citation.messageId,
+    );
+    return row?.id ?? null;
+  }, [citationRequest, rows]);
+  const pinnedRowIds = useMemo(() => {
+    const ids: string[] = [];
+    if (pinnedFindRowId) ids.push(pinnedFindRowId);
+    if (pinnedCitationRowId && !ids.includes(pinnedCitationRowId)) ids.push(pinnedCitationRowId);
+    return ids;
+  }, [pinnedCitationRowId, pinnedFindRowId]);
+
+  // Keep virtualization active during Find and Citation navigation.
+  const virtual = Boolean(scrollContainer) && rows.length >= MIN_VIRTUAL_TIMELINE_SIZE;
   const estimateSize = useCallback(
     (index: number) => {
       const row = rows[index];
@@ -553,26 +639,409 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     },
     [rows],
   );
-  const list = useTimelineRowWindow({
+
+  const minimapItems = useMemo(
+    () =>
+      deriveTimelineMinimapItems(
+        rows.map(
+          (row): MinimapTimelineRow =>
+            row.kind === "message"
+              ? row
+              : { kind: "message", id: row.id, message: { role: "system" } },
+        ),
+      ),
+    [rows],
+  );
+  const minimapRowIndices = useMemo(
+    () => minimapItems.map((item) => item.rowIndex),
+    [minimapItems],
+  );
+  const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
+  const minimapRef = useRef<TimelineMinimapHandle>(null);
+  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
+  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
+  const minimapRefreshFrameRef = useRef<number | null>(null);
+  const refreshMinimapRef = useRef<() => void>(() => {});
+  const scheduleMinimapRefresh = useCallback(() => {
+    if (typeof requestAnimationFrame === "undefined") return;
+    if (minimapRefreshFrameRef.current !== null) return;
+    minimapRefreshFrameRef.current = requestAnimationFrame(() => {
+      minimapRefreshFrameRef.current = null;
+      refreshMinimapRef.current();
+    });
+  }, []);
+
+  const virtualWindow = useVirtualTimelineWindow({
     enabled: virtual,
     restore: !findActive && !citationRequest,
     root: timelineRootRef,
     viewport: scrollContainer,
     rowIds,
+    pinnedRowIds,
     threadKey: routeThreadKey,
     estimateSize,
+    onVirtualLayout: scheduleMinimapRefresh,
   });
+  const list = virtualWindow.list;
   useTimelineRowEntrance(timelineRootRef, rowIds);
 
-  const { target: citationTarget } = useAssistantCitationTarget({
+  const domCitationListHandle = useMemo<AssistantCitationListHandle | null>(
+    () => (scrollContainer && !virtual ? createDomCitationListHandle(scrollContainer) : null),
+    [scrollContainer, virtual],
+  );
+  const citationListHandleRef = useRef<AssistantCitationListHandle | null>(null);
+  citationListHandleRef.current = virtual
+    ? virtualWindow.citationListHandleRef.current
+    : domCitationListHandle;
+
+  const {
+    target: citationTarget,
+    positioning: citationPositioning,
+    onListLoad: onCitationListLoad,
+  } = useAssistantCitationTarget({
     request: citationRequest ?? null,
     entries: timelineEntries as any,
     rows: rows as any,
+    listRef: citationListHandleRef,
     viewport: scrollContainer,
     historyLoading: false,
     onExpandTurn: () => {},
-    onManualNavigation: () => {},
+    onManualNavigation: handleManualNavigation,
   });
+  citationPositioningRef.current = citationPositioning;
+
+  const preScrolledCitationKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!virtual || !citationTarget || !pinnedCitationRowId) return;
+    if (preScrolledCitationKeyRef.current === citationTarget.key) return;
+    const mounted = timelineRootRef.current?.querySelector<HTMLElement>(
+      `[data-timeline-row-id="${CSS.escape(pinnedCitationRowId)}"]`,
+    );
+    if (mounted) {
+      preScrolledCitationKeyRef.current = citationTarget.key;
+      return;
+    }
+    const index = rowIds.indexOf(pinnedCitationRowId);
+    if (index >= 0) {
+      preScrolledCitationKeyRef.current = citationTarget.key;
+      virtualWindow.scrollToRowIndex(index, { align: "center", animated: false });
+    }
+  }, [citationTarget, pinnedCitationRowId, rowIds, virtual, virtualWindow]);
+
+  useLayoutEffect(() => {
+    if (scrollContainer) {
+      onCitationListLoad();
+    }
+  }, [onCitationListLoad, scrollContainer, virtual]);
+
+  useImperativeHandle(
+    turnNavigationRef,
+    () => ({
+      step: (direction) => minimapRef.current?.step(direction) ?? false,
+    }),
+    [],
+  );
+
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const speechScope = routeThreadKey ?? JSON.stringify([environmentId, threadId]);
+  useReadAloudCleanup(speechScope);
+  const speechActions = useMemo<AssistantSelectionReadAloud | undefined>(() => {
+    if (!readAloudController.isSupported()) return;
+    // Resolve text on selection only. Streaming updates should not rebuild a second message index.
+    const textFor = (id: MessageId) => {
+      const row = rowsRef.current.find((row) => row.kind === "message" && row.message.id === id);
+      return row?.kind === "message" && row.message.role === "assistant" && !row.message.streaming
+        ? row.message.text
+        : "";
+    };
+    return {
+      canRead: (id) => Boolean(textFor(id).trim()),
+      readSelection(id, selection) {
+        readAloudController.readSelection(id, selection.text, { scopeKey: speechScope });
+        toastReadAloudError(id, t("Could not read aloud"));
+      },
+      readFromSelection(id, selection) {
+        const text = textFor(id);
+        if (!text) return;
+        readAloudController.readFromSelection(id, text, selection, { scopeKey: speechScope });
+        toastReadAloudError(id, t("Could not read aloud"));
+      },
+    };
+  }, [speechScope, t]);
+  const rowIdsRef = useRef(rowIds);
+  rowIdsRef.current = rowIds;
+  const virtualRef = useRef(virtual);
+  virtualRef.current = virtual;
+  const skillsRef = useRef(skills);
+  skillsRef.current = skills;
+  const workspaceRootRef = useRef(workspaceRoot);
+  workspaceRootRef.current = workspaceRoot;
+  const scrollToRowIndexRef = useRef(virtualWindow.scrollToRowIndex);
+  scrollToRowIndexRef.current = virtualWindow.scrollToRowIndex;
+
+  const refreshMinimap = useCallback(() => {
+    if (!scrollContainer || minimapItems.length < TIMELINE_MINIMAP_MIN_ITEMS) {
+      return;
+    }
+    const clientHeight = scrollContainer.clientHeight;
+    if (clientHeight <= 0) return;
+
+    const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
+    let visibleStart: number | null = null;
+    let visibleEnd: number | null = null;
+    let currentStart: number | null = null;
+    let currentEnd: number | null = null;
+
+    if (virtual) {
+      const cache = list.measurementsCache;
+      const top = scrollContainer.scrollTop;
+      const bottom = top + clientHeight;
+      const currentTop = top + currentInset;
+      for (let index = 0; index < cache.length; index += 1) {
+        const item = cache[index];
+        if (!item) continue;
+        if (item.start >= bottom) break;
+        if (item.end > top) {
+          visibleStart ??= item.index;
+          visibleEnd = item.index;
+        }
+        if (item.end > currentTop) {
+          currentStart ??= item.index;
+          currentEnd = item.index;
+        }
+      }
+    } else if (timelineRootRef.current) {
+      const viewportRect = scrollContainer.getBoundingClientRect();
+      const currentTopEdge = viewportRect.top + currentInset;
+      const rowElements =
+        timelineRootRef.current.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
+      const indexById = new Map(rowIds.map((id, index) => [id, index]));
+      for (const element of rowElements) {
+        const id = element.dataset.timelineRowId;
+        const index = id === undefined ? undefined : indexById.get(id);
+        if (index === undefined) continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.top >= viewportRect.bottom) continue;
+        if (rect.bottom > viewportRect.top) {
+          visibleStart ??= index;
+          visibleEnd = index;
+        }
+        if (rect.bottom > currentTopEdge) {
+          currentStart ??= index;
+          currentEnd = index;
+        }
+      }
+    }
+
+    const stripsInView = new Set<HTMLSpanElement>();
+    for (const [index, item] of minimapItems.entries()) {
+      const inView = isTimelineMinimapTurnVisible(
+        item.rowIndex,
+        minimapItems[index + 1]?.rowIndex,
+        visibleStart,
+        visibleEnd,
+      );
+      if (!inView) continue;
+      const strip = minimapStripMap.get(item.id);
+      if (strip) stripsInView.add(strip);
+    }
+    for (const strip of visibleMinimapStrips.current) {
+      if (!stripsInView.has(strip)) strip.dataset.inView = "false";
+    }
+    for (const strip of stripsInView) {
+      if (strip.dataset.inView !== "true") strip.dataset.inView = "true";
+    }
+    visibleMinimapStrips.current = stripsInView;
+
+    const nextCurrentIndex = resolveTimelineMinimapCurrentIndex({
+      visibleStart: currentStart,
+      visibleEnd: currentEnd,
+      rowIndices: minimapRowIndices,
+    });
+    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
+    minimapRef.current?.setAtEnd(
+      scrollContainer.scrollHeight - scrollContainer.scrollTop - clientHeight <= 1,
+    );
+  }, [list, minimapItems, minimapRowIndices, minimapStripMap, rowIds, scrollContainer, virtual]);
+  refreshMinimapRef.current = refreshMinimap;
+
+  const measureTimelineGutter = useCallback((viewportElement: HTMLElement) => {
+    const lane =
+      viewportElement.querySelector<HTMLElement>("[data-timeline-column='true']") ??
+      viewportElement.querySelector<HTMLElement>("[data-timeline-root]");
+    const sideGutter = lane
+      ? lane.getBoundingClientRect().left - viewportElement.getBoundingClientRect().left
+      : 0;
+    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
+    setMinimapHasPersistentGutter((current) =>
+      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
+    );
+    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
+    setMinimapHitStrip((current) =>
+      current.left === nextHitStrip.left && current.width === nextHitStrip.width
+        ? current
+        : nextHitStrip,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!scrollContainer) return;
+    const handleScroll = () => scheduleMinimapRefresh();
+    scrollContainer.addEventListener("scroll", handleScroll, { passive: true });
+    const targets: Element[] = [scrollContainer];
+    if (timelineRootRef.current) targets.push(timelineRootRef.current);
+    const stopResize = observeResize(targets, () => {
+      measureTimelineGutter(scrollContainer);
+      scheduleMinimapRefresh();
+    });
+    measureTimelineGutter(scrollContainer);
+    scheduleMinimapRefresh();
+    return () => {
+      scrollContainer.removeEventListener("scroll", handleScroll);
+      stopResize();
+      if (minimapRefreshFrameRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(minimapRefreshFrameRef.current);
+        minimapRefreshFrameRef.current = null;
+      }
+    };
+  }, [measureTimelineGutter, scheduleMinimapRefresh, scrollContainer]);
+
+  useLayoutEffect(() => {
+    if (!scrollContainer) return;
+    measureTimelineGutter(scrollContainer);
+    scheduleMinimapRefresh();
+  }, [measureTimelineGutter, rows, scheduleMinimapRefresh, scrollContainer]);
+
+  const [paintContainer, setPaintContainer] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const parent = scrollContainer?.parentElement ?? null;
+    if (!parent || typeof getComputedStyle !== "function") {
+      setPaintContainer(null);
+      return;
+    }
+    setPaintContainer(getComputedStyle(parent).position !== "static" ? parent : null);
+  }, [scrollContainer]);
+
+  const handleSelectMinimapItem = useCallback(
+    (item: TimelineMinimapItem) => {
+      if (!scrollContainer) return;
+      handleManualNavigation();
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (virtual) {
+        virtualWindow.scrollToRowIndex(item.rowIndex, {
+          align: "start",
+          offsetPx: TIMELINE_MINIMAP_TARGET_OFFSET,
+          animated: !prefersReducedMotion,
+        });
+        return;
+      }
+      const targetRow = timelineRootRef.current?.querySelector<HTMLElement>(
+        `[data-timeline-row-id="${CSS.escape(item.id)}"]`,
+      );
+      if (!targetRow) return;
+      const rowRect = targetRow.getBoundingClientRect();
+      const viewportRect = scrollContainer.getBoundingClientRect();
+      const targetTop = Math.max(
+        0,
+        Math.min(
+          Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight),
+          scrollContainer.scrollTop +
+            rowRect.top -
+            viewportRect.top -
+            TIMELINE_MINIMAP_TARGET_OFFSET,
+        ),
+      );
+      scrollContainer.scrollTo({
+        top: targetTop,
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+      });
+    },
+    [handleManualNavigation, scrollContainer, virtual, virtualWindow],
+  );
+
+  const findSubscribersRef = useRef(new Set<() => void>());
+  const nonVirtualMountFrameRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!scrollContainer) return;
+    const handle: VirtualTimelineFindHandle = {
+      get isVirtualized() {
+        return virtualRef.current;
+      },
+      locateHistoryMatch: (match) => locateVirtualTimelineHistoryMatch(rowsRef.current, match),
+      searchLocalRows: (query, root) =>
+        searchVirtualTimelineRows({
+          rows: rowsRef.current,
+          query,
+          root,
+          skills: skillsRef.current,
+          workspaceRoot: workspaceRootRef.current,
+        }),
+      revealRow: (rowId, rowIndex, onMounted, options) => {
+        if (
+          nonVirtualMountFrameRef.current !== null &&
+          typeof cancelAnimationFrame !== "undefined"
+        ) {
+          cancelAnimationFrame(nonVirtualMountFrameRef.current);
+          nonVirtualMountFrameRef.current = null;
+        }
+        if (rowId === null) {
+          setPinnedFindRowId(null);
+          return;
+        }
+        setPinnedFindRowId(rowId);
+        if (options?.scroll === false) {
+          return;
+        }
+        handleManualNavigation();
+        const index = rowIndex ?? rowIdsRef.current.indexOf(rowId);
+        if (virtualRef.current && index >= 0) {
+          scrollToRowIndexRef.current(index, {
+            align: "center",
+            animated: false,
+            ...(onMounted ? { onMounted } : {}),
+          });
+          return;
+        }
+        if (onMounted && typeof requestAnimationFrame !== "undefined") {
+          const check = () => {
+            nonVirtualMountFrameRef.current = null;
+            const mounted = timelineRootRef.current?.querySelector<HTMLElement>(
+              `[data-timeline-row-id="${CSS.escape(rowId)}"]`,
+            );
+            if (mounted) onMounted();
+          };
+          nonVirtualMountFrameRef.current = requestAnimationFrame(check);
+        }
+      },
+      subscribe: (listener) => {
+        const subscribers = findSubscribersRef.current;
+        subscribers.add(listener);
+        return () => {
+          subscribers.delete(listener);
+        };
+      },
+    };
+    const findSubscribers = findSubscribersRef.current;
+    const unregister = registerVirtualTimelineFind(scrollContainer, handle);
+    return () => {
+      unregister();
+      findSubscribers.clear();
+      if (nonVirtualMountFrameRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(nonVirtualMountFrameRef.current);
+        nonVirtualMountFrameRef.current = null;
+      }
+    };
+  }, [handleManualNavigation, scrollContainer]);
+
+  useLayoutEffect(() => {
+    for (const listener of findSubscribersRef.current) {
+      listener();
+    }
+  }, [rows, virtual]);
   const [allDirectoriesExpandedByTurnId, setAllDirectoriesExpandedByTurnId] = useState<
     Record<string, boolean>
   >({});
@@ -591,7 +1060,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   } | null>(null);
 
   useLayoutEffect(() => {
-    if (!scrollContainer || virtual) return;
+    if (!scrollContainer || virtual || citationPositioning) return;
     const isNearBottom = isScrollContainerNearBottom(scrollContainer);
     if (isNearBottom) {
       scrollAnchorRef.current = null;
@@ -627,7 +1096,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         }
       }
     }
-  }, [scrollContainer, timelineEntries, isWorking, virtual]);
+  }, [scrollContainer, timelineEntries, isWorking, virtual, citationPositioning]);
 
   const renderRowContent = (row: TimelineRow) => (
     <div
@@ -1044,6 +1513,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     {...(citationThreadRef ? { threadRef: citationThreadRef } : {})}
                     itemKey={row.id}
                     request={citationTarget}
+                    listRef={citationListHandleRef}
                   >
                     <StreamingAssistantMarkdown
                       source={liveText}
@@ -1069,6 +1539,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                     messageId={row.message.id}
                     fallback={messageText}
                   />
+                  {row.message.text && (
+                    <ReadAloudButton
+                      id={row.message.id}
+                      text={row.message.text}
+                      scopeKey={speechScope}
+                      streaming={Boolean(row.message.streaming)}
+                    />
+                  )}
                   {forkSource && onForkFromResponse && (
                     <Tooltip>
                       <TooltipTrigger
@@ -1291,6 +1769,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       <div key={`timeline-row-group:${row.id}`} data-timeline-row-id={row.id}>
         <div
           key={`timeline-row:${row.id}`}
+          data-timeline-column={
+            row.kind !== "html-render" || htmlPreviewWidth === "chat" ? "true" : undefined
+          }
           className={cn(
             "mx-auto w-full min-w-0",
             row.kind !== "html-render" || htmlPreviewWidth === "chat"
@@ -1311,6 +1792,18 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       </div>
     </RenderErrorBoundary>
   );
+  const minimapElement = scrollContainer ? (
+    <TimelineMinimap
+      ref={minimapRef}
+      scrollNode={scrollContainer}
+      items={minimapItems}
+      hasPersistentGutter={minimapHasPersistentGutter}
+      hitStrip={minimapHitStrip}
+      stripMap={minimapStripMap}
+      onSelect={handleSelectMinimapItem}
+    />
+  ) : null;
+
   return (
     <div
       ref={timelineRootRef}
@@ -1318,11 +1811,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       data-assistant-citation-viewport="true"
       className="mx-auto w-full min-w-0 overflow-x-hidden"
     >
-      {onCiteAssistantText && citationThreadRef ? (
+      {(onCiteAssistantText || speechActions) && citationThreadRef ? (
         <AssistantSelectionToolbar
           viewport={scrollContainer}
           threadRef={citationThreadRef}
-          onCite={onCiteAssistantText}
+          {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
+          readAloud={speechActions}
         />
       ) : null}
       {virtual ? (
@@ -1349,6 +1843,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       ) : (
         rows.map(renderRow)
       )}
+      {minimapElement
+        ? paintContainer
+          ? createPortal(minimapElement, paintContainer)
+          : minimapElement
+        : null}
     </div>
   );
 });

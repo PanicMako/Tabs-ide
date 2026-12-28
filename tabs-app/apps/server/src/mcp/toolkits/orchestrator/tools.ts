@@ -32,6 +32,8 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  ThreadHandoffProposeInput,
+  ThreadHandoffProposeResult,
   TrimmedNonEmptyString,
 } from "@tabs/contracts";
 import * as Context from "effect/Context";
@@ -320,6 +322,21 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
   .annotate(Tool.Title, "Interrupt a Tabs thread")
   .annotate(Tool.Destructive, true);
 
+const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
+  description:
+    "Propose moving the current thread and its workspace changes to another linked machine. Shows a handoff confirmation card to the user without moving anything until they confirm.",
+  parameters: ThreadHandoffProposeInput,
+  success: ThreadHandoffProposeResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Propose moving thread to another machine")
+  .annotate(Tool.Destructive, false);
+
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
@@ -338,4 +355,5 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadSendTool,
   ThreadWaitTool,
   ThreadInterruptTool,
+  ThreadHandoffTool,
 );

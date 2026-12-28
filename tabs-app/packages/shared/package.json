@@ -600,6 +600,10 @@
     "./deepSeekPlugins": {
       "types": "./src/deepSeekPlugins.ts",
       "import": "./src/deepSeekPlugins.ts"
+    },
+    "./threadHandoff": {
+      "types": "./src/threadHandoff.ts",
+      "import": "./src/threadHandoff.ts"
     }
   },
   "scripts": {

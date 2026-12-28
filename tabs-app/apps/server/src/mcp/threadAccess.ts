@@ -8,9 +8,12 @@ import {
   type ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@tabs/contracts";
+import { linkOriginIsFenced } from "@tabs/shared/threadHandoff";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as ThreadHandoffStore from "../peer/handoff/ThreadHandoffStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationMcp from "./OrchestratorMcpService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -37,7 +40,26 @@ export interface Caller {
   /** The calling thread, absent for a client signed in from outside T3. */
   readonly caller: OrchestrationV2ThreadShell | undefined;
   readonly limits: CallerLimits;
+  readonly callerFenced: boolean;
+  readonly callerDepartingOrDeparted: boolean;
 }
+
+const readThreadHandoffFence = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const storeOpt = yield* Effect.serviceOption(ThreadHandoffStore.ThreadHandoffStore);
+    if (Option.isNone(storeOpt)) {
+      return { fenced: false, departingOrDeparted: false };
+    }
+    const store = storeOpt.value;
+    const [handoff, meta] = yield* Effect.all([
+      store.getHandoff(threadId).pipe(Effect.orElseSucceed(() => null)),
+      store.getImportedMetadata(threadId).pipe(Effect.orElseSucceed(() => null)),
+    ]);
+    return {
+      fenced: linkOriginIsFenced(meta?.linkOrigin),
+      departingOrDeparted: handoff?.state === "departing" || handoff?.state === "departed",
+    };
+  });
 
 export const readCaller = Effect.fn("mcp.readCaller")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -57,6 +79,8 @@ export const readCaller = Effect.fn("mcp.readCaller")(function* () {
         runtimeMode: scope.client?.runtimeModeCeiling ?? "approval-required",
         interactionMode: "default",
       },
+      callerFenced: false,
+      callerDepartingOrDeparted: false,
     } satisfies Caller;
   }
   const caller = yield* threads
@@ -68,11 +92,17 @@ export const readCaller = Effect.fn("mcp.readCaller")(function* () {
       message: "The calling thread was not found.",
     });
   }
+  const fence = yield* readThreadHandoffFence(caller.id);
   return {
     scope,
     threads,
     caller,
-    limits: { runtimeMode: caller.runtimeMode, interactionMode: caller.interactionMode },
+    limits: {
+      runtimeMode: fence.fenced ? "approval-required" : caller.runtimeMode,
+      interactionMode: caller.interactionMode,
+    },
+    callerFenced: fence.fenced,
+    callerDepartingOrDeparted: fence.departingOrDeparted,
   } satisfies Caller;
 });
 
@@ -91,8 +121,24 @@ export const assertTargetWithinLimits = (
     Effect.asVoid,
   );
 
-function assertLiveCaller({ caller, scope }: Caller) {
+function assertLiveCaller({ caller, scope, callerFenced, callerDepartingOrDeparted }: Caller) {
   if (caller === undefined) return Effect.void;
+  if (callerDepartingOrDeparted) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "This thread is moving or already moved to another machine.",
+      }),
+    );
+  }
+  if (callerFenced) {
+    return Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Adopt this moved thread locally before calling mutating tools.",
+      }),
+    );
+  }
   return caller.archivedAt !== null ||
     caller.activeRunId === null ||
     caller.providerInstanceId !== scope.thread?.providerInstanceId
@@ -167,6 +213,18 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
 >(threadId?: ThreadId, fields: ReadonlyArray<K> = []) {
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
+  if (
+    context.caller !== undefined &&
+    targetId !== context.caller.id &&
+    (context.callerFenced || context.callerDepartingOrDeparted)
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: context.callerDepartingOrDeparted
+        ? "This thread is moving or already moved to another machine."
+        : "Moved threads that have not been adopted cannot inspect other threads.",
+    });
+  }
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
   if (shell === null || shell.deletedAt !== null) {
     return yield* new OrchestratorMcpFailure({
@@ -197,6 +255,15 @@ export const readWritableThread = Effect.fn("mcp.readWritableThread")(function* 
   const context = yield* readThread(threadId, fields);
   yield* assertLiveCaller(context);
   yield* assertTargetWithinLimits(context.limits, context.projection.thread);
+  const targetFence = yield* readThreadHandoffFence(context.projection.thread.id);
+  if (targetFence.departingOrDeparted || targetFence.fenced) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: targetFence.departingOrDeparted
+        ? "This thread is moving or already moved to another machine."
+        : "Adopt this moved thread locally before modifying it.",
+    });
+  }
   return context;
 });
 

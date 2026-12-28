@@ -571,6 +571,36 @@ describe("environment-scoped read model mutations", () => {
     ).toBe(false);
   });
 
+  it("maps snooze wake requests and auto-settle exemptions only to their owning environment", () => {
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: threadId,
+          projectId: ProjectId.make("project-1"),
+          title: "Waiting",
+          providerInstanceId: "codex",
+          modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
+          lineage: {},
+          createdAt: at,
+          updatedAt: at,
+          pendingRuntimeRequest: { kind: "user_input", createdAt: at },
+          autoSettleDisabledAt: at,
+        },
+      ],
+    } as unknown as OrchestrationV2ShellSnapshot;
+    const state = syncV2ShellSnapshot(makeState(), snapshot, remoteEnvironment);
+    expect(state.threads[0]?.autoSettleDisabledAt).toBeUndefined();
+    expect(state.threads[1]).toMatchObject({
+      autoSettleDisabledAt: DateTime.formatIso(at),
+      sidebarWork: {
+        needsAttention: true,
+        pendingRequest: { approval: false, createdAt: DateTime.formatIso(at) },
+      },
+    });
+  });
+
   it("keeps the owning shell's background work when applying a bounded projection", () => {
     const timestamp = "2026-01-01T00:00:00.000Z";
     const pendingBackgroundTasks = [{ taskId: "remote-task", kind: "command" }];
@@ -763,6 +793,32 @@ describe("environment-scoped read model mutations", () => {
       "/environment-local/project-1",
       "/environment-remote/project-2",
       "/environment-remote/project-1",
+    ]);
+  });
+
+  it("preserves activeOrderKey per environment when syncing projections", () => {
+    const at = "2026-12-20T00:00:00.000Z";
+    const projection = (activeOrderKey: string | null) =>
+      ({
+        thread: {
+          id: threadId,
+          projectId: ProjectId.make("project-1"),
+          title: "Ordered",
+          modelSelection: { instanceId: "codex", model: "gpt-5", options: [] },
+          createdAt: at,
+          activeOrderKey,
+        },
+        updatedAt: at,
+        messages: [],
+        runs: [],
+        plans: [],
+        checkpoints: [],
+      }) as unknown as OrchestrationV2ThreadProjection;
+    let state = applyThreadProjection(makeState(), projection("f"), localEnvironment);
+    state = applyThreadProjection(state, projection("t"), remoteEnvironment);
+    expect(state.threads.map((thread) => [thread.environmentId, thread.activeOrderKey])).toEqual([
+      [localEnvironment, "f"],
+      [remoteEnvironment, "t"],
     ]);
   });
 });

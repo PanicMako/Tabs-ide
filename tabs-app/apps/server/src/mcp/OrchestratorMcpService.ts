@@ -36,6 +36,7 @@ import {
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
+  type EnvironmentId,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
@@ -62,6 +63,7 @@ import {
 } from "@tabs/contracts";
 import { runRanAfter } from "@tabs/shared/orchestrationV2ThreadError";
 import { applySubagentModel, buildSubagentTaskPrompt } from "@tabs/shared/subagents";
+import { linkOriginIsFenced } from "@tabs/shared/threadHandoff";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -88,7 +90,9 @@ import {
   requireThreadScope,
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as ThreadHandoffStore from "../peer/handoff/ThreadHandoffStore.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as PeerRemoteChildTransport from "../peer/remoteDelegation/PeerRemoteChildTransport.ts";
 
 const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -910,12 +914,54 @@ const make = Effect.gen(function* () {
    * thread caller is capped by its own modes; an OAuth client by the ceiling
    * chosen when it was approved.
    */
+  const readHandoffFence = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const storeOpt = yield* Effect.serviceOption(ThreadHandoffStore.ThreadHandoffStore);
+      if (Option.isNone(storeOpt)) {
+        return { fenced: false, departingOrDeparted: false };
+      }
+      const store = storeOpt.value;
+      const [handoff, meta] = yield* Effect.all([
+        store.getHandoff(threadId).pipe(Effect.orElseSucceed(() => null)),
+        store.getImportedMetadata(threadId).pipe(Effect.orElseSucceed(() => null)),
+      ]);
+      return {
+        fenced: linkOriginIsFenced(meta?.linkOrigin),
+        departingOrDeparted: handoff?.state === "departing" || handoff?.state === "departed",
+      };
+    });
+
+  const assertUnfencedParent = (
+    parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
+    fenced: boolean,
+    departingOrDeparted: boolean,
+  ) =>
+    parent === undefined
+      ? Effect.void
+      : departingOrDeparted
+        ? Effect.fail(
+            failure(
+              "capability_denied",
+              "This thread is moving or already moved to another machine.",
+            ),
+          )
+        : fenced
+          ? Effect.fail(
+              failure(
+                "capability_denied",
+                "Adopt this moved thread locally before calling cross-thread tools.",
+              ),
+            )
+          : Effect.void;
+
   const loadCaller = (scope: McpInvocationScope) =>
     Effect.gen(function* () {
       yield* requireCapability(scope);
       if (scope.thread === undefined) {
         return {
           parent: undefined,
+          fenced: false,
+          departingOrDeparted: false,
           limits: {
             runtimeMode: scope.client?.runtimeModeCeiling ?? "approval-required",
             interactionMode: "default",
@@ -923,10 +969,13 @@ const make = Effect.gen(function* () {
         } as const;
       }
       const parent = yield* loadProjection(scope.thread.threadId);
+      const fence = yield* readHandoffFence(parent.thread.id);
       return {
         parent,
+        fenced: fence.fenced,
+        departingOrDeparted: fence.departingOrDeparted,
         limits: {
-          runtimeMode: parent.thread.runtimeMode,
+          runtimeMode: fence.fenced ? "approval-required" : parent.thread.runtimeMode,
           interactionMode: parent.thread.interactionMode,
         },
       } as const;
@@ -938,6 +987,8 @@ const make = Effect.gen(function* () {
       yield* requireCapability(scope);
       const threadScope = yield* requireThreadScope(scope, operation);
       const parent = yield* loadProjection(threadScope.thread.threadId);
+      const fence = yield* readHandoffFence(parent.thread.id);
+      yield* assertUnfencedParent(parent, fence.fenced, fence.departingOrDeparted);
       return { scope: threadScope, parent } as const;
     });
 
@@ -972,6 +1023,9 @@ const make = Effect.gen(function* () {
   const loadScopedThread = (scope: McpInvocationScope, threadId: ThreadId) =>
     Effect.gen(function* () {
       const caller = yield* loadCaller(scope);
+      if (caller.parent !== undefined && threadId !== caller.parent.thread.id) {
+        yield* assertUnfencedParent(caller.parent, caller.fenced, caller.departingOrDeparted);
+      }
       const target =
         caller.parent !== undefined && threadId === caller.parent.thread.id
           ? caller.parent
@@ -1018,7 +1072,10 @@ const make = Effect.gen(function* () {
 
   const loadReadableThread = (scope: McpInvocationScope, threadId: ThreadId) =>
     Effect.gen(function* () {
-      const { parent } = yield* loadCaller(scope);
+      const { parent, fenced, departingOrDeparted } = yield* loadCaller(scope);
+      if (parent !== undefined && threadId !== parent.thread.id) {
+        yield* assertUnfencedParent(parent, fenced, departingOrDeparted);
+      }
       const shell = yield* threadManagement
         .getThreadShell(threadId)
         .pipe(Effect.mapError(threadManagementFailure));
@@ -1209,10 +1266,123 @@ const make = Effect.gen(function* () {
           candidate.origin === "app_owned" &&
           candidate.threadId === scope.thread.threadId,
       );
-      if (task === undefined || task.childThreadId === null) {
+      if (task === undefined) {
         return yield* failure(
           "task_not_found",
           `Delegated task ${taskId} does not belong to thread ${scope.thread.threadId}.`,
+        );
+      }
+      if (task.remoteChild !== undefined) {
+        const remoteTask = task;
+        const remoteChild = remoteTask.remoteChild;
+        if (remoteChild === undefined)
+          return yield* failure("task_not_found", `Remote task ${taskId} has no remote binding.`);
+        const environmentId = remoteChild.environmentId;
+        const remoteThreadId = remoteChild.threadId;
+        if (environmentId === undefined || remoteThreadId === undefined) {
+          return yield* failure(
+            "task_not_found",
+            `Remote task ${taskId} has not bound a destination thread yet.`,
+          );
+        }
+        const remoteTransport = yield* Effect.serviceOption(
+          PeerRemoteChildTransport.PeerRemoteChildTransport,
+        );
+        let reportedStatus = remoteTask.status;
+        let reportedResult = remoteTask.result;
+        if (Option.isSome(remoteTransport) && remoteTask.result === null) {
+          const remote = yield* remoteTransport.value
+            .status(environmentId, { requestId: remoteTask.id, threadId: remoteThreadId })
+            .pipe(Effect.option);
+          if (Option.isSome(remote)) {
+            const report = remote.value;
+            reportedStatus = report.status;
+            reportedResult = report.result ?? null;
+            for (const remoteRequestId of report.pendingRequestIds) {
+              const noticeKey = `remote-question:${remoteTask.id}:${remoteRequestId}`;
+              yield* threadManagement
+                .dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(`server:${noticeKey}`),
+                  threadId: scope.thread.threadId,
+                  messageId: MessageId.make(`message:${noticeKey}`),
+                  text: `A delegated task on ${environmentId} is waiting for a response. Remote request: ${remoteRequestId}. Use the linked child thread ${remoteThreadId} to inspect the request.`,
+                  notification: {
+                    source: {
+                      kind: "delegated_task",
+                      taskIds: [remoteTask.id],
+                      childThreadId: remoteThreadId,
+                    },
+                    ...(remoteTask.runId === null ? {} : { sourceRunId: remoteTask.runId }),
+                    outcome: "updated",
+                    summary: "Delegated task has a question",
+                  },
+                  attachments: [],
+                  dispatchMode: { type: "queue_after_active" },
+                  createdBy: "agent",
+                  creationSource: "server",
+                })
+                .pipe(Effect.ignore);
+            }
+            if (report.status !== "running" && report.status !== "waiting") {
+              const commandId = CommandId.make(`remote-status:${remoteTask.id}:${report.status}`);
+              yield* threadManagement
+                .dispatch({
+                  type: "delegated_task.remote.update",
+                  commandId,
+                  parentThreadId: scope.thread.threadId,
+                  taskId: remoteTask.id,
+                  environmentId,
+                  childThreadId: remoteThreadId,
+                  status: report.status,
+                  ...(report.result === undefined ? {} : { result: report.result }),
+                })
+                .pipe(Effect.ignore);
+            }
+          }
+        }
+        return {
+          taskId: remoteTask.id,
+          childThreadId: remoteThreadId,
+          remoteChild: {
+            environmentId,
+            threadId: remoteThreadId,
+            label: remoteChild.label ?? environmentId,
+          },
+          childRunId: null,
+          childNodeId: remoteTask.id,
+          status:
+            reportedStatus === "failed" ||
+            reportedStatus === "cancelled" ||
+            reportedStatus === "interrupted" ||
+            reportedStatus === "completed"
+              ? reportedStatus
+              : reportedStatus === "waiting"
+                ? "waiting"
+                : "running",
+          workState: reportedResult === null ? "working" : "result_available",
+          hasPendingChildRuns: reportedStatus === "running" || reportedStatus === "waiting",
+          providerInstanceId: remoteTask.providerInstanceId,
+          model: remoteTask.model,
+          summary: reportedResult,
+          resultContextTransferId: null,
+          latestTerminalRunId: null,
+          latestTerminalStatus:
+            reportedStatus === "completed" ||
+            reportedStatus === "failed" ||
+            reportedStatus === "cancelled" ||
+            reportedStatus === "interrupted"
+              ? reportedStatus
+              : null,
+          latestTerminalSummary: reportedResult,
+          latestTerminalResultContextTransferId: null,
+          waitTimedOut,
+        };
+      }
+      if (task.childThreadId === null) {
+        return yield* failure(
+          "task_not_found",
+          `Delegated task ${taskId} has no bound child thread.`,
         );
       }
       const childControls = yield* threadManagement
@@ -1433,7 +1603,8 @@ const make = Effect.gen(function* () {
   return OrchestratorMcpService.of({
     scheduleTask: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits } = yield* loadCaller(scope);
+        const { parent, limits, fenced, departingOrDeparted } = yield* loadCaller(scope);
+        yield* assertUnfencedParent(parent, fenced, departingOrDeparted);
         const projectId = yield* resolveProjectTarget(parent, input.projectId);
         yield* assertLiveCallerForOtherProject(scope, parent, projectId);
         const project = yield* requireProject(projectId);
@@ -1781,11 +1952,14 @@ const make = Effect.gen(function* () {
           );
         }
         const providers = yield* loadProviders;
-        const target = yield* resolveTargetRechecking({
-          parent,
-          target: applySubagentModel(options?.subagentModels, input.role, input.target),
-          providers,
-        });
+        const target =
+          input.target?.environmentId !== undefined
+            ? { modelSelection: parent.thread.modelSelection }
+            : yield* resolveTargetRechecking({
+                parent,
+                target: applySubagentModel(options?.subagentModels, input.role, input.target),
+                providers,
+              });
         const runtimeMode = yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
         const interactionMode = yield* resolveInteractionMode(
           parent.thread.interactionMode,
@@ -1797,6 +1971,135 @@ const make = Effect.gen(function* () {
           requestKey: key,
           operation: "delegate-task",
         });
+        if (input.target?.environmentId !== undefined) {
+          const remote = input.target;
+          if (
+            remote.projectId === undefined ||
+            remote.providerInstanceId === undefined ||
+            remote.model === undefined
+          ) {
+            return yield* failure(
+              "invalid_request",
+              "Remote delegation requires explicit projectId, providerInstanceId, and model. Read destination capabilities from that linked environment first.",
+            );
+          }
+          const environmentId = remote.environmentId as EnvironmentId;
+          const remoteProjectId = remote.projectId;
+          const remoteProviderInstanceId = remote.providerInstanceId;
+          const remoteModel = remote.model;
+          const parentProvider = providers.find(
+            (provider) => provider.instanceId === parentRun.providerInstanceId,
+          );
+          if (parentProvider === undefined)
+            return yield* failure(
+              "provider_unavailable",
+              "The parent provider is no longer registered.",
+            );
+          const reserved = yield* threadManagement
+            .dispatch({
+              type: "delegated_task.remote.reserve",
+              commandId,
+              parentThreadId: scope.thread.threadId,
+              parentRunId: parentRun.id,
+              parentNodeId: parentRun.rootNodeId,
+              task: taskPrompt(input),
+              ...(input.title === undefined ? {} : { title: input.title }),
+              driver: remote.driverKind ?? parentProvider.driver,
+              modelSelection: { instanceId: remoteProviderInstanceId, model: remoteModel },
+              environmentId,
+              label: environmentId,
+              completionWake: input.mode === "wait" ? "settled_only" : "always",
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                failure(
+                  "orchestration_error",
+                  `Unable to reserve remote delegated task: ${errorMessage(error)}`,
+                ),
+              ),
+            );
+          const reservedEvent = reserved.storedEvents.find(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.origin === "app_owned",
+          );
+          if (reservedEvent?.event.type !== "subagent.updated") {
+            return yield* failure(
+              "orchestration_error",
+              "Remote reservation did not produce a task projection.",
+            );
+          }
+          const taskId = reservedEvent.event.payload.id;
+          // The durable task ID is also the destination's idempotency key, so
+          // later lifecycle reads can prove the exact child binding.
+          const requestId = taskId;
+          const transportOption = yield* Effect.serviceOption(
+            PeerRemoteChildTransport.PeerRemoteChildTransport,
+          );
+          if (Option.isNone(transportOption))
+            return yield* failure(
+              "orchestration_error",
+              "Remote delegation transport is unavailable.",
+            );
+          const created = yield* transportOption.value
+            .create(environmentId, {
+              requestId,
+              projectId: remoteProjectId,
+              providerInstanceId: remoteProviderInstanceId,
+              model: remoteModel,
+              title: input.title ?? input.task.split("\\n")[0]?.slice(0, 80) ?? "Delegated task",
+              prompt: taskPrompt(input),
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                failure(
+                  error.reason === "refused" ? "capability_denied" : "orchestration_error",
+                  error.message,
+                ),
+              ),
+            );
+          yield* threadManagement
+            .dispatch({
+              type: "delegated_task.remote.bind",
+              commandId: stableCommandId({
+                scope,
+                requestKey: key,
+                operation: "remote-child-bind",
+              }),
+              parentThreadId: scope.thread.threadId,
+              taskId,
+              environmentId,
+              childThreadId: created.threadId,
+              label: environmentId,
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                failure(
+                  "orchestration_error",
+                  `Remote child was created but could not be bound locally: ${errorMessage(error)}`,
+                ),
+              ),
+            );
+          return {
+            taskId,
+            childThreadId: created.threadId,
+            remoteChild: { environmentId, threadId: created.threadId, label: environmentId },
+            childRunId: null,
+            childNodeId: taskId,
+            status: "running",
+            workState: "working",
+            hasPendingChildRuns: true,
+            latestTerminalRunId: null,
+            latestTerminalStatus: null,
+            latestTerminalSummary: null,
+            latestTerminalResultContextTransferId: null,
+            providerInstanceId: remoteProviderInstanceId,
+            model: remoteModel,
+            summary: null,
+            resultContextTransferId: null,
+            waitTimedOut: false,
+          };
+        }
         const result = yield* threadManagement
           .dispatch({
             type: "delegated_task.request",
@@ -2174,7 +2477,8 @@ const make = Effect.gen(function* () {
       }),
     listThreads: (scope, input) =>
       Effect.gen(function* () {
-        const { parent } = yield* loadCaller(scope);
+        const { parent, fenced, departingOrDeparted } = yield* loadCaller(scope);
+        yield* assertUnfencedParent(parent, fenced, departingOrDeparted);
         const projectId = yield* resolveProjectTarget(parent, input.projectId);
         const projectThreads = yield* threadManagement
           .listProjectThreads({
@@ -2308,7 +2612,20 @@ const make = Effect.gen(function* () {
       }),
     sendToThread: (scope, input) =>
       Effect.gen(function* () {
-        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId);
+        const { parent, limits, target, fenced, departingOrDeparted } = yield* loadScopedThread(
+          scope,
+          input.threadId,
+        );
+        yield* assertUnfencedParent(parent, fenced, departingOrDeparted);
+        const targetFence = yield* readHandoffFence(target.thread.id);
+        if (targetFence.departingOrDeparted || targetFence.fenced) {
+          return yield* failure(
+            "capability_denied",
+            targetFence.departingOrDeparted
+              ? "This thread is moving or already moved to another machine."
+              : "Adopt this moved thread locally before sending messages to it.",
+          );
+        }
         yield* assertLiveCallerForOtherThread(scope, parent, target);
         yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);
         yield* resolveInteractionMode(limits.interactionMode, target.thread.interactionMode);

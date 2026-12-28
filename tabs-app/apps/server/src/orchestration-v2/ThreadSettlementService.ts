@@ -3,7 +3,12 @@ import {
   isPullRequestWatchTask,
 } from "@tabs/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@tabs/shared/projectSettings";
-import { visibleThreadPullRequests } from "@tabs/shared/threadPullRequests";
+import {
+  legacyThreadPullRequestKey,
+  resolveThreadPullRequestChains,
+  threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
+} from "@tabs/shared/threadPullRequests";
 import {
   CommandId,
   type ThreadId,
@@ -35,12 +40,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
-  readonly closedAt?: string | null;
-  readonly mergedAt?: string | null;
+  readonly closedAt?: string | null | undefined;
+  readonly mergedAt?: string | null | undefined;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
-export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
+export const QUEUED_TURN_START_GRACE_MS = Orchestrator.QUEUED_TURN_START_GRACE_MS;
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
@@ -124,14 +129,13 @@ export function threadHasQueuedTurnStart(
 }
 
 /**
- * A merged or closed pull request settles the thread unless the user wrote to
- * it afterwards. Runs that background work, a PR watch, or another agent
- * started do not count, so they cannot hold a merged thread open.
+ * User instructions and explicit agent follow-ups resume work after a merge.
+ * Background notifications and PR watches do not.
  */
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestUserAuthoredMessageAt"
+    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt"
   >,
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
@@ -143,7 +147,8 @@ function pullRequestSettles(
   if (terminalAt == null) return false;
   const userAnchorMs = latestMillis([
     toMillis(thread.createdAt),
-    toMillis(thread.latestUserAuthoredMessageAt),
+    toMillis(thread.latestResumingMessageAt),
+    thread.settledOverride === "active" ? toMillis(thread.snoozedAt) : null,
   ]);
   if (userAnchorMs === null) return false;
   const pullRequestAtMs = Date.parse(terminalAt);
@@ -153,10 +158,15 @@ function pullRequestSettles(
 
 /** Cheap checks that run before any source control lookup. */
 export function isAutoSettlementCandidate(
-  thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestUserAuthoredMessageAt">,
+  thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
 ): boolean {
-  if (thread.archivedAt !== null || thread.settledOverride !== null) return false;
+  if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
+  if (
+    thread.settledOverride === "active" &&
+    (thread.snoozedAt == null || !isSnoozed(thread, nowMs))
+  )
+    return false;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   // Blocked-on-you work must never park behind a settled override.
   if (thread.pendingRuntimeRequest !== null) return false;
@@ -167,19 +177,65 @@ export function isAutoSettlementCandidate(
   if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
-  if (threadHasQueuedTurnStart(thread, nowMs)) return false;
-  const snoozedUntilMs = toMillis(thread.snoozedUntil);
-  if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return true;
-  // A snoozed thread that woke early (error or completed work) can settle;
-  // one still parked on its wake time keeps its stronger statement.
-  const snoozedAtMs = toMillis(thread.snoozedAt);
-  const completedAtMs = toMillis(thread.latestRunCompletedAt);
-  const wokeOnError =
+  return !threadHasQueuedTurnStart(thread, nowMs);
+}
+
+export function isSnoozed(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "snoozedUntil" | "snoozedAt" | "latestRunCompletedAt" | "status" | "pendingRuntimeRequest"
+  >,
+  nowMs: number,
+): boolean {
+  const until = toMillis(thread.snoozedUntil);
+  if (until === null || until <= nowMs) return false;
+  const since = toMillis(thread.snoozedAt);
+  const request = thread.pendingRuntimeRequest;
+  if (
+    request !== null &&
+    (request.kind !== "user_input" ||
+      since === null ||
+      DateTime.toEpochMillis(request.createdAt) > since)
+  )
+    return false;
+  const completedAt = toMillis(thread.latestRunCompletedAt);
+  return !(
     thread.status === "failed" &&
-    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
-  const wokeOnCompletion =
-    snoozedAtMs !== null && completedAtMs !== null && completedAtMs > snoozedAtMs;
-  return wokeOnError || wokeOnCompletion;
+    (since === null || (completedAt !== null && completedAt > since))
+  );
+}
+
+type SettlementLink = NonNullable<
+  ProjectionStore.ProjectionSettlementCandidate["pullRequests"]
+>[number];
+
+function terminalTime(link: SettlementLink) {
+  const snapshot = link.snapshot;
+  const timestamp = Date.parse(
+    (snapshot?.state === "merged" ? snapshot.mergedAt : snapshot?.closedAt) ?? "",
+  );
+  return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
+}
+
+// An agent may mention a PR from another checkout. Only an owned PR or its
+// stack can finish this thread, and a link added after closure is historical.
+function latestOwnedPullRequest(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  links: readonly SettlementLink[],
+) {
+  const branch = thread.branchPullRequest && legacyThreadPullRequestKey(thread.branchPullRequest);
+  const owns = (link: SettlementLink) =>
+    link.source === "created" ||
+    link.source === "manual" ||
+    (branch != null && threadPullRequestKeysEqual(link, branch));
+  if (!links.some(owns)) return null;
+  const owned = links.every(owns)
+    ? links
+    : resolveThreadPullRequestChains(links).flatMap(({ layers }) =>
+        layers.some(owns) ? layers : [],
+      );
+  return owned.reduce((latest, link) => (terminalTime(link) > terminalTime(latest) ? link : latest))
+    .snapshot;
 }
 
 export function resolveAutoSettlementAt(input: {
@@ -191,52 +247,36 @@ export function resolveAutoSettlementAt(input: {
   readonly autoSettleKeepPullRequests?: boolean;
 }): DateTime.Utc | null {
   const { thread } = input;
-  let pullRequest = input.pullRequest;
-  const links = visibleThreadPullRequests(thread.pullRequests ?? []);
-  if (links.some((link) => link.snapshot === null)) return null;
-  const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
-  if (hasOpenLink) {
-    pullRequest = null;
-  } else if (links.length > 0) {
-    const terminalAt = (link: (typeof links)[number]) => {
-      const snapshot = link.snapshot;
-      const value = snapshot?.state === "merged" ? snapshot.mergedAt : snapshot?.closedAt;
-      const timestamp = Date.parse(value ?? "");
-      return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
-    };
-    const latest = links.reduce((current, candidate) =>
-      terminalAt(candidate) > terminalAt(current) ? candidate : current,
-    );
-    pullRequest =
-      latest.snapshot === null
-        ? null
-        : {
-            state: latest.snapshot.state,
-            mergedAt: latest.snapshot.mergedAt ?? null,
-            closedAt: latest.snapshot.closedAt ?? null,
-          };
-  }
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
-  const activityAtMs = latestMillis([
-    toMillis(thread.latestUserMessageAt),
-    toMillis(thread.latestRunRequestedAt),
-    toMillis(thread.latestRunStartedAt),
-    toMillis(thread.latestRunCompletedAt),
-  ]);
+  const links = visibleThreadPullRequests(thread.pullRequests ?? []).filter((link) => {
+    if (link.snapshot === null || link.snapshot.state === "open") return true;
+    const linkedAt = Date.parse(link.linkedAt);
+    return Number.isNaN(linkedAt) || terminalTime(link) >= linkedAt;
+  });
+  const unfinished = links.some((link) => link.snapshot === null || link.snapshot.state === "open");
+  const pullRequest = unfinished
+    ? null
+    : (latestOwnedPullRequest(thread, links) ?? input.pullRequest);
+  const activityAtMs = threadActivityAtMs(thread);
   if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
-    return activityAtMs === null ? thread.createdAt : DateTime.makeUnsafe(activityAtMs);
+    return DateTime.makeUnsafe(activityAtMs);
   }
+  // Snooze defers inactivity only. A merge or close can still finish the work.
+  if (isSnoozed(thread, input.nowMs) || input.autoSettleAfterDays === null) return null;
   if (
     input.autoSettleKeepPullRequests &&
-    (hasOpenLink ||
+    (links.length > 0 ||
       pullRequest !== null ||
       thread.linkedPullRequest != null ||
       thread.branchPullRequest != null)
   )
     return null;
-  if (input.autoSettleAfterDays === null || activityAtMs === null) return null;
-  return activityAtMs < input.nowMs - input.autoSettleAfterDays * DAY_MS
-    ? DateTime.makeUnsafe(activityAtMs)
+  const until = toMillis(thread.snoozedUntil);
+  const timerWake = until !== null && until <= input.nowMs ? until : null;
+  const inactiveSince =
+    latestMillis([activityAtMs, toMillis(thread.lastSnoozeWakeAt), timerWake]) ?? activityAtMs;
+  return inactiveSince < input.nowMs - input.autoSettleAfterDays * DAY_MS
+    ? DateTime.makeUnsafe(inactiveSince)
     : null;
 }
 
@@ -341,6 +381,7 @@ export const make = Effect.gen(function* () {
           autoSettleKeepPullRequests: currentSettings.sidebarAutoSettleKeepPullRequests,
         });
         if (settledAt === null) return thread;
+        if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
         const uuid = yield* crypto.randomUUIDv4;
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",
@@ -545,7 +586,10 @@ export const make = Effect.gen(function* () {
       if (scheduledLookups !== null && !scheduledLookups.has(key)) return undefined;
       const found = yield* git.branchPullRequest({ cwd, branch: thread.branch });
       noPullRequestRechecks.record(key, nowMs, found !== null);
-      return found;
+      if (found === null || found.state === "open") return found;
+      // A branch may have been reused since the cached merge or close.
+      if (!(yield* wouldSettle(group, found))) return undefined;
+      return yield* git.branchPullRequest({ cwd, branch: thread.branch }, { refresh: true });
     });
 
     yield* Effect.forEach(

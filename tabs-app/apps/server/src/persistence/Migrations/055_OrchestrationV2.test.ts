@@ -48,6 +48,7 @@ layer("055_OrchestrationV2", (it) => {
         [74, "AutomaticAgentFeedbackClaims"],
         [75, "ReviewWorkspace"],
         [76, "ProviderPendingTasksIndex"],
+        [77, "ThreadHandoff"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 

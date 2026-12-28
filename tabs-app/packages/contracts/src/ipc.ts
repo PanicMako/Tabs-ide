@@ -12,6 +12,16 @@ import type {
 } from "./providerSetup.ts";
 import type { AgentFeedbackAnswerInput } from "./agentFeedback.ts";
 import type {
+  ThreadHandoffAdoptInput,
+  ThreadHandoffCancelInput,
+  ThreadHandoffLiveSnapshot,
+  ThreadHandoffOptionsInput,
+  ThreadHandoffOptionsResult,
+  ThreadHandoffStartInput,
+  ThreadHandoffState,
+  ThreadHandoffSubscribeInput,
+} from "./threadHandoff.ts";
+import type {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
 } from "./threadSearch.ts";
@@ -2921,6 +2931,17 @@ export interface EnvironmentApi {
     subscribePorts: (
       callback: (servers: DiscoveredLocalServerList) => void,
       options?: { onResubscribe?: () => void },
+    ) => () => void;
+  };
+  threadHandoff?: {
+    options: (input: ThreadHandoffOptionsInput) => Promise<ThreadHandoffOptionsResult>;
+    start: (input: ThreadHandoffStartInput) => Promise<ThreadHandoffState>;
+    cancel: (input: ThreadHandoffCancelInput) => Promise<void>;
+    adopt: (input: ThreadHandoffAdoptInput) => Promise<void>;
+    subscribe?: (
+      input: ThreadHandoffSubscribeInput,
+      callback: (snapshot: ThreadHandoffLiveSnapshot) => void,
+      onError?: (error: Error) => void,
     ) => () => void;
   };
 }

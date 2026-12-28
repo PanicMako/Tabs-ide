@@ -30,6 +30,16 @@ import {
   PullRequestFilterSearch,
   type PullRequestFilterScope,
 } from "./PullRequestFilterSearch";
+import { SavedHostPullRequestViews } from "./SavedHostPullRequestViews";
+import {
+  HOST_PULL_REQUEST_SORTS,
+  hostPullRequestViewsStorageKey,
+  normalizeHostPullRequestViewFilters,
+  sortHostPullRequestEntries,
+  type HostPullRequestSort,
+  type HostPullRequestStateFilter,
+  type HostPullRequestViewFilters,
+} from "./hostPullRequestSavedViews";
 import { patchLineNumbers, splitPatchByFile, type PatchFile } from "./hostPatch";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -40,8 +50,7 @@ import { Button } from "../ui/button";
 import { SimpleSelect } from "../ui/simple-select";
 import { Details, Summary } from "../ui/disclosure";
 
-type StateFilter = "open" | "merged" | "closed" | "all";
-
+type StateFilter = HostPullRequestStateFilter;
 const FILTERS: ReadonlyArray<{ value: StateFilter; label: string }> = [
   { value: "open", label: "Open" },
   { value: "merged", label: "Merged" },
@@ -90,6 +99,7 @@ export function HostPullRequestsPanel({
   filterScope?: PullRequestFilterScope | null;
 }) {
   const [state, setState] = useState<StateFilter>("open");
+  const [sort, setSort] = useState<HostPullRequestSort>("updated");
   const [openNumber, setOpenNumber] = useState<number | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -145,9 +155,7 @@ export function HostPullRequestsPanel({
       if (!entriesById.has(key)) entriesById.set(key, entry);
     }
   }
-  const listedEntries = [...entriesById.values()].sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
+  const listedEntries = sortHostPullRequestEntries([...entriesById.values()], sort);
   const first = listedEntries[0];
   const scope: PullRequestFilterScope | null = first
     ? { projectId: first.projectId, host: first.host, repository: first.repository }
@@ -167,6 +175,16 @@ export function HostPullRequestsPanel({
       : listedEntries.filter((entry) => entry.number === search.reference);
   const firstPage = query.data?.pages[0];
   const failure = firstPage?.errors[0]?.message ?? firstPage?.providers[0]?.detail ?? null;
+  // A saved view names the exact list query, so applying one moves the query onto those controls.
+  const viewFilters: HostPullRequestViewFilters = { state, query: searchQuery, sort };
+  const applyViewFilters = (next: HostPullRequestViewFilters) => {
+    const normalized = normalizeHostPullRequestViewFilters(next);
+    setState(normalized.state);
+    setSort(normalized.sort);
+    setSearchQuery(normalized.query);
+    setSearchInput(normalized.query);
+    setOpenNumber(null);
+  };
 
   return (
     <div className="space-y-3">
@@ -184,7 +202,24 @@ export function HostPullRequestsPanel({
             </Button>
           ))}
         </div>
+        <SimpleSelect
+          aria-label="Sort pull requests"
+          size="xs"
+          value={sort}
+          onValueChange={(next) => setSort(next as HostPullRequestSort)}
+          options={HOST_PULL_REQUEST_SORTS.map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+        />
         <span className="text-xs text-muted-foreground">{hostLabel(provider)}</span>
+        <div className="ms-auto">
+          <SavedHostPullRequestViews
+            storageKey={hostPullRequestViewsStorageKey({ environmentId, projectId, provider })}
+            filters={api !== null && projectId !== null ? viewFilters : null}
+            onApply={applyViewFilters}
+          />
+        </div>
       </div>
       <form
         role="search"

@@ -208,7 +208,16 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
   },
 );
 
-/** Focused subagents receive these updates through their thread subscription. */
+/** Focused subagents receive transcript updates through their thread subscription. */
+export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["event"]): boolean {
+  return (
+    event.type === "node.updated" ||
+    event.type === "turn-item.updated" ||
+    event.type === "provider-turn.updated" ||
+    event.type === "message.updated"
+  );
+}
+
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
@@ -221,16 +230,7 @@ export function shouldPublishShellApplicationEvent(
     }
     return true;
   }
-  if (event.type === "thread.deleted") {
-    return true;
-  }
-  return !(
-    subagentThreadIds.has(event.threadId) &&
-    (event.type === "node.updated" ||
-      event.type === "turn-item.updated" ||
-      event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
-  );
+  return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
 }
 
 export type ShellApplicationEvent =

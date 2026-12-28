@@ -1,3 +1,4 @@
+import { threadTriageRevision } from "./threadTriageRevision";
 import { threadUsageLimit } from "@tabs/client-runtime/state/usage-limit-recovery";
 import { threadModelHistory } from "@tabs/client-runtime/state/thread-model-history";
 import * as DateTime from "effect/DateTime";
@@ -1035,12 +1036,21 @@ function mapThreadFromV2Shell(
     },
     messages: existing?.messages ?? [],
     visibleItemCount: shell.visibleItemCount,
+    triageRevision: threadTriageRevision(shell),
     proposedPlans: existing?.proposedPlans ?? [],
     error: shell.lastError ?? null,
     usageLimit: threadUsageLimit(shell),
     createdAt: createdAtIso,
     updatedAt: updatedAtIso,
+    autoSettleDisabledAt: shell.autoSettleDisabledAt ? toIsoDate(shell.autoSettleDisabledAt) : null,
     sidebarWork: {
+      pendingRequest: shell.pendingRuntimeRequest
+        ? {
+            approval: shell.pendingRuntimeRequest.kind !== "user_input",
+            createdAt: toIsoDate(shell.pendingRuntimeRequest.createdAt),
+          }
+        : null,
+      failed: shell.status === "failed",
       running:
         shell.activityRunStatus != null ||
         (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
@@ -1073,9 +1083,12 @@ function mapThreadFromV2Shell(
     snoozedAt: shell.snoozedAt ? toIsoDate(shell.snoozedAt) : null,
     pinnedAt: shell.pinnedAt ? toIsoDate(shell.pinnedAt) : null,
     pinOrderKey: shell.pinOrderKey ?? null,
+    activeOrderKey: shell.activeOrderKey ?? null,
     linkedPullRequest: shell.linkedPullRequest ?? null,
     linkedIssue: shell.linkedIssue ?? null,
     ...(shell.issueLinks === undefined ? {} : { issueLinks: shell.issueLinks }),
+    ...(shell.handoff === undefined ? {} : { handoff: shell.handoff }),
+    ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
     pullRequests: shell.pullRequests ? shell.pullRequests.map((link) => ({ ...link })) : [],
     titleRegeneration: existing?.titleRegeneration ?? null,
     branch: shell.branch ?? null,
@@ -1598,6 +1611,7 @@ export function applyThreadProjection(
     session: existing?.session ?? null,
     messages: mappedMessages,
     visibleItemCount: existing?.visibleItemCount,
+    triageRevision: existing?.triageRevision,
     proposedPlans: mapProposedPlans(projection, createdAtIso, updatedAtIso),
     error: existing?.error ?? null,
     usageLimit: existing?.usageLimit ?? null,
@@ -1612,6 +1626,9 @@ export function applyThreadProjection(
     isSideChat: projection.thread.lineage?.sideChat === true,
     isTeammate: projection.thread.lineage?.teammate === true,
     parentThreadId: projection.thread.lineage?.parentThreadId ?? null,
+    autoSettleDisabledAt: projection.thread.autoSettleDisabledAt
+      ? toIsoDate(projection.thread.autoSettleDisabledAt)
+      : null,
     settledOverride: projection.thread.settledOverride ?? null,
     settledAt: projection.thread.settledAt ? toIsoDate(projection.thread.settledAt) : null,
     unsettledAt: projection.thread.unsettledAt ? toIsoDate(projection.thread.unsettledAt) : null,
@@ -1619,11 +1636,16 @@ export function applyThreadProjection(
     snoozedAt: projection.thread.snoozedAt ? toIsoDate(projection.thread.snoozedAt) : null,
     pinnedAt: projection.thread.pinnedAt ? toIsoDate(projection.thread.pinnedAt) : null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
+    activeOrderKey: projection.thread.activeOrderKey ?? null,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
     linkedIssue: projection.thread.linkedIssue ?? null,
     ...(projection.thread.issueLinks === undefined
       ? {}
       : { issueLinks: projection.thread.issueLinks }),
+    ...(projection.thread.handoff === undefined ? {} : { handoff: projection.thread.handoff }),
+    ...(projection.thread.linkOrigin === undefined
+      ? {}
+      : { linkOrigin: projection.thread.linkOrigin }),
     pullRequests: projection.thread.pullRequests
       ? projection.thread.pullRequests.map((link) => ({ ...link }))
       : [],

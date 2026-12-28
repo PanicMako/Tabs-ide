@@ -2,14 +2,17 @@ import { OrchestratorMcpFailure } from "@tabs/contracts";
 import { describeSubagentModelsForLead } from "@tabs/shared/subagents";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { readMcpProviderSession } from "../../McpProviderSession.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import { loadSubagentModels, resolveOvermindDeps } from "../../OvermindHandlerDeps.ts";
 import { advanceOvermind } from "../../OvermindMcp.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import { readMutationCaller } from "../../threadAccess.ts";
 
 const handlers = {
   orchestrator_capabilities: (input) =>
@@ -171,6 +174,39 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.interruptThread(scope, input);
+    }),
+  t3_thread_handoff: (input) =>
+    Effect.gen(function* () {
+      const { scope } = yield* readMutationCaller();
+      const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "t3_thread_handoff");
+      const handoffOpt = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
+      if (Option.isNone(handoffOpt)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Cross-machine thread handoff is unavailable on this server.",
+        });
+      }
+      return yield* handoffOpt.value
+        .propose({
+          threadId: thread.threadId,
+          runId: null,
+          nodeId: null,
+          input,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code:
+                  error.reason === "not_found"
+                    ? "thread_not_found"
+                    : error.reason === "refused" || error.reason === "project_required"
+                      ? "invalid_request"
+                      : "orchestration_error",
+                message: error.message,
+              }),
+          ),
+        );
     }),
 } satisfies Parameters<typeof OrchestratorToolkit.toLayer>[0];
 

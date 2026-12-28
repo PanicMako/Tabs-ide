@@ -55,6 +55,7 @@ import {
   TerminalObservationRpcGroup,
   VcsBranchRpcGroup,
   ThreadFindRpcGroup,
+  ThreadHandoffRpcGroup,
   ThreadForceStopRpcGroup,
   ClaudeWorkflowStopRpcGroup,
   PromptSuggestionRpcGroup,
@@ -76,10 +77,13 @@ import { testingRpcHandlers } from "./testing/TestingRpcHandlers.ts";
 import {
   OrchestrationDispatchCommandError,
   PullRequestOperationError,
+  ThreadHandoffError,
   type ThreadPullRequestKey,
 } from "@tabs/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as ThreadHandoffStore from "./peer/handoff/ThreadHandoffStore.ts";
 import { makeClaudeWorkflowStop } from "./orchestration-v2/ClaudeWorkflowStop.ts";
 import { makeSubagentStop } from "./orchestration-v2/SubagentStop.ts";
 import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
@@ -147,6 +151,8 @@ import {
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
+  isLiveSubagentShell,
+  isListedThreadLineage,
   OrchestrationV2ThreadFindError,
   OrchestrationV2ThreadLaunchError,
   OrchestrationV2ReconcileIntakeError,
@@ -257,6 +263,7 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
+import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
 import { bufferLiveStream } from "./orchestration-v2/LiveStreamBudget.ts";
 import { coalesceThreadLiveStream } from "./orchestration-v2/ThreadLiveEventCoalescer.ts";
@@ -690,10 +697,8 @@ function projectFileFailureContext(
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 const ServerWsRpcGroup = WsRpcGroup;
-// When a resuming client's cursor is more than this many events behind the
-// current head, skip the per-event catch-up replay and send a fresh shell
-// snapshot instead. Replaying each intervening event costs a shell refetch;
-// past this gap a single O(active-threads) snapshot is cheaper and bounded.
+// Bound persisted replay. Larger ranges use the committed shell change log
+// when it covers the cursor, or an authoritative snapshot.
 // Matches the event store's default page size (DEFAULT_READ_FROM_SEQUENCE_LIMIT).
 const SHELL_RESUME_MAX_GAP = 1_000;
 // Row count alone does not bound replay memory: a few events with large tool
@@ -866,7 +871,7 @@ const canReplayPersistedRange = Effect.fnUntraced(function* (
     throughSequence: headSequence,
   });
   if (stats.rawPayloadBytes > ORCHESTRATION_REPLAY_PAYLOAD_BUDGET_BYTES) {
-    yield* Effect.logDebug("orchestration replay replaced by snapshot", {
+    yield* Effect.logDebug("orchestration replay over its payload budget", {
       afterSequence,
       headSequence,
       replayGap,
@@ -1320,22 +1325,44 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const completionThenLive = (afterSequence: number) =>
       Stream.concat(completionMarker, liveFrom(afterSequence));
 
+    const fromSnapshot = Effect.gen(function* () {
+      const loaded = yield* loadSnapshot();
+      return composeShellStreamWithEnrichment({
+        initial: initialSnapshotItems(loaded),
+        tail: completionThenLive(loaded.snapshot.snapshotSequence),
+        enrichment: enrichmentRefreshes,
+      });
+    });
+
     const stream = yield* Effect.gen(function* () {
-      if (input.afterSequence === undefined) {
-        const loaded = yield* loadSnapshot();
-        return composeShellStreamWithEnrichment({
-          initial: initialSnapshotItems(loaded),
-          tail: completionThenLive(loaded.snapshot.snapshotSequence),
-          enrichment: enrichmentRefreshes,
-        });
-      }
+      const { afterSequence } = input;
+      if (afterSequence === undefined) return yield* fromSnapshot;
 
       const highWater = yield* applicationEvents.latestApplicationSequence;
-      if (!(yield* canReplayPersistedRange(input.afterSequence, highWater, SHELL_RESUME_MAX_GAP))) {
-        const loaded = yield* loadSnapshot();
+      if (!(yield* canReplayPersistedRange(afterSequence, highWater, SHELL_RESUME_MAX_GAP))) {
+        const changes = yield* applicationEvents.shellChangesAfter(afterSequence);
+        if (changes?.throughSequence !== highWater) return yield* fromSnapshot;
+
+        const changedRows = yield* projectShellItems(
+          shellReplayFromChanges(changes.changes, afterSequence, subagentThreadIds),
+        );
+        // A trimmed baseline can omit an ancestor that has no event in this range.
+        // Refresh the shell if a live child might need one of those rows.
+        if (
+          (input.omitIdleSubagents === true || input.omitOlderSettled === true) &&
+          changedRows.some(
+            (item) =>
+              item.kind === "thread.updated" &&
+              !isListedThreadLineage(item.thread.lineage) &&
+              isLiveSubagentShell(item.thread),
+          )
+        ) {
+          return yield* fromSnapshot;
+        }
+        const loaded = yield* loadProjectMetadataSnapshot(highWater);
         return composeShellStreamWithEnrichment({
-          initial: initialSnapshotItems(loaded),
-          tail: completionThenLive(loaded.snapshot.snapshotSequence),
+          initial: Stream.concat(initialEnrichmentItems(loaded), rpcInitialItems(changedRows)),
+          tail: completionThenLive(highWater),
           enrichment: enrichmentRefreshes,
         });
       }
@@ -1343,7 +1370,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
       const replay = toShellStream(
         applicationEvents.readApplicationEvents({
-          afterSequence: input.afterSequence,
+          afterSequence,
           throughSequence: highWater,
         }),
       );
@@ -1544,6 +1571,8 @@ const layerWsRpc = (
   clientOrigin: OrchestrationClientOrigin,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
   previewAutomationBroker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
+  threadHandoff?: ThreadHandoff.ThreadHandoff["Service"],
+  threadHandoffStore?: ThreadHandoffStore.ThreadHandoffStore["Service"],
 ) =>
   Layer.mergeAll(
     WorkspaceCompatibilityRpcGroup.toLayer(makeWorkspaceCompatibilityHandlers),
@@ -2567,6 +2596,84 @@ const layerWsRpc = (
               { "rpc.aggregate": "orchestration" },
             ),
         }),
+      ),
+    ),
+    ThreadHandoffRpcGroup.toLayer(
+      Effect.succeed(
+        (() => {
+          const requireLocalClient = <A, E>(
+            effect: Effect.Effect<A, E | ThreadHandoffError>,
+          ): Effect.Effect<A, E | ThreadHandoffError> =>
+            currentSession.subject === "peer-link"
+              ? Effect.fail(
+                  new ThreadHandoffError({
+                    reason: "refused",
+                    message: "Peer link sessions cannot initiate cross-machine thread handoffs.",
+                  }),
+                )
+              : effect;
+          const runWithHandoff = <A>(
+            fn: (
+              svc: ThreadHandoff.ThreadHandoff["Service"],
+            ) => Effect.Effect<A, ThreadHandoffError>,
+          ): Effect.Effect<A, ThreadHandoffError> =>
+            threadHandoff === undefined
+              ? Effect.fail(
+                  new ThreadHandoffError({
+                    reason: "failed",
+                    message: "Cross-machine thread handoff is unavailable on this server.",
+                  }),
+                )
+              : requireLocalClient(fn(threadHandoff));
+          return ThreadHandoffRpcGroup.of({
+            [WS_METHODS.threadHandoffOptions]: (input) =>
+              observeRpcEffect(
+                WS_METHODS.threadHandoffOptions,
+                runWithHandoff((svc) => svc.options(input)),
+                { "rpc.aggregate": "threadHandoff", "orchestration_v2.thread_id": input.threadId },
+              ),
+            [WS_METHODS.threadHandoffStart]: (input) =>
+              observeRpcEffect(
+                WS_METHODS.threadHandoffStart,
+                runWithHandoff((svc) => svc.start(input)),
+                { "rpc.aggregate": "threadHandoff", "orchestration_v2.thread_id": input.threadId },
+              ),
+            [WS_METHODS.threadHandoffCancel]: (input) =>
+              observeRpcEffect(
+                WS_METHODS.threadHandoffCancel,
+                runWithHandoff((svc) => svc.cancel(input).pipe(Effect.as({}))),
+                { "rpc.aggregate": "threadHandoff", "orchestration_v2.thread_id": input.threadId },
+              ),
+            [WS_METHODS.threadHandoffAdopt]: (input) =>
+              observeRpcEffect(
+                WS_METHODS.threadHandoffAdopt,
+                runWithHandoff((svc) => svc.adopt(input).pipe(Effect.as({}))),
+                { "rpc.aggregate": "threadHandoff", "orchestration_v2.thread_id": input.threadId },
+              ),
+            [WS_METHODS.threadHandoffSubscribe]: (input) =>
+              observeRpcStream(
+                WS_METHODS.threadHandoffSubscribe,
+                threadHandoffStore === undefined
+                  ? Stream.fail(
+                      new ThreadHandoffError({
+                        reason: "failed",
+                        message: "Cross-machine thread handoff state is unavailable.",
+                      }),
+                    )
+                  : threadHandoffStore.subscribe(input.threadId).pipe(
+                      Stream.mapError(
+                        (cause) =>
+                          new ThreadHandoffError({
+                            reason: "failed",
+                            message: cause.message,
+                            cause,
+                          }),
+                      ),
+                    ),
+                { "rpc.aggregate": "threadHandoff", "orchestration_v2.thread_id": input.threadId },
+              ),
+          });
+        })(),
       ),
     ),
     CoreWsRpcGroup.toLayer(
@@ -5626,6 +5733,12 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const sql = yield* SqlClient.SqlClient;
+    const threadHandoff = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff),
+    );
+    const threadHandoffStore = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadHandoffStore.ThreadHandoffStore),
+    );
     const workflows = Option.getOrElse(
       yield* Effect.serviceOption(Workflows.Workflows),
       () => Workflows.off,
@@ -5692,6 +5805,8 @@ export const layer = Layer.unwrap(
               clientOrigin,
               clientAnalyticsProps,
               previewAutomationBroker,
+              threadHandoff,
+              threadHandoffStore,
             ).pipe(
               Layer.merge(TeammatesRpcGroup.toLayer(makeTeammatesHandlers)),
               Layer.merge(RelayNotebookRpcGroup.toLayer(makeRelayNotebookHandlers)),
