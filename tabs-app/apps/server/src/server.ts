@@ -106,6 +106,7 @@ import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import { watchProviderInstallations } from "./provider/providerInstallation.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistryLive from "./provider/Layers/ProviderAdapterRegistry.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
@@ -151,6 +152,7 @@ import * as RemoteChildTask from "./peer/remoteDelegation/RemoteChildTask.ts";
 import * as PeerRemoteChildHttp from "./peer/remoteDelegation/PeerRemoteChildHttp.ts";
 import * as PendingUploadOwners from "./assets/PendingUploadOwners.ts";
 import * as ThreadImportService from "./orchestration-v2/ThreadImportService.ts";
+import * as CommandReceiptStore from "./orchestration-v2/CommandReceiptStore.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as PeerHandoffHttp from "./peer/handoff/PeerHandoffHttp.ts";
@@ -749,9 +751,17 @@ const layerRuntimeDependencies = Layer.mergeAll(
   Layer.effectDiscard(Effect.flatMap(ThreadHandoff.ThreadHandoff, (handoff) => handoff.start_())),
 )
   .pipe(
-    Layer.provideMerge(ThreadHandoff.layer),
-    Layer.provideMerge(RemoteChildTask.layer),
-    Layer.provideMerge(ThreadImportService.layer),
+    Layer.provideMerge(
+      ThreadHandoff.layer.pipe(Layer.provideMerge(CommandReceiptStore.layer)),
+    ),
+    Layer.provideMerge(
+      RemoteChildTask.layer.pipe(
+        Layer.provideMerge(ProviderAdapterRegistryLive.ProviderAdapterRegistryLive),
+      ),
+    ),
+    Layer.provideMerge(
+      ThreadImportService.layer.pipe(Layer.provide(RuntimeLayer.layerEventSink)),
+    ),
     Layer.provideMerge(HandoffImport.layer),
     Layer.provideMerge(HandoffGit.layer),
     Layer.provideMerge(PeerHandoffTransport.layerHttp),
