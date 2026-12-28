@@ -8,7 +8,7 @@ All notable changes to Tabs IDE will be documented in this file.
 
 - Move a thread and its workspace changes to a linked machine, then adopt it there to continue working. Delegate tasks to other linked machines and follow progress or questions from the original conversation.
 - Find text across a conversation and jump between messages with the timeline minimap. Read completed responses aloud and keep Markdown readable while responses stream.
-- Organize the agent sidebar around work that needs attention, running threads, and settled threads, with warnings when a connected machine is under memory or CPU pressure.
+- Organize the agent sidebar around work that needs attention, running threads, and settled threads, with warnings when the selected machine is low on memory.
 - Save named pull request views with their filters, search, and sort order for each project on this device.
 - Guest live links and mobile push notifications are not available in production yet.
 
